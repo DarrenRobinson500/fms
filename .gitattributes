@@ -1,0 +1,3 @@
+# LF everywhere: the hook, Dockerfile and supervisord.conf run on Linux, and a CRLF checkout breaks them.
+* text=auto eol=lf
+*.docx binary
