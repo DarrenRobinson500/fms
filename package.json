@@ -1,0 +1,19 @@
+{
+  "name": "fleet",
+  "private": true,
+  "packageManager": "pnpm@11.3.0",
+  "scripts": {
+    "dev": "pnpm run services && concurrently -k -n django,celery,beat,frontend -c green,magenta,cyan,blue \"pnpm run django\" \"python manage.py celery_dev\" \"pnpm run beat\" \"pnpm -r --parallel run dev\"",
+    "services": "docker compose -f docker-compose.dev.yml up -d --wait",
+    "services:stop": "docker compose -f docker-compose.dev.yml stop",
+    "services:reset": "docker compose -f docker-compose.dev.yml down -v",
+    "django": "python manage.py migrate && python manage.py runserver 8100",
+    "beat": "celery -A fleet beat -l info -S django_celery_beat.schedulers:DatabaseScheduler",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r --if-present run lint",
+    "test": "pnpm -r --if-present run test"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.3"
+  }
+}

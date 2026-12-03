@@ -1,0 +1,53 @@
+from pathlib import Path
+
+from django.conf import settings
+from django.conf.urls.static import static
+from django.contrib import admin
+from django.http import FileResponse, Http404, JsonResponse
+from django.urls import include, path, re_path
+from django.views.generic import RedirectView
+
+
+def health(request):
+    """Up, and which version of the database it's on: the latest migration applied in each FMS app, so
+    a deploy can be checked from a browser. ?full=1 also lists migrations in the code not yet applied.
+    Always 200 while the server runs; a database problem is reported, not raised. Copied from blue.
+    fleetcore's lock and last tick are added here when fleetcore exists (S3)."""
+    data = {'status': 'ok'}
+    try:
+        from django.apps import apps
+        from django.db.migrations.recorder import MigrationRecorder
+        own = {c.label for c in apps.get_app_configs() if c.name.startswith('apps.')}
+        latest = {}
+        for app, name in MigrationRecorder.Migration.objects.filter(app__in=own).values_list('app', 'name'):
+            latest[app] = max(latest.get(app, ''), name)
+        data['migrations'] = dict(sorted(latest.items()))
+        if request.GET.get('full'):
+            from django.db import connection
+            from django.db.migrations.executor import MigrationExecutor
+            executor = MigrationExecutor(connection)
+            plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+            data['unapplied'] = [f'{m.app_label}.{m.name}' for m, _ in plan]
+    except Exception as exc:  # still up; say what's wrong with the database
+        data['database'] = f'error: {exc}'
+    return JsonResponse(data)
+
+
+def _spa_view(spa_name):
+    """Serves a built single-page app's index.html; WhiteNoise serves its assets from /static/<name>/."""
+    def view(request, path=''):
+        index = Path(settings.STATIC_ROOT) / spa_name / 'index.html'
+        if not index.exists():
+            raise Http404
+        return FileResponse(open(index, 'rb'), content_type='text/html')
+    return view
+
+
+urlpatterns = [
+    path('', RedirectView.as_view(url='/auth/', permanent=False)),
+    path('admin/', admin.site.urls),
+    path('health/', health),
+    path('api/auth/', include('apps.core.urls')),
+    re_path(r'^auth/.*$', _spa_view('auth')),
+    re_path(r'^operator/.*$', _spa_view('operator')),
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

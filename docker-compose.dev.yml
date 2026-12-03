@@ -1,0 +1,42 @@
+# Local development only: the services the FMS needs, in containers. Django, Celery and the Vite
+# servers run on the machine itself, as in blue (`pnpm dev` starts this file and them together).
+# Not used by the Dockerfile.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    ports:
+      # 5434 by default, clear of a native Postgres on 5432 and blue's container on 5433. Follows DB_PORT in .env.
+      - "${DB_PORT:-5434}:5432"
+    environment:
+      POSTGRES_DB: fleet
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fleet"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Live robot state and reservations (S3 onward).
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  # The MQTT broker robots and the simulator talk VDA 5050 over (S3 onward). Anonymous and plain
+  # MQTT here, for development only; TLS with a certificate per robot comes with S3 (FMS-SEC-02).
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    # The image's own no-auth config (listener 1883, anonymous). No bind mount: mounting a single file
+    # from a Windows folder hangs container creation on Docker Desktop.
+    command: mosquitto -c /mosquitto-no-auth.conf
+    ports:
+      - "1883:1883"
+
+volumes:
+  pgdata:

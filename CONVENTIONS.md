@@ -1,0 +1,194 @@
+# Fleet conventions
+
+What the FMS copies from blue, where it differs on purpose, and why.
+
+Written from blue as it stood on 4 December 2026 (commit `6547b06`), for the build spec "FMS Build Spec for Claude Code" (section 1, step 3). Requirement IDs (FMS-xxx) refer to "Robot Fleet Management System Specification".
+
+## 1. Blue in one page
+
+| Area | What blue does |
+| --- | --- |
+| Python and Django | Python 3.11 in Docker and CI (3.12 in the local venv), Django 4.2.16, DRF 3.15.2 |
+| Project package | `lifeplatform/` at the repo root: `settings.py`, `urls.py`, `celery.py`, `asgi.py`, `wsgi.py`, `gunicorn_conf.py`. Apps live in `apps/<name>/`, registered as `apps.<name>` with a short `label` |
+| Settings | One `settings.py`. Every value comes from `python-decouple` `config('NAME', default=...)`, read from the environment or `.env`. `.env.example` lists them all |
+| Database | `DATABASE_URL`, or `DB_HOST` and the other `DB_*` values, gives Postgres 16. With neither, SQLite (a custom backend with WAL and `BEGIN IMMEDIATE`). One database for every app |
+| Background jobs | Celery 5 with the **SQLAlchemy transport over the same database** as the broker (no Redis), results in `django_celery_results`, schedules in `CELERY_BEAT_SCHEDULE` run by `django_celery_beat`'s database scheduler. Tests switch the broker to `memory://` |
+| Web server | **WSGI**: gunicorn with gthread workers, under supervisord with the Celery worker and beat in the same container. `asgi.py` is Django's stub and is not used |
+| Live updates | No WebSockets. Two views stream Server-Sent Events. No Redis, no Channels |
+| Users | `core.User`: email login, `user_type` (staff, advisor, customer, regulator). `StaffProfile` holds the access level (staff, board, admin) and the person's **functions** (roles, `core_function`, a tree) |
+| Permissions | `FunctionAppAccess` says which apps a function may open. `FunctionCapability` grants write access to a named resource inside an app (`RESOURCE_REGISTRY`). Views use `HasCapability('app', 'resource')`: reads need app access, writes need the capability |
+| Authentication | DRF `TokenAuthentication`, wrapped by `UserTypeGatedTokenAuthentication` (user type gate, idle timeout, forced password change, MFA, APRA logging). Login at `POST /api/auth/login/` returns a token |
+| Audit | **No single audit log.** Each domain has its own history table (`PolicyAuditLog`, `RiskHistory`, `ControlAuditLog`, `ApplicationStatusLog`). The shared shape is `ReasonedHistoryBase`: field, old value, new value, a required reason, who, when |
+| Models | Every model declares `db_table` with its app prefix (`controls_test_plan`). Choices are nested `TextChoices`. `BigAutoField`. `created_at` and `updated_at`, `created_by` where it matters |
+| Business logic | `services.py`, or a `services/` package once it grows: plain functions. Domain errors subclass `ValueError` and carry a message a person can read. Writes run inside `transaction.atomic()` |
+| API | `APIView` classes (and some `@api_view` functions; no ViewSets or routers). Explicit `path()` entries with trailing slashes in each app's `urls.py`, included at `/api/<app>/`. Newer apps build response dicts in small functions (`_contract(c)`); older ones use `ModelSerializer` in `serialisers.py` (12 apps) or `serializers.py` (4). Errors are `{field: [message]}` or `{'error': message}` |
+| Health | `/health/` returns 200 with the latest applied migration per app; `?full=1` lists unapplied ones. Used to check a deploy |
+| Tests | Django's runner (`manage.py test`), not pytest. `apps/<app>/tests/test_<topic>.py`, `APITestCase`, token set with `self.client.credentials(...)`. Test names are sentences: `test_create_with_the_five_fields_and_a_starter_formula`. About 290 test files |
+| Front end | A pnpm workspace of **separate Vite SPAs**, one per app (`frontend/<name>core/`), plain JSX (no TypeScript), React 18, react-router 6, **Tailwind 3 with hand-written components (no component library)**, Vitest with Testing Library and jsdom, ESLint 9. Shared code by relative import (`frontend/brand`, `frontend/release`) |
+| Front-end auth | The `auth` SPA signs in and keeps the token in `localStorage` (`lp_token`, `lp_user`); other SPAs receive it in the URL and strip it. `apiFetch` adds `Authorization: Token ...` and sends a 401 back to sign-in |
+| Serving the SPAs | Each SPA builds into `staticfiles/<name>/` with base `/static/<name>/`; Django serves `index.html` at `/<name>/` and WhiteNoise serves the assets. In development each SPA has its own Vite port and proxies `/api` to `:8000` |
+| Source control | GitLab. Branch per piece of work named `<who>/<what>`, merge request into `main`, squash merge. **Merging is deploying.** A `.githooks/pre-push` hook runs Django tests, front-end tests and lint |
+| CI and deploy | **No GitLab pipeline.** AWS CodePipeline watches `main`: CodeBuild runs `manage.py test`, builds the Docker image to ECR, runs migrations as an ECS task, then deploys. Infrastructure is AWS CDK (TypeScript) in `infra/`: ECS on one EC2 t3.small, RDS Postgres 16, S3 media, SSM secrets, Caddy for TLS, region ap-southeast-2 |
+| Analytics | **No Snowflake** anywhere in blue: no connection, no loader |
+| Logging | `logging.getLogger(__name__)` throughout, plain text to stdout, gunicorn access log with timings, all to CloudWatch |
+| Engineering principles | `docs/lifeplatform_engineering_principles.md`: one source of truth, append-only records, no silent failures (a failed background task leaves a visible record), stubs with production interfaces, tests are part of done, audit everything material |
+
+## 2. Where blue is not what the build spec assumes
+
+These change the plan; each is decided in section 4.
+
+1. **Celery broker.** The spec assumes Redis ("confirm; Redis assumed"). Blue uses the SQLAlchemy transport over Postgres. The FMS needs Redis anyway for live state.
+2. **ASGI server.** Blue runs gunicorn under WSGI. Channels needs an ASGI server, which is a new dependency not on the spec's allowed list (uvicorn or daphne). Channels also needs `channels-redis` for its channel layer, and live state needs the `redis` client. Neither is on the list.
+3. **CI.** Blue has no GitLab CI. Tests run in the pre-push hook and in AWS CodeBuild after merge. S0's "CI green" and section 9's "scenarios run in CI on every merge request" need a pipeline blue doesn't have.
+4. **Authentication.** Token authentication with tokens in `localStorage`, not sessions or SSO. Channels WebSockets can't send an `Authorization` header from a browser, so the live map needs a way to pass the token (decision 16).
+5. **Front-end component library.** There isn't one: Tailwind plus components written in each SPA.
+6. **Audit log.** Blue has per-domain history tables, not a `core_audit_log`. The spec's single append-only `core_audit_log` is new, which suits FMS-AUD-01.
+7. **Snowflake.** Blue has no Snowflake and no "loader pattern" to copy. S10's export has nothing to follow.
+8. **AWS container service.** ECS on a single EC2 instance (not Fargate), deployed by CDK and CodePipeline.
+9. **Django version.** Blue's Django 4.2 reached end of support in April 2026. A new project shouldn't start on it.
+10. **API prefix.** Blue has no versioning (`/api/<app>/`). The spec asks for `/api/v1/`.
+11. **SQLite fallback.** Blue falls back to SQLite locally. The FMS can't: it needs advisory locks (rule 5) and JSONB, so Postgres always, from the dev compose file.
+
+## 3. Conventions the FMS copies
+
+### Layout
+
+```text
+fms/                        repo root (the spec's `fleet`)
+  fleet/                    project package, as blue's lifeplatform/ (decision 9)
+    settings.py  urls.py  asgi.py  routing.py  wsgi.py  celery.py
+  apps/
+    core/ (S0)  site/ map/ robot/ mission/ traffic/ bridge/ fleetcore/ sim/ telemetry/ shared/ (later)
+  frontend/                 pnpm workspace: auth/, operatorcore/, shared/ (decision 7)
+  scenarios/                YAML scenario library (S4)
+  docs/                     the specifications
+  .githooks/pre-push
+  docker-compose.dev.yml  Dockerfile  supervisord.conf
+  .env.example  manage.py  requirements.txt  package.json  pnpm-workspace.yaml
+  CONVENTIONS.md  README.md
+```
+
+App config as blue: `name = 'apps.map'`, `label = 'map'`, `default_auto_field = 'django.db.models.BigAutoField'`. The `site` and `map` labels don't clash with any Django app (Django's is `sites`), and the apps are always imported as `apps.site` and `apps.map`, so they never hide Python's own `site` module or `map` built-in.
+
+### Settings and environment
+
+- One `settings.py`, every value from `config('NAME', default=...)`, safe defaults for development, and a matching line in `.env.example` with a comment.
+- Secrets only from the environment. On site, from an env file outside the repo; on AWS, from SSM, as blue.
+- `TIME_ZONE = 'Australia/Sydney'`, `USE_TZ = True`: the database holds UTC, screens show Sydney time.
+- Under `manage.py test`: Celery broker `memory://`, MD5 password hasher, app logging silenced. All copied from blue.
+
+### Models
+
+- Every model has `class Meta: db_table = '<prefix>_<snake_name>'` with the app's prefix from the build spec section 2.
+- Standard fields: `created_at = DateTimeField(auto_now_add=True)`, `updated_at = DateTimeField(auto_now=True)`, and `created_by` (FK to the user, `SET_NULL`) on anything a person creates.
+- Status and kind fields are nested `TextChoices` with lowercase stored values: `class Status(models.TextChoices): DRAFT = 'draft', 'Draft'`.
+- Append-only tables (`robot_event`, `mission_status_log`, `core_audit_log`) refuse updates and deletes in `save()` and `delete()`, and the admin shows them read-only.
+- Units in field names where it isn't obvious: `max_speed_mps`, `width_m`, `payload_kg`. Metres, seconds and radians.
+- A docstring on each model saying what it is for and any rule that applies, in blue's plain style.
+
+### Services, views and URLs
+
+- Logic in `apps/<app>/services.py` (or `services/`) as plain functions. Views check input, call a service inside `transaction.atomic()`, and shape the response. Services raise a domain error subclassing `ValueError`; views turn it into a 400 with `{'error': message}`.
+- `APIView` classes with explicit `path()` entries, trailing slashes, one `urls.py` per app.
+- Responses built either by `ModelSerializer` in `serializers.py` or by small `_thing(obj)` functions in the view module. The FMS uses `serializers.py` (the American spelling DRF uses) and `ModelSerializer` for plain records. It uses functions only where the shape isn't a model.
+- Every view declares `permission_classes` explicitly. Writes use `HasCapability('<app>', '<resource>')`.
+- `/health/` copied from blue, plus whether `fleetcore` holds the lock and when it last ticked.
+
+### Users, functions and permissions
+
+Copied from blue's core, cut to what the FMS needs:
+
+- `User` with email login. `user_type` keeps only `staff` for now; requesters are staff with a function (decision 6).
+- `StaffProfile` with name and access level (staff, admin) in S0; functions added in S1.
+- `Function` (`core_function`, a tree), `FunctionAppAccess`, `FunctionCapability`, `RESOURCE_REGISTRY`, `HasCapability`, `is_admin`, `IsAdmin`.
+- Functions to seed: Requester, Fleet operator, Infection control, Site admin, Maintenance (FMS spec 13.1).
+- Not copied: advisers, customers, APRA (regulator), the adviser portal testing aids. MFA is left out of S1 and can be copied later unchanged.
+
+### Audit
+
+`core_audit_log` (new, per the build spec): user, time, action, object type and id, before and after (JSON), and a reason where the action needs one, following blue's `ReasonedHistoryBase`. One service function, `core.audit.record(user, action, obj, before, after, reason='')`, is called inside the same transaction as the change. Tests assert a row for every write endpoint.
+
+### Celery
+
+- `fleet/celery.py` as blue: `config_from_object('django.conf:settings', namespace='CELERY')` and `autodiscover_tasks()`.
+- Tasks in `apps/<app>/tasks.py`, `@shared_task(bind=True, max_retries=3)`, log with `logger.exception` and retry.
+- Schedules in `CELERY_BEAT_SCHEDULE` in settings, each with a comment saying why it runs when it does.
+- No silent failures: a task that gives up leaves a record a person can see, not just a log line.
+
+### Logging
+
+Blue logs plain text. The FMS keeps `logging.getLogger(__name__)` and adds one JSON formatter (standard library only) for `fleetcore` and `vdabridge`, with `robot` and `mission` on every line through a `LoggerAdapter`. This meets build spec section 9 with no new dependency.
+
+### Tests
+
+- Django's test runner. Files at `apps/<app>/tests/test_<topic>.py`. Test names are sentences saying what should happen.
+- `APITestCase` with a shared helper `make_user(...)` (taking functions from S1) returning a user and token, as `apps/core/tests/helpers.py` in blue.
+- Each slice adds model, service and API tests. Seeded simulator scenarios are run by a `manage.py` command and are wrapped as tests so CI runs them.
+- Front end: Vitest and Testing Library, a smoke test per page at least.
+
+### Front end
+
+- pnpm workspace, Vite 5, React 18, plain JSX, react-router 6, Tailwind 3 with blue's colour tokens adapted (no Bluegum branding), ESLint 9, Vitest.
+- `frontend/shared/auth.js` holds blue's `apiFetch` and `request()` wrapper (returning `{ ok, data, error }`) and the token handoff; each SPA's `src/api.js` (from S1) builds on it.
+- Builds into `staticfiles/<name>/`. Django serves the SPA's `index.html` and WhiteNoise serves the assets, as blue.
+- New in S7: `react-konva` (and its peer `konva`) for the live map only.
+
+### Git and merge requests
+
+- GitLab, `main` protected, one branch per slice named `<who>/s<n>-<what>` (for example `darren/s2-map-service`), merged by squash through a merge request.
+- Migrations: one set per slice, committed with it, never edited once on `main`.
+- `.githooks/pre-push` as blue: Django tests, front-end tests, lint. Activated with `git config core.hooksPath .githooks`.
+- Commit messages say what the change does for a person, as blue's do.
+
+### Documents and comments
+
+Plain English, short sentences, no em dashes. Comments explain why, not what. README sections: what it is, how to run it, how to test it, what each slice added.
+
+## 4. Decisions
+
+Darren's rule (4 December 2026): where the build spec and blue differ, follow blue; Claude makes the final call and records it here. Each decision says which way it went and why.
+
+| # | Question | Decision | Why |
+| --- | --- | --- | --- |
+| 1 | Separate repo or inside blue | Separate, in `PycharmProjects/fms` (the spec's `fleet`), local git for now | As the spec assumes; the FMS shares no code or data with blue. Push once a GitLab project exists |
+| 2 | Django and Python | **Django 5.2 LTS**, Python 3.12 (Docker and local) | Deviation: blue's Django 4.2 is out of support since April 2026. 3.12 because the local venv is 3.12, so tests run on the version that ships |
+| 3 | Celery broker | **Blue's**: SQLAlchemy transport over Postgres, results in the database, beat on the database scheduler | Follows blue. Celery only runs background jobs here; nothing real-time goes through it |
+| 4 | ASGI server | **daphne** under supervisord | Blue has none (it is WSGI). daphne is Channels' own server, and `runserver` serves ASGI with it in development |
+| 5 | Extra dependencies | S0 adds only blue's list plus `channels` (named in the spec) and `daphne` (needed by it). `redis`, `channels-redis` come in S3 and S7, `konva` with `react-konva` in S7, `cryptography` when map packages are signed, a Snowflake connector at S10 | Smallest set that S0 needs |
+| 6 | Who signs in | Staff users only; requesters are staff with the Requester function (S1) | Blue's adviser, customer and APRA types have no FMS meaning |
+| 7 | Front-end shape | **Blue's**: one SPA per area plus a separate `auth` SPA with the token handoff. S0 has `frontend/auth` and `frontend/operatorcore` (served at `/operator/`). Shared sign-in code in `frontend/shared/`, imported by relative path as blue imports `frontend/brand` | Follows blue. `operatorcore` rather than `fleetcore` so it can't be confused with the control service |
+| 8 | CI | **Blue's**: the pre-push hook (Django tests, migrations check, front-end tests, lint) now; an AWS CodePipeline like blue's when the AWS simulation environment is built. No `.gitlab-ci.yml` | Follows blue. S0's "CI green" is read as the pre-push checks passing. FMS-DEV-06 (scenarios on every change, nightly soak) is met by the hook and then the AWS pipeline |
+| 9 | Project package | `fleet/` | Follows blue's product-named `lifeplatform/`, not the spec's `config/` |
+| 10 | API paths | **Blue's**: `/api/<app>/` (`/api/auth/`, `/api/maps/`...), no version prefix | Follows blue. Robots use VDA 5050 over MQTT, not REST, so there is no outside client to keep stable yet |
+| 11 | File layout | **Blue's**: `docker-compose.dev.yml`, `Dockerfile` and `supervisord.conf` at the repo root. A `deploy/` folder only when the on-site compose file arrives (S11) | Follows blue |
+| 12 | Database | **Postgres only**, everywhere, including tests | Deviation: the FMS needs advisory locks (rule 5) and JSONB, which SQLite lacks |
+| 13 | Dev stack | **Blue's**: services (Postgres, Redis, Mosquitto) in Docker; Django, Celery and Vite run natively. `pnpm dev` starts it all with one command | Follows blue, and meets S0's one-command test |
+| 14 | Production processes | **Blue's**: one image, supervisord running each process, each restarting on its own | Follows blue. `fleetcore` and `vdabridge` become supervisord programs in S3 |
+| 15 | Audit | One append-only `core_audit_log` (S1) | Deviation: FMS-AUD-01 asks for one immutable log of user actions, configuration, map changes and lamp events, which blue's per-domain tables can't give |
+| 16 | WebSocket sign-in | Decided at S7; the plan is a short-lived single-use ticket, so the token never goes in a URL | No blue equivalent |
+| 17 | Snowflake | Decided at S10; until then KPIs live in `telemetry_kpi_daily` | Blue has no Snowflake |
+| 18 | Ports | Postgres 5434, Django 8100, Vite 5277 (auth) and 5278 (operator) | So the FMS runs alongside blue (5432 native, 5433 blue's container, 8000, 5173 to 5188) |
+
+### Deviations from blue, in one table
+
+| Area | Blue | FMS |
+| --- | --- | --- |
+| Django | 4.2 | 5.2 LTS |
+| Server | gunicorn (WSGI) | daphne (ASGI), Channels |
+| Database | Postgres, or SQLite locally | Postgres only |
+| Audit | Per-domain history tables | One `core_audit_log` |
+| Robot messaging (S3) | None | Mosquitto, VDA 5050 over MQTT, `aiomqtt`, `pydantic` |
+| Control loop (S3) | None | `fleetcore`, an asyncio service, one instance by Postgres advisory lock |
+| Live state (S3) | None | Redis |
+| Geometry (S2) | None | GeoJSON in JSONB, Shapely, NetworkX, NumPy |
+| Hosting | AWS only | On-site server pair for the live fleet; AWS for simulation, backups and analytics |
+| Users | Staff, advisers, customers, APRA; MFA | Staff only; MFA can be copied later |
+
+## 5. S0: what was built
+
+See the README's slice log. Acceptance, checked on 4 December 2026:
+
+- `pnpm dev` started Postgres, Redis and Mosquitto, migrated, and ran Django, the Celery worker and beat and both Vite servers.
+- The seeded administrator signed in through the dev proxy, got a token, and `/api/auth/me/` returned them; a wrong password got 400.
+- Pre-push checks pass: 17 Django tests, 5 front-end tests, lint clean, no missing migrations.
+- With `DEBUG=False` under daphne, `/health/`, `/auth/`, `/operator/`, the built assets and `/admin/` all answered 200.

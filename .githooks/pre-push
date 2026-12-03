@@ -1,0 +1,35 @@
+#!/bin/sh
+# Blue's pre-push checks: nothing is pushed unless the Django tests, front-end tests and lint pass.
+# Activate once per clone: git config core.hooksPath .githooks
+# The Django tests need Postgres: `pnpm services` starts it.
+set -e
+
+echo ""
+echo "Running pre-push checks..."
+echo ""
+
+echo "→ Django tests"
+if [ -f ".venv/Scripts/python" ] || [ -f ".venv/Scripts/python.exe" ]; then
+  PYTHON=".venv/Scripts/python"
+elif [ -f ".venv/bin/python" ]; then
+  PYTHON=".venv/bin/python"
+else
+  PYTHON="python"
+fi
+$PYTHON manage.py makemigrations --check --dry-run > /dev/null || { echo "  Missing migrations: run makemigrations"; exit 1; }
+$PYTHON manage.py test --verbosity=0
+echo "  Django: OK"
+echo ""
+
+echo "→ Frontend tests"
+pnpm -r --if-present run test
+echo "  Frontend tests: OK"
+echo ""
+
+echo "→ Frontend lint"
+pnpm -r --if-present run lint
+echo "  Frontend lint: OK"
+echo ""
+
+echo "All checks passed. Pushing..."
+echo ""
