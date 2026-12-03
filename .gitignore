@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Django
+staticfiles/
+media/
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+vite.config.js.timestamp-*.mjs
+dist/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Celery
+celerybeat-schedule.*
