@@ -63,6 +63,10 @@ def live_fields(message):
             errors=[{'type': e.errorType, 'level': e.errorLevel.value, 'description': e.errorDescription}
                     for e in message.errors],
             order_id=message.orderId, order_update_id=message.orderUpdateId, last_node_id=message.lastNodeId,
+            # What the dispatcher follows an order by (S5): nodes still to reach, and each action's status.
+            nodes_left=len(message.nodeStates),
+            actions={a.actionId: a.actionStatus.value for a in message.actionStates
+                     if a.actionType != 'fmsHeartbeat'},
             connection='ONLINE')
         for info in message.information:
             refs = {r.referenceKey: r.referenceValue for r in info.infoReferences}

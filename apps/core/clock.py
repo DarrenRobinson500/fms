@@ -45,6 +45,12 @@ def now():
     return params['sim0'] + params['speed'] * (wall - params['wall0'])
 
 
+def utcnow():
+    """now() as an aware UTC datetime: for records stamped in the FMS's time (missions and their log)."""
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(now(), timezone.utc)
+
+
 def speed():
     """How many clock seconds pass per wall second (1 unless a faster run is published)."""
     params = _params()

@@ -363,6 +363,8 @@ class VirtualRobot:
                     continue
                 gap = math.hypot(ahead[0] - other.x, ahead[1] - other.y)
                 if gap <= (self.model.footprint_length_m + other.model.footprint_length_m) / 2 + ROBOT_CLEARANCE_M - 0.6:
+                    if other.blocked_by == f'robot {self.serial}' and self.serial < other.serial:
+                        continue   # each blocks the other (a merge): the lower serial has right of way
                     self.blocked_by = f'robot {other.serial}'
         if was != self.blocked_by:
             self.dirty = True

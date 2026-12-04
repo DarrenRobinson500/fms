@@ -29,7 +29,7 @@ REASON_PREFIX = 'sim:'
 
 def map_id(version):
     """The mapId robots report for a version: the floor and the version number."""
-    return f'floor{version.floor_id}-v{version.number}'
+    return version.vda_map_id
 
 
 def floor_key(scenario):

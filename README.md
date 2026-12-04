@@ -59,7 +59,7 @@ The pre-push hook runs all three, plus a check for missing migrations, and block
 | Folder | What |
 | --- | --- |
 | `fleet/` | Project package: settings, URLs, ASGI, Celery |
-| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations), `robot` (robot models, robots, events, live state), `map` (map versions, route graph, zones, checks), `bridge` (VDA 5050 and MQTT), `fleetcore` (the control service), `sim` (the robot simulator); the rest as their slices arrive |
+| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations), `robot` (robot models, robots, events, live state), `map` (map versions, route graph, zones, checks), `bridge` (VDA 5050 and MQTT), `fleetcore` (the control service), `sim` (the robot simulator), `mission` (missions, intake, allocation, dispatch); the rest as their slices arrive |
 | `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `sitecore` (site setup), `coreadmin` (people), `shared` (sign-in, the shared header, colours) |
 | `scenarios/` | Simulator scenarios (YAML) |
 | `docs/` | The FMS specification and the build spec |
@@ -83,6 +83,21 @@ Robots speak VDA 5050 2.x over MQTT, on `uagv/v2/<manufacturer>/<serial>/<topic>
 - `/health/` shows which fleetcore is active and how long since its last tick.
 - Robots must send `state` or `visualization` at least twice a second. Recorded example messages, good and bad, are in `apps/bridge/samples/`.
 
+## Missions
+
+A mission asks for a transport (a payload from a source station to a destination) or a simple UV clean (the lamp on at a station for a time). Ask through `POST /api/mission/missions/` with `operator.missions` (Requester, Fleet operator, Infection control, Site admin):
+
+```json
+{"kind": "transport", "source": 12, "destination": 17, "priority": "high", "mass_kg": 4,
+ "latest_delivery": "2026-12-04T03:30:00Z", "window_hard": false}
+```
+
+Intake (FMS-TRN-01) records every request, then queues it (201) or rejects it with a code and a reason (422): an unknown, inactive or wrong-kind station, the same station twice, different floors, nothing on the map, no robot able to do it or carry it, unreachable, a UV station in a UV-prohibited zone, or a time window that is wrong or cannot be met. `apps/mission/intake.py` lists the codes.
+
+fleetcore's dispatcher then, once a second: allocates queued missions to free robots (travel time, priority-weighted lateness and battery; greedy, then optimised within 2 s), sends each robot its VDA 5050 order, follows the mission through its lifecycle from what the robot reports, puts a mission back in the queue if its robot faults before loading, and parks robots left idle on a station. Every status change is in the append-only `mission_status_log`.
+
+You may cancel your own missions (`POST .../missions/<id>/cancel/` with a reason); with `operator.mission_control` (Fleet operator, Site admin) anyone's, and change priority (`.../priority/`). Cancelling a mission under way stops its robot. Until traffic management (S6) an order releases its whole path, so dispatch is for the simulator and the bench only (CONVENTIONS decision 44).
+
 ## Simulator
 
 Virtual robots for development and tests (FMS-DEV-05). Each speaks VDA 5050 over MQTT exactly as a physical robot does, so the FMS treats it as one; it drives the route graph, uses and charges its battery, docks, runs its lamp with its own interlocks, and reports obstacles as change candidates. A scenario in `scenarios/` sets out the floor, the robot models, the robots and a script of orders, faults and obstacles; see `apps/sim/scenario.py` for the format.
@@ -91,7 +106,10 @@ Virtual robots for development and tests (FMS-DEV-05). Each speaks VDA 5050 over
 python manage.py run_sim --scenario twenty_robots --headless             # alone, as fast as it can
 python manage.py run_sim --scenario twenty_robots --speed 20             # live, with pnpm dev running
 python manage.py run_sim --scenario faults_and_changes --seed 3 --duration 60
+python manage.py run_sim --scenario hundred_missions --duration 1800      # 100 transport missions, with pnpm dev running
 ```
+
+A scenario's `missions:` are asked of the FMS through intake during a live run, as an API client would; headless runs skip them. Live runs with the FMS in the loop are limited by the bridge: ten robots keep up at 10x, not at 20x. If live state falls more than 5 s behind, the dispatcher leaves those robots alone and logs a warning.
 
 A live run first makes the scenario's site, floor, published map and robots (manufacturer `fleetsim`), then its robots appear on the Robots page. Faster than real time needs `FLEET_CLOCK=shared` in `.env` (it is in `.env.example`; restart `pnpm dev` after adding it), so fleetcore's heartbeat and watchdog follow the simulator's clock. On site it stays `wall`. The same seed gives the same headless run: the result's `trace_sha256` says so. Runs can also be started and stopped on the Simulator page (`site.simulations`), carried out by the Celery worker.
 
@@ -108,3 +126,4 @@ A live run first makes the scenario's site, floor, published map and robots (man
 | S2 Map service | Robot models with their traversability profile; map versions per floor from ROS grids; route graph and zones; checks (grid, connectivity, keep-out zones, per-model reachability); publish with acknowledged warnings and a second approver for zone changes; published versions locked by triggers; rollback by moving the current pointer; Maps and Robot models pages |
 | S3 Robots and bridge | Robots with maintenance and an append-only event log; VDA 5050 2.x messages checked with pydantic; `vdabridge` (MQTT to and from Redis); live state in Redis; `fleetcore` with the one-instance lock, heartbeat and watchdog (offline within 3 s); recorded sample messages; Robots page with live state |
 | S4 Simulator | Virtual VDA 5050 robots (kinematics, battery, docking, lamp and its interlocks, faults, change candidates); YAML scenarios; seeded, repeatable headless runs; live runs over MQTT faster than real time on a shared clock; `run_sim`, `/api/sim/` and the Simulator page |
+| S5 Missions and dispatch | Missions, tasks and an append-only status log; intake with 12 rejection reasons (FMS-TRN-01); the allocator (greedy, then optimised within 2 s); VDA 5050 orders; fleetcore's dispatcher (lifecycle, faults, cancelling, parking, simple UV); `/api/mission/`; mission workloads in scenarios; 100 missions on 10 virtual robots, in tests and live |

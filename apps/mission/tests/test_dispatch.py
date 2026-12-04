@@ -1,0 +1,215 @@
+"""Dispatch, with the simulator in the loop (harness.py): missions go from intake through allocation and
+orders to the robots and back through their state, as in fleetcore, but in one process and in step.
+
+S5 acceptance: 100 transport missions on 10 virtual robots all complete."""
+import collections
+
+from django.test import TestCase
+
+from apps.mission.models import Mission, StatusLog
+from apps.robot.models import Robot
+
+from .harness import FleetHarness
+from .helpers import ask, at, scenario, world
+
+TRANSPORT_LIFECYCLE = ['requested', 'validated', 'queued', 'assigned', 'to_source', 'at_source', 'loaded',
+                       'in_transit', 'at_destination', 'delivered', 'closed']
+
+
+def all_ended(h):
+    states = h.mission_states()
+    return not h.workload and states and all(s in ('closed', 'rejected', 'failed', 'cancelled') for s in states.values())
+
+
+class HundredMissionsTest(TestCase):
+
+    def test_one_hundred_transport_missions_on_ten_robots_all_complete(self):
+        sc = scenario(missions=None)
+        self.assertEqual(len(sc.robot_list()), 10)
+        self.assertEqual(len(sc.mission_list()), 100)
+        h = FleetHarness(sc)
+        finished = h.run(3600, until=all_ended)
+        states = collections.Counter(h.mission_states().values())
+        self.assertTrue(finished, f'not finished after an hour: {states}')
+        self.assertEqual(states, {'closed': 100})
+        # Every mission went through the whole lifecycle, in order, and its tasks are all done.
+        for mission in Mission.objects.filter(pk__in=h.missions).prefetch_related('log', 'tasks'):
+            self.assertEqual([r.to_status for r in mission.log.all()], TRANSPORT_LIFECYCLE, mission.pk)
+            self.assertEqual({t.status for t in mission.tasks.all()}, {'done'})
+        # The work was shared out, and every robot is free at the end.
+        used = collections.Counter(Mission.objects.filter(pk__in=h.missions).values_list('robot__serial', flat=True))
+        self.assertGreaterEqual(len(used), 9, used)   # one may be kept free for emergencies (FMS-SCH-05)
+        self.assertGreater(len(h.sent), 100)
+        print(f'\n  100 missions on 10 robots in {h.sim.elapsed:.0f} simulated seconds; '
+              f'missions per robot {sorted(used.values())}')
+
+    def test_the_same_seed_gives_the_same_dispatch(self):
+        def run():
+            h = FleetHarness(scenario(robots=3, missions=[
+                {'generate': 6, 'every_s': 4, 'stations': ['Pharmacy', 'Kitchen', 'Ward 1', 'Ward 3']}]))
+            h.run(400, until=all_ended)
+            assignments = list(Mission.objects.filter(pk__in=h.missions).order_by('pk')
+                               .values_list('robot__serial', 'status'))
+            Mission.objects.filter(pk__in=h.missions).update(status='closed')
+            return assignments, round(h.sim.elapsed), h.trace.hexdigest()
+        self.assertEqual(run(), run())
+
+
+class FaultTest(TestCase):
+
+    def harness(self, robots=2, **kwargs):
+        return FleetHarness(scenario(robots=robots, **kwargs))
+
+    def assigned(self, h, mission):
+        mission.refresh_from_db()
+        return mission.robot.serial if mission.robot else None
+
+    def test_a_robot_that_fails_before_loading_loses_the_mission_to_another(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(3)
+        first = self.assigned(h, mission)
+        self.assertIsNotNone(first)
+        h.sim.robots[first].inject('bumper', h.now, 60)
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertNotEqual(mission.robot.serial, first)
+        requeued = StatusLog.objects.get(mission=mission, to_status='queued', from_status__in=['assigned', 'to_source'])
+        self.assertIn('fatal error: bumperContact', requeued.reason)
+
+    def test_a_loaded_mission_stays_with_its_robot_through_a_fault(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        robot = self.assigned(h, mission)
+        h.sim.robots[robot].inject('bumper', h.now, 8)
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('closed', robot))
+        self.assertFalse(StatusLog.objects.filter(mission=mission, to_status='queued').exclude(from_status='validated').exists())
+
+    def test_maintenance_under_way_fails_the_mission(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        Robot.objects.filter(missions=mission).update(status=Robot.Status.MAINTENANCE)
+        h.run(3)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertIn('taken out of service', mission.log.last().reason)
+
+    def test_cancelling_a_mission_under_way_stops_its_robot(self):
+        h = self.harness(robots=1)
+        mission = ask(h.stations, source='Stores', destination='Ward 2', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(20)
+        robot = h.sim.robots[self.assigned(h, mission)]
+        self.assertTrue(robot.order_active())
+        Mission.objects.filter(pk=mission.pk).update(cancel_requested=True)   # as the API does
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'cancelled')
+        self.assertFalse(robot.order_active())
+        self.assertEqual(robot.v, 0)
+        cancels = [b for _, _, kind, b in h.sent if kind == 'instantActions'
+                   and b['actions'][0]['actionType'] == 'cancelOrder']
+        self.assertEqual(len(cancels), 1)
+
+    def test_an_idle_robot_goes_to_park(self):
+        h = self.harness(robots=1)
+        mission = ask(h.stations, source='Pharmacy', destination='Ward 1', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(400, until=all_ended)
+        robot = h.sim.robots[Mission.objects.get(pk=mission.pk).robot.serial]
+        self.assertEqual(robot.last_node_id, 'BS4', 'it delivered to Ward 1')
+        h.run(120)
+        self.assertIn(robot.last_node_id, {f'TS{i}' for i in range(9)} | {'BS8'}, 'it parked')
+
+
+class StaleStateTest(TestCase):
+    """The dispatcher acts only on live state it can trust (rule 2): found when a live run at 20x outpaced
+    the bridge, and every new order was taken for refused and sent again."""
+
+    def queued_count(self, mission):
+        return StatusLog.objects.filter(mission=mission, to_status='queued').count()
+
+    def test_a_robot_with_stale_live_state_is_not_given_work(self):
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        h.bridge_behind = True
+        h.run(6)   # past LIVE_STALE_S
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(30)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot), ('queued', None))
+        h.bridge_behind = False
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertEqual(self.queued_count(mission), 1)
+
+    def test_an_order_is_not_taken_for_refused_while_the_bridge_is_behind(self):
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        mission = ask(h.stations, source='Stores', destination='Ward 2', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(1, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'assigned')
+        h.bridge_behind = True   # the order is out; the robot's taking it is not seen
+        h.run(40)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'assigned')
+        orders_sent = [b for _, _, kind, b in h.sent if kind == 'order']
+        self.assertEqual(len(orders_sent), 1, 'no second order to a robot already running the first')
+        h.bridge_behind = False
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertEqual(self.queued_count(mission), 1)
+
+    def test_an_order_the_robot_does_not_take_goes_back_to_the_queue(self):
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        h.sim.robots['TUG01'].receive = lambda kind, body, now: None   # deaf to orders, still reporting
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(25)
+        requeued = StatusLog.objects.filter(mission=mission, to_status='queued', from_status='assigned')
+        self.assertTrue(requeued.exists())
+        self.assertIn('did not take the order', requeued.first().reason)
+
+
+class UvTest(TestCase):
+
+    def test_a_uv_mission_irradiates_at_its_station(self):
+        h = FleetHarness(scenario(robots=1, uv=True))
+        mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=60, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(600, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed', list(mission.log.values_list('to_status', 'reason')))
+        self.assertEqual(mission.robot.serial, 'UV01', 'only the UV robot can')
+        self.assertGreaterEqual(mission.irradiated_s, 58)
+        self.assertEqual(list(mission.log.values_list('to_status', flat=True)),
+                         ['requested', 'validated', 'queued', 'assigned', 'to_area', 'at_area', 'irradiating',
+                          'completed', 'closed'])
+        lamp = [b for _, _, k, b in h.sent if k == 'instantActions'
+                and b['actions'][0]['actionType'] == 'startIrradiation']
+        self.assertEqual(len(lamp), 1)
+
+    def test_a_person_interrupts_the_irradiation(self):
+        h = FleetHarness(scenario(robots=1, uv=True))
+        mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=120, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(600, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'irradiating')
+        h.run(20)
+        h.sim.robots['UV01'].inject('person', h.now, 5)
+        h.run(10)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertIn('interrupted after', mission.log.last().reason)
+        self.assertFalse(h.sim.robots['UV01'].lamp_on)

@@ -10,6 +10,10 @@ CAPABILITIES = [
     ('transport', 'Transport'),
     ('uv_surface', 'UV surface irradiation'),
     ('uv_air', 'UV air treatment'),
+    # Handling classes (FMS spec 6.1) a transport robot must have to carry them (S5).
+    ('secure_compartment', 'Locked compartment (secure payloads)'),
+    ('temperature_controlled', 'Temperature-controlled compartment'),
+    ('hazardous_goods', 'Certified for hazardous goods'),
 ]
 
 

@@ -1,0 +1,102 @@
+"""The simulator and the dispatcher in one process, in step: the FMS's side of the loop without MQTT or
+Redis, so a whole day of missions runs in seconds and repeats exactly.
+
+Each simulated second the harness plays fleetcore: it sends every robot fmsHeartbeat and runs the real
+dispatcher on live state built, as the bridge builds it, from the robots' own messages (decoded and checked
+by the bridge's code). The scenario's missions go through the real intake at their times."""
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+
+from apps.bridge.bridge import live_fields
+from apps.bridge.messages import decode, topic_for
+from apps.mission import routing
+from apps.mission.dispatcher import DISPATCH_EVERY_S, Dispatcher
+from apps.mission.intake import Request, submit
+from apps.mission.models import Mission
+from apps.robot.live import robot_key
+from apps.sim.engine import DT, EPOCH, MANUFACTURER, Simulation
+from apps.sim.setup import prepare
+from apps.site.models import Station
+
+OFFLINE_AFTER_S = 2.5
+MISSION_ID = re.compile(r'\bm(\d+)-')
+
+
+class FleetHarness:
+
+    def __init__(self, scenario, seed=None):
+        routing.forget()
+        self.version, self.robots = prepare(scenario)
+        self.sim = Simulation(scenario, seed, map_id=self.version.vda_map_id, t0=EPOCH)
+        self.dispatcher = Dispatcher()
+        self.live, self.seen = {}, {}
+        self.stations = {s.name: s for s in Station.objects.filter(floor=self.version.floor)}
+        self.workload = scenario.mission_list(seed)
+        self.missions = []
+        self.sent = []
+        # Every message both ways, with mission ids as their order of arrival: two runs in one database give
+        # their missions different primary keys, which the order ids carry (the simulator's own trace has them).
+        self.trace = hashlib.sha256()
+        # A bridge that has fallen behind: robots still count as heard from (online), but their live state
+        # stops changing, as when the bridge's backlog grows.
+        self.bridge_behind = False
+
+    @property
+    def now(self):
+        return self.sim.now
+
+    def live_view(self):
+        out = {}
+        for key, state in self.live.items():
+            out[key] = {**state, 'online': self.now - self.seen.get(key, -1e9) <= OFFLINE_AFTER_S}
+        return out
+
+    def submit(self, spec):
+        when = datetime.fromtimestamp(self.now, timezone.utc)
+        latest = datetime.fromtimestamp(self.now + spec.window_s, timezone.utc) if spec.window_s else None
+        mission = submit(None, Request(kind=spec.kind, source=self.stations.get(spec.source),
+                                       destination=self.stations.get(spec.destination), priority=spec.priority,
+                                       mass_kg=spec.mass_kg, handling=spec.handling, latest_delivery=latest,
+                                       window_hard=spec.window_hard, duration_s=spec.duration_s),
+                         via=Mission.Via.SIMULATOR, now=when)
+        self.missions.append(mission.pk)
+        return mission
+
+    def run(self, seconds, until=None):
+        """Runs for up to `seconds` simulated seconds, or until until(harness) is true (checked each second)."""
+        per_second = round(1 / DT)
+        end = self.sim.elapsed + seconds
+        while self.sim.elapsed < end - 1e-9:
+            if self.sim.tick % per_second == 0:
+                while self.workload and self.workload[0].at <= self.sim.elapsed + 1e-9:
+                    self.submit(self.workload.pop(0))
+                for serial in self.sim.robots:
+                    self.sim.deliver(serial, 'instantActions', self.sim.instant(serial, 'fmsHeartbeat'))
+                if self.sim.tick % round(DISPATCH_EVERY_S / DT) == 0:
+                    for key, kind, body in self.dispatcher.step(self.now, self.live_view()):
+                        self.sent.append((self.sim.elapsed, key, kind, body))
+                        self._trace(f'fms>{key}/{kind}', body)
+                        self.sim.deliver(key.split('/', 1)[1], kind, json.loads(json.dumps(body)))
+                if until and until(self):
+                    return True
+            for serial, kind, body in self.sim.step():
+                self._trace(f'{serial}/{kind}', body)
+                if kind not in ('state', 'visualization'):
+                    continue
+                _, message = decode(str(topic_for(MANUFACTURER, serial, kind)), json.dumps(body).encode())
+                key = robot_key(MANUFACTURER, serial)
+                self.seen[key] = self.now
+                if not self.bridge_behind:
+                    self.live.setdefault(key, {}).update(live_fields(message))
+        return False
+
+    def _trace(self, where, body):
+        index = {pk: i for i, pk in enumerate(self.missions)}
+        text = json.dumps(body, sort_keys=True, separators=(',', ':'))
+        text = MISSION_ID.sub(lambda m: f'm#{index.get(int(m.group(1)), m.group(1))}-', text)
+        self.trace.update(f'{where}:{text}'.encode())
+
+    def mission_states(self):
+        return dict(Mission.objects.filter(pk__in=self.missions).values_list('pk', 'status'))

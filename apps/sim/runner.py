@@ -49,11 +49,40 @@ def headless(scenario, seed=None, duration_s=None):
     stats = sim.stats()
     stats.update(wall_seconds=round(wall, 3), speed_achieved=round(sim.elapsed / wall, 1) if wall else None,
                  max_lag_s=0.0)
+    if scenario.missions:
+        stats['missions_skipped'] = len(scenario.mission_list(seed))   # nothing to ask without an FMS
     return stats
 
 
+def workload_submitter(floor):
+    """For live runs: asks the FMS for a scenario mission through intake, as an API client would (it runs
+    on a worker thread, so it closes its connection each time)."""
+    from datetime import datetime, timedelta, timezone as tz
+
+    from django.db import connection
+
+    from apps.mission.intake import Request, submit
+    from apps.mission.models import Mission
+    from apps.site.models import Station
+
+    stations = {s.name: s for s in Station.objects.filter(floor=floor)}
+
+    def submit_one(spec, now):
+        when = datetime.fromtimestamp(now, tz.utc)
+        try:
+            mission = submit(None, Request(
+                kind=spec.kind, source=stations.get(spec.source), destination=stations.get(spec.destination),
+                priority=spec.priority, mass_kg=spec.mass_kg, handling=spec.handling,
+                latest_delivery=when + timedelta(seconds=spec.window_s) if spec.window_s else None,
+                window_hard=spec.window_hard, duration_s=spec.duration_s), via=Mission.Via.SIMULATOR, now=when)
+            return mission.pk
+        finally:
+            connection.close()
+    return submit_one
+
+
 async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim', run_label='cli',
-               should_stop=None, ready=None):
+               should_stop=None, ready=None, submit_mission=None):
     """Runs the scenario's robots over MQTT for duration_s simulated seconds (or until should_stop() is true,
     asked about once a wall second). Returns the run's stats."""
     import aiomqtt
@@ -72,6 +101,7 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
         raise RunError(f'Another simulator run ({other}) is using the shared clock; stop it first.')
     lag = {'max': 0.0}
     clients = {}
+    submitted = []
     try:
         async with contextlib.AsyncExitStack() as stack:
             for serial in sim.robots:
@@ -92,7 +122,9 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
             fleetlog.log(logger, logging.INFO, 'simulator run started', run=run_label, robots=len(clients),
                          speed=speed, seed=sim.seed)
             try:
-                await _pace(sim, clients, speed, wall0, end, should_stop, redis_client if shared else None, lag)
+                workload = scenario.mission_list(seed) if submit_mission else []
+                await _pace(sim, clients, speed, wall0, end, should_stop, redis_client if shared else None, lag,
+                            workload, submit_mission, submitted)
             finally:
                 for task in tasks:
                     task.cancel()
@@ -110,6 +142,8 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
                  max_lag_s=round(lag['max'], 3),
                  # Robots still hearing the FMS's heartbeat at the end: all of them, if the FMS kept up.
                  heartbeat_ok=sum(r.heartbeat_ok(sim.now) for r in sim.robots.values()))
+    if submit_mission:
+        stats['missions'] = submitted
     fleetlog.log(logger, logging.INFO, 'simulator run ended', run=run_label, **{k: stats[k] for k in
                                                                                ('sim_seconds', 'speed_achieved')})
     return stats
@@ -133,9 +167,13 @@ async def _inbound(serial, client, sim):
         sim.deliver(serial, kind, body)
 
 
-async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag):
+async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag, workload=(), submit_mission=None,
+                submitted=None):
     next_stop_check = next_keep = time.time()
+    workload = list(workload)
     while sim.elapsed < end - 1e-9:
+        while workload and workload[0].at <= sim.elapsed + 1e-9:
+            submitted.append(await asyncio.to_thread(submit_mission, workload.pop(0), sim.now))
         target = wall0 + (sim.elapsed + DT) / speed
         delay = target - time.time()
         if delay > 0:
@@ -189,7 +227,8 @@ def execute(run_id):
 
             selector_policy()
             stats = asyncio.run(live(scenario, seed=run.seed, speed=run.speed, duration_s=run.duration_s,
-                                     map_id=map_id(version), run_label=f'run {run_id}', should_stop=should_stop))
+                                     map_id=map_id(version), run_label=f'run {run_id}', should_stop=should_stop,
+                                     submit_mission=workload_submitter(version.floor)))
         run.refresh_from_db(fields=['stop_requested'])
         run.status = SimRun.Status.STOPPED if run.stop_requested else SimRun.Status.FINISHED
         run.result = stats
