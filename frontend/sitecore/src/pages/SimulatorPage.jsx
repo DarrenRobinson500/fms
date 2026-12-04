@@ -98,13 +98,14 @@ export default function SimulatorPage({ editable }) {
       {chosen && <p className="text-sm text-muted">{chosen.description}</p>}
       <table className="w-full text-sm text-primary">
         <thead className="text-left text-muted">
-          <tr><th>Run</th><th>Scenario</th><th>Mode</th><th>Seed</th><th>Speed</th><th>Status</th><th>Result</th><th /></tr>
+          <tr><th>Run</th><th>Scenario</th><th title="Choose this floor on the operator map">Location</th><th>Mode</th><th>Seed</th><th>Speed</th><th>Status</th><th>Result</th><th /></tr>
         </thead>
         <tbody>
           {runs.map(run => (
             <tr key={run.id} className="align-top">
               <td className="py-1">{run.id}</td>
               <td>{run.scenario_name}</td>
+              <td>{run.location ? `${run.location.site}: ${run.location.floor}` : ''}</td>
               <td>{run.mode}</td>
               <td>{run.seed}</td>
               <td>{run.speed}×</td>

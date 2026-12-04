@@ -9,8 +9,12 @@ it
 3. carries out cancellations asked for through the API (only fleetcore talks to robots);
 4. allocates queued missions to free robots (allocator.py) and gives each its route, as a plan, to traffic
    (apps.traffic.manager), which reserves the way ahead and releases the order to the robot a piece at a time;
-5. sends a robot that has stood idle on a station for IDLE_BEFORE_PARK_S to a free parking station, so it
-   does not block the station (the minimum of FMS-SCH-06; S8 adds charging and demand-weighted parking).
+5. sends robots to charge (charging.py, FMS spec 10): a robot below its critical level gives back work it
+   has not started; one below must-charge gets no new mission and charges as soon as it is free; an idle one
+   below its opportunistic level charges rather than parks. No mission is given that would leave a robot
+   without its reserve on reaching a charger afterwards (FMS-NRG-02);
+6. sends a robot that has stood idle for IDLE_BEFORE_PARK_S, and needs no charge, to a free parking space,
+   preferring those nearest where missions have lately begun (FMS-SCH-06).
 
 It acts only on live state it can trust. A robot online but whose newest report (its own VDA 5050 timestamp)
 is more than LIVE_STALE_S behind the FMS clock is stale: the bridge is behind, or the robot's clock is wrong.
@@ -41,9 +45,10 @@ from apps.site.models import Station
 
 from apps.traffic.manager import Plan, Traffic
 
-from . import allocator, orders, routing
+from . import allocator, energy, orders, routing
+from .charging import Charging
 from .intake import HANDLING_S, needed_capabilities, transition
-from .models import LOADED_OR_LATER, WITH_ROBOT, Mission, Status, Task
+from .models import CHARGE_ACTIVE, LOADED_OR_LATER, WITH_ROBOT, Mission, Status, Task
 
 logger = logging.getLogger('fleet.dispatch')
 
@@ -51,6 +56,8 @@ DISPATCH_EVERY_S = 1.0
 ORDER_ACCEPT_TIMEOUT_S = 15.0
 LAMP_START_TIMEOUT_S = 10.0
 IDLE_BEFORE_PARK_S = 10.0
+DEMAND_WINDOW_S = 7200.0       # parking looks at where missions began in the last two hours (FMS-SCH-06)
+PARK_TRAVEL_WEIGHT = 0.25      # of the trip to a space, against its distance from that demand
 EARLY_DISPATCH_S = 60.0        # a mission with an earliest pickup is dispatched this long before it
 UV_TOLERANCE_S = 1.5           # lamp-on time counts as enough within this (the dispatcher samples once a second)
 EMERGENCY_RESERVE = {8: 1}     # FMS-SCH-05: from 8 robots in service, keep 1 free for emergencies
@@ -92,6 +99,9 @@ class Dispatcher:
         self.stale_logged = set()   # robot ids whose staleness has been logged
         self.stopped = set()   # robot keys under a fleet stop (fleetcore's): left alone, as if stale
         self._spaces = {}      # floor id -> parking nodes, for one step
+        self._demand = {}      # floor id -> {node: missions begun there lately}, for one step
+        self.charging = Charging(self)
+        self.pending_out = []  # instant actions decided outside a step's own list (stopCharging)
 
     # The step.
 
@@ -104,6 +114,8 @@ class Dispatcher:
         views = {pk: self._view(robot, live, current, now) for pk, robot in robots.items()}
         out = []
         self._spaces = {}
+        self._demand = {}
+        self.charging.new_step()
         active = list(Mission.objects.filter(status__in=WITH_ROBOT).select_related('source', 'destination', 'robot'))
         busy = set()
         for mission in active:
@@ -112,11 +124,15 @@ class Dispatcher:
                 self._follow(mission, view, now, out)
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
-        # A robot with a mission under way (unloading, irradiating) is not asked to move aside by traffic.
+        self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
+        # A robot with a mission under way (unloading, irradiating, charging) is not asked to move aside.
         self.traffic.pinned = {views[pk].key for pk in busy if pk in views}
         self._cancel_queued_requests(now)
         self._allocate(views, busy, now, out)
+        self.charging.step(views, busy, now, out)
         self._park(views, busy, now, out)
+        out += self.pending_out
+        self.pending_out = []
         return out
 
     def _view(self, robot, live, current, now):
@@ -169,7 +185,7 @@ class Dispatcher:
     def _signature(self, mission, view, now):
         """What following a mission depends on. None: follow it whatever (it has timers running)."""
         ours = view.live.get('order_id') == mission.order_id
-        if mission.status in (Status.IRRADIATING, Status.AT_AREA) or not ours:
+        if mission.status in (Status.IRRADIATING, Status.AT_AREA) or mission.kind == Mission.Kind.CHARGE or not ours:
             return None
         actions = view.live.get('actions') or {}
         return (mission.status, mission.cancel_requested, view.problem, view.order_done, view.node,
@@ -188,14 +204,21 @@ class Dispatcher:
                 return
             at = _dt(now)
             ours = view.live.get('order_id') == mission.order_id and bool(mission.order_id)
+            charge = mission.kind == Mission.Kind.CHARGE
             if mission.cancel_requested:
                 self.traffic.cancel(view.key, now, mission.order_id)
                 if mission.status == Status.IRRADIATING and view.live.get('online'):
                     out.append((view.key, 'instantActions', orders.instant(
                         orders.action('stopIrradiation', f'm{mission.pk}-uv-stop', 'NONE'))))
+                if charge and mission.status == Status.CHARGING and view.live.get('online'):
+                    out.append((view.key, 'instantActions', orders.instant(
+                        orders.action('stopCharging', f'm{mission.pk}-charge-stop', 'NONE'))))
                 self._end(mission, Status.CANCELLED, at, 'cancelled at the operator\'s request')
                 return
             if view.problem:
+                if charge:   # nothing to requeue: the FMS sends it again once the robot is well
+                    self.traffic.cancel(view.key, now, mission.order_id)
+                    return self._end(mission, Status.CANCELLED, at, f'{view.robot.name}: {view.problem}')
                 self._robot_trouble(mission, view, now, at)
                 return
             if not ours:
@@ -204,9 +227,14 @@ class Dispatcher:
                 if mission.order_sent_at and reported - mission.order_sent_at.timestamp() > ORDER_ACCEPT_TIMEOUT_S:
                     errors = ', '.join(e.get('description') or e['type'] for e in view.live.get('errors') or [])
                     self.traffic.cancel(view.key, now, mission.order_id)
-                    self._requeue(mission, at, f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else ''))
+                    why = f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else '')
+                    if charge:
+                        return self._end(mission, Status.FAILED, at, why)
+                    self._requeue(mission, at, why)
                 return
-            if mission.kind == Mission.Kind.TRANSPORT:
+            if charge:
+                self.charging.follow(mission, view, now, at, out)
+            elif mission.kind == Mission.Kind.TRANSPORT:
                 self._follow_transport(mission, view, at)
             else:
                 self._follow_uv(mission, view, now, at, out)
@@ -329,7 +357,13 @@ class Dispatcher:
     # Allocating.
 
     def _allocate(self, views, busy, now, out):
-        free = [v for v in views.values() if not v.problem and not v.stale and v.robot.pk not in busy
+        # A robot charging is offered too once above its opportunistic level: a mission ends the charge.
+        self._charging_now = {m.robot_id: m for m in Mission.objects.filter(
+            kind=Mission.Kind.CHARGE, status=Status.CHARGING)}
+        offered = {pk for pk, m in self._charging_now.items() if pk in views and
+                   (views[pk].live.get('battery') or 0) >= views[pk].robot.model.charge_opportunistic_pct}
+        free = [v for v in views.values() if not v.problem and not v.stale
+                and (v.robot.pk not in busy or v.robot.pk in offered)
                 and v.order_done and not self.traffic.busy(v.key)]
         if not free:
             self.last_allocation = None
@@ -350,7 +384,8 @@ class Dispatcher:
             for m in queued]
         offer_list = [allocator.Offer(id=v.robot.pk, capabilities=frozenset(v.robot.model.capabilities),
                                       payload_kg=v.robot.model.payload_kg, battery_pct=v.live.get('battery'),
-                                      floor_id=v.version.floor_id) for v in free]
+                                      floor_id=v.version.floor_id, must_pct=v.robot.model.charge_must_pct,
+                                      opportunistic_pct=v.robot.model.charge_opportunistic_pct) for v in free]
 
         def eta(need, offer):
             return self._eta(missions[need.id], offers[offer.id])
@@ -361,16 +396,27 @@ class Dispatcher:
             self._assign(missions[mission_id], offers[robot_id], cost, eta_s, result.method, now, out)
 
     def _eta(self, mission, view):
-        r = view.routes
+        """Seconds until the robot would have done the mission; inf if it cannot, including when it would not
+        then reach a charger with its reserve left (FMS-NRG-02). On a floor with no chargers only the mission
+        itself is counted: there is nowhere to charge either way."""
+        r, model = view.routes, view.robot.model
         if mission.kind == Mission.Kind.TRANSPORT:
             src, dst = r.station_node.get(mission.source_id), r.station_node.get(mission.destination_id)
             if src is None or dst is None:
                 return allocator.INF
-            return r.seconds(view.node, src) + HANDLING_S + r.seconds(src, dst) + HANDLING_S
-        target = r.station_node.get(mission.destination_id)
-        if target is None:
+            travel, still, lamp, end = r.seconds(view.node, src) + r.seconds(src, dst), 2 * HANDLING_S, 0.0, dst
+        else:
+            end = r.station_node.get(mission.destination_id)
+            if end is None:
+                return allocator.INF
+            travel, still, lamp = r.seconds(view.node, end), 0.0, mission.duration_s or 0.0
+        if travel == allocator.INF:
             return allocator.INF
-        return r.seconds(view.node, target) + (mission.duration_s or 0)
+        after = self.charging.to_nearest_s(view, end) if self.charging.chargers(view) else 0.0
+        if not energy.enough(model, view.live.get('battery'), energy.wh(model, travel, still, lamp),
+                             energy.wh(model, after)):
+            return allocator.INF
+        return travel + still + lamp
 
     def _assign(self, mission, view, cost, eta_s, method, now, out):
         r = view.routes
@@ -399,6 +445,9 @@ class Dispatcher:
                                 'done_by': (at.timestamp() + eta_s)}
             mission.save()
             self._tasks(mission, 1, None, at)
+        session = getattr(self, '_charging_now', {}).get(view.robot.pk)
+        if session is not None:
+            self.charging.end_for(session, view, now, f'for mission {mission.pk}')
         self.parking.pop(view.robot.pk, None)
         self.idle_since.pop(view.robot.pk, None)
         self.traffic.start(view.key, plan, now)
@@ -425,11 +474,15 @@ class Dispatcher:
                 continue
             taken = {v.node for v in views.values() if v.robot.pk != pk} | {
                 node for other, (node, _) in self.parking.items() if other != pk}
-            options = sorted((view.routes.seconds(view.node, n), n) for n in spaces if n not in taken)
-            options = [(s, n) for s, n in options if s < allocator.INF]
+            demand = self._demand_at(view, now)
+            options = []
+            for n in spaces - taken:
+                trip = view.routes.seconds(view.node, n)
+                if trip < allocator.INF:
+                    options.append((PARK_TRAVEL_WEIGHT * trip + self._demand_s(view, n, demand), n))
             if not options:
                 continue
-            node = options[0][1]
+            node = min(options)[1]
             order_id = f'park-{pk}-{int(now * 1000)}'
             avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node, node}
             self.traffic.start(view.key, Plan(order_id, view.routes.path(view.node, node, avoid), priority='park',
@@ -437,6 +490,29 @@ class Dispatcher:
             self.parking[pk] = (node, order_id)
             self.idle_since.pop(pk, None)
             fleetlog.log(logger, logging.INFO, 'sent to park', robot=view.key, node=node)
+
+    def _demand_at(self, view, now):
+        """{node: how many missions began there} on the robot's floor in the last DEMAND_WINDOW_S: the pickup
+        of a transport, the station of a UV clean. The recent past stands in for the forecast for now."""
+        floor = view.version.floor_id
+        if floor not in self._demand:
+            counts = {}
+            recent = Mission.objects.filter(floor_id=floor, requested_at__gte=_dt(now - DEMAND_WINDOW_S))                 .exclude(kind=Mission.Kind.CHARGE).values_list('kind', 'source_id', 'destination_id')
+            for kind, source, destination in recent:
+                node = view.routes.station_node.get(source if kind == Mission.Kind.TRANSPORT else destination)
+                if node is not None:
+                    counts[node] = counts.get(node, 0) + 1
+            self._demand[floor] = counts
+        return self._demand[floor]
+
+    @staticmethod
+    def _demand_s(view, space, demand):
+        """Average seconds from a parking space to where missions began (0 with no demand to go by)."""
+        total = sum(demand.values())
+        if not total:
+            return 0.0
+        seconds = sum(count * view.routes.seconds(space, node) for node, count in demand.items())
+        return seconds / total if seconds < allocator.INF else allocator.INF
 
     def _parking_nodes(self, view):
         floor = view.version.floor_id

@@ -4,11 +4,12 @@ Cost of giving mission m to robot r:
 
     travel time (r to the source, then source to destination, with handling)
   + priority weight x lateness (seconds past the latest delivery, if any)
-  + battery penalty (seconds per % below the opportunistic charge level)
+  + battery penalty (seconds per % below the robot model's opportunistic charge level)
 
 Leaving m in the queue costs its priority weight x (DEFER_S + how long it has already waited), so urgent
-and long-waiting missions are served first. Robots below the must-charge level, and pairs the robot cannot
-do, are not considered.
+and long-waiting missions are served first. Robots below their must-charge level, and pairs the robot cannot
+do (the dispatcher's eta is inf, which includes a mission that would leave too little charge), are not
+considered.
 
 It is solved twice: greedily (most urgent mission first, cheapest robot) and exactly as an assignment
 problem (Hungarian method). The cheaper answer is used; if the exact solve runs past its 2 s budget, the
@@ -24,8 +25,6 @@ from dataclasses import dataclass, field
 PRIORITY_WEIGHT = {'emergency': 20.0, 'high': 5.0, 'normal': 1.0, 'low': 0.3}
 DEFER_S = 300.0
 BATTERY_PENALTY_S_PER_PCT = 2.0
-OPPORTUNISTIC_PCT = 60.0      # FMS-NRG-03 defaults
-MUST_CHARGE_PCT = 25.0
 BUDGET_S = 2.0
 DEFER_GAIN_FLOOR = 1e6   # serve a mission a robot can do, however far: waiting never gets it there sooner
 INF = math.inf
@@ -51,6 +50,8 @@ class Offer:
     payload_kg: float
     battery_pct: float | None
     floor_id: int | None
+    must_pct: float = 25.0             # FMS-NRG-03 defaults; the robot model's own in practice
+    opportunistic_pct: float = 60.0
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Result:
 def can_do(need, offer):
     return (need.capabilities <= offer.capabilities and need.mass_kg <= offer.payload_kg
             and need.floor_id == offer.floor_id
-            and (offer.battery_pct is None or offer.battery_pct >= MUST_CHARGE_PCT))
+            and (offer.battery_pct is None or offer.battery_pct >= offer.must_pct))
 
 
 def defer_cost(need):
@@ -76,7 +77,7 @@ def cost(need, offer, eta_s):
     if eta_s == INF or not can_do(need, offer):
         return INF
     late = max(0.0, eta_s - need.latest_s) if need.latest_s is not None else 0.0
-    battery = 0.0 if offer.battery_pct is None else max(0.0, OPPORTUNISTIC_PCT - offer.battery_pct)
+    battery = 0.0 if offer.battery_pct is None else max(0.0, offer.opportunistic_pct - offer.battery_pct)
     return eta_s + PRIORITY_WEIGHT[need.priority] * late + BATTERY_PENALTY_S_PER_PCT * battery
 
 
