@@ -42,6 +42,7 @@ from apps.robot.models import RobotEvent
 logger = logging.getLogger(__name__)
 
 TICK_S = 0.1
+STOP_READ_EVERY_S = 0.05   # real seconds: well inside a tick at normal speed, so every tick reads it
 REGISTRY_REFRESH_S = 10.0
 LOCK_CHECK_S = 1.0
 
@@ -101,7 +102,8 @@ class Fleetcore:
         self.traffic = self.dispatcher = None
         self.halted = None
         self.stopped = set()      # robot keys under a fleet stop
-        self._alerts_at = 0.0
+        self._alerts_at = float('-inf')
+        self._stop_read_at = float('-inf')
 
     async def activate(self):
         """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
@@ -155,26 +157,36 @@ class Fleetcore:
         return len(self.robots)
 
     async def fleet_stop(self):
-        """Who is under a fleet stop, and the resumes operators have asked for (FMS-SAF-08)."""
+        """Who is under a fleet stop, and the resumes operators have asked for (FMS-SAF-08). Read every tick at
+        normal speed, and at most ten times a real second when a simulator runs faster. The stop itself has
+        already gone to the robots (apps.fleet.stop): this keeps them stopped and gives them no new work."""
         now = self.clock()
-        resumes = await self.store.r.spop(RESUME, 1000) or []
+        if 0 <= time.monotonic() - self._stop_read_at < STOP_READ_EVERY_S:
+            return
+        self._stop_read_at = time.monotonic()
+        async with self.store.r.pipeline(transaction=False) as pipe:
+            pipe.spop(RESUME, 1000)
+            pipe.hkeys(STOPPED)
+            resumes, stopped = await pipe.execute()
+        resumes = resumes or []
         for key in resumes:
             if await self.store.r.hdel(STOPPED, key):
                 await self.store.send(key, 'instantActions', {'actions': [{
                     'actionType': 'stopPause', 'actionId': f'resume-{int(now * 1000)}', 'blockingType': 'NONE',
                     'actionParameters': []}]}, created=now)
                 fleetlog.log(logger, logging.WARNING, 'resumed after a fleet stop', robot=key)
-        stopped = set(await self.store.r.hkeys(STOPPED))
+        stopped = set(stopped) - set(resumes)
         self.stopped = stopped
         if self.dispatcher is not None:
             self.dispatcher.stopped = self.traffic.stopped = stopped
 
     async def alerts(self):
-        """Once a second: alerts about robots, raised and cleared as their state changes."""
+        """Once a real second: alerts about robots, raised and cleared as their state changes. Alerts are for
+        people, so a simulator running faster does not make them more frequent (nor slow the run down)."""
         now = self.clock()
-        if 0 <= now - self._alerts_at < 1.0:
+        if 0 <= time.monotonic() - self._alerts_at < 1.0:
             return
-        self._alerts_at = now
+        self._alerts_at = time.monotonic()
         online = await self.store.online()
         states = {key: await self.store.get(key) or {} for key in self.robots}
         await self.db.run(_robot_alerts, online, states, self.halted, bool(self.stopped), now)
