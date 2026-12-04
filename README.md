@@ -96,7 +96,7 @@ Intake (FMS-TRN-01) records every request, then queues it (201) or rejects it wi
 
 fleetcore's dispatcher then, once a second: allocates queued missions to free robots (travel time, priority-weighted lateness and battery; greedy, then optimised within 2 s), sends each robot its VDA 5050 order, follows the mission through its lifecycle from what the robot reports, puts a mission back in the queue if its robot faults before loading, and parks robots left idle on a station. Every status change is in the append-only `mission_status_log`.
 
-You may cancel your own missions (`POST .../missions/<id>/cancel/` with a reason); with `operator.mission_control` (Fleet operator, Site admin) anyone's, and change priority (`.../priority/`). Cancelling a mission under way stops its robot. Until traffic management (S6) an order releases its whole path, so dispatch is for the simulator and the bench only (CONVENTIONS decision 44).
+You may cancel your own missions (`POST .../missions/<id>/cancel/` with a reason); with `operator.mission_control` (Fleet operator, Site admin) anyone's, and change priority (`.../priority/`). Cancelling a mission under way stops its robot. Until traffic management (S6) an order releases its whole path at once (CONVENTIONS decision 44).
 
 ## Simulator
 
