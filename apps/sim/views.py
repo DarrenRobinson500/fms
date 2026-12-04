@@ -80,6 +80,21 @@ class RunDetailView(APIView):
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(SimRunSerializer(run).data)
 
+    def delete(self, request, pk):
+        """Removes a run that has ended from the list. One still requested or running must be stopped first:
+        its process would otherwise go on writing to a run that is gone."""
+        runner.close_orphans()
+        with transaction.atomic():
+            run = SimRun.objects.select_for_update().select_related('scenario').filter(pk=pk).first()
+            if run is None:
+                return Response(status=status.HTTP_404_NOT_FOUND)
+            if run.active:
+                return Response({'detail': 'Stop this run before deleting it.'}, status=status.HTTP_409_CONFLICT)
+            audit.record(request.user, 'delete', run, {'scenario': run.scenario.name, 'mode': run.mode,
+                                                       'seed': run.seed, 'status': run.status, 'result': run.result})
+            run.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class RunStopView(APIView):
     permission_classes = PERMS
