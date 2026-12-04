@@ -8,8 +8,11 @@ import { fetchGrid } from '../api'
 
 export const ZONE_FILL = { keep_out: '#dc2626', slow: '#f59e0b', no_stop: '#7c3aed', one_way: '#2563eb',
   uv_permitted: '#16a34a', uv_prohibited: '#be185d' }
-const PALETTE = ['#2563eb', '#0d9488', '#9333ea', '#ea580c', '#0891b2', '#65a30d', '#db2777', '#4f46e5',
-  '#ca8a04', '#475569']
+// Twenty colours told apart at a glance (after Kelly's), with no reds or greys: red is a robot stopped or
+// faulted and grey one offline. Robots are named in the list beside the map by their colour, not on the map.
+const PALETTE = ['#2563eb', '#f59e0b', '#16a34a', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#65a30d',
+  '#1e3a8a', '#d97706', '#0d9488', '#7c3aed', '#a16207', '#06b6d4', '#c026d3', '#4d7c0f', '#f472b6', '#0369a1',
+  '#854d0e', '#84cc16']
 
 export const robotColour = (robot, index) => {
   if (!robot.online) return '#94a3b8'
@@ -125,10 +128,6 @@ export default function LiveMap({ version, graph, robots, traffic, selected, onS
           </g>
         )
       })}
-      {robots.filter(rb => rb.x != null && rb.y != null).map(rb => (
-        <text key={`label-${rb.key}`} x={rb.x + (rb.length_m || 1) * 0.6} y={-rb.y - (rb.width_m || 0.6)} fontSize={r * 7}
-          fontWeight="600" fill="#0f172a">{rb.name}</text>
-      ))}
     </svg>
   )
 }

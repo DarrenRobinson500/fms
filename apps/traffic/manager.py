@@ -81,7 +81,7 @@ class Plan:
     nodes: list
     actions: dict = field(default_factory=dict)    # index in nodes -> [VDA 5050 actions]
     priority: str = 'normal'
-    kind: str = 'mission'                          # mission, park or nudge
+    kind: str = 'mission'                          # mission, charge, park or nudge
     created: float = 0.0
     released: int = 0                              # the last node released (reserved) to the robot
     progress: int = 0                              # the last node the robot reached

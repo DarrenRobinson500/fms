@@ -125,7 +125,11 @@ def prepare(scenario):
         models[m.name] = _get_or_create(RobotModel, {'name': m.name}, {
             'footprint_length_m': m.footprint_length_m, 'footprint_width_m': m.footprint_width_m,
             'max_speed_mps': m.max_speed_mps, 'payload_kg': m.payload_kg, 'min_run_width_m': m.min_run_width_m,
-            'docking_precision_m': m.docking_precision_m, 'capabilities': list(m.capabilities)})
+            'docking_precision_m': m.docking_precision_m, 'capabilities': list(m.capabilities),
+            # The FMS predicts energy from what the model says it draws (FMS-NRG-01).
+            'battery_capacity_wh': m.battery.capacity_wh, 'power_idle_w': m.battery.idle_w,
+            'power_drive_w': m.battery.drive_w, 'power_lamp_w': m.battery.lamp_w,
+            'charge_power_w': m.battery.charge_w, **m.charge_thresholds()})
     robots = {}
     for r in scenario.robot_list():
         robots[r.serial] = _get_or_create(Robot, {'manufacturer': MANUFACTURER, 'serial': r.serial}, {

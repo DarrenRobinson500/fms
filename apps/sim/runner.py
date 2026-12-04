@@ -198,19 +198,93 @@ async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag,
             await asyncio.to_thread(clock.keep, redis_client)
 
 
+ALIVE_EVERY_S = 5.0
+ALIVE_TTL_S = 20.0   # a run not marked alive for this long has lost the process running it
+
+
+def alive_key(run_id):
+    return f'fleet:sim:alive:{run_id}'
+
+
+def is_alive(run_id):
+    from apps.robot.live import sync_client
+    return bool(sync_client().exists(alive_key(run_id)))
+
+
+class _Alive:
+    """Marks a run alive in Redis every few seconds from a thread of its own, for as long as the process
+    running it lives. A worker restarted or killed mid-run stops marking it, so the run can be closed rather
+    than shown running for ever (close_orphans)."""
+
+    def __init__(self, run_id):
+        import threading
+        from apps.robot.live import sync_client
+        self.key, self.client, self.done = alive_key(run_id), sync_client(), threading.Event()
+        self.thread = threading.Thread(target=self._beat, daemon=True, name=f'sim-run-{run_id}-alive')
+
+    def _beat(self):
+        while True:
+            try:
+                self.client.set(self.key, '1', ex=int(ALIVE_TTL_S))
+            except Exception:  # Redis away for a moment: the next beat tries again
+                pass
+            if self.done.wait(ALIVE_EVERY_S):
+                return
+
+    def __enter__(self):
+        self.client.set(self.key, '1', ex=int(ALIVE_TTL_S))   # alive before the run starts, not a beat later
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.done.set()
+        self.thread.join(timeout=5)
+        try:
+            self.client.delete(self.key)
+        except Exception:
+            pass
+
+
+def close_orphans(now=None):
+    """Closes runs shown running whose process has gone (a worker restarted mid-run, as the development worker
+    does whenever Python code changes): stopped if a stop was asked for, else failed. Returns how many."""
+    from .models import SimRun
+    now = now or timezone.now()
+    closed = 0
+    for run in SimRun.objects.filter(status=SimRun.Status.RUNNING):
+        started = run.started_at or run.requested_at
+        if (now - started).total_seconds() < ALIVE_TTL_S or is_alive(run.pk):
+            continue
+        updated = SimRun.objects.filter(pk=run.pk, status=SimRun.Status.RUNNING).update(
+            status=SimRun.Status.STOPPED if run.stop_requested else SimRun.Status.FAILED, ended_at=now,
+            result={**(run.result or {}), 'failure': 'the process running it stopped before the run ended '
+                                                     '(for example, the worker restarted)'})
+        if updated:
+            closed += 1
+            logger.warning('simulator run %s closed: its process has gone', run.pk)
+    return closed
+
+
 def execute(run_id):
     """Runs a SimRun to the end and records how it went. For the Celery task and run_sim."""
-    from apps.core.asyncrun import selector_policy
-
-    from . import scenario as scenarios
     from .models import SimRun
-    from .setup import map_id, prepare
 
     run = SimRun.objects.select_related('scenario').get(pk=run_id)
     if run.status != SimRun.Status.REQUESTED:
         return run
     run.status, run.started_at = SimRun.Status.RUNNING, timezone.now()
     run.save(update_fields=['status', 'started_at'])
+    with _Alive(run_id):
+        return _execute(run, run_id)
+
+
+def _execute(run, run_id):
+    from apps.core.asyncrun import selector_policy
+
+    from . import scenario as scenarios
+    from .models import SimRun
+    from .setup import map_id, prepare
+
     try:
         scenario = scenarios.parse(run.scenario.yaml, run.scenario.name)
         if run.mode == SimRun.Mode.HEADLESS:

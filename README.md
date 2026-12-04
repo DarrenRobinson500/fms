@@ -112,11 +112,24 @@ A robot that cannot reserve waits for whoever holds what it needs. When robots w
 
 Not yet: room exclusion round an irradiating UV robot (FMS-TRF-08), doors and lifts, and congestion-based routing (CONVENTIONS decision 55).
 
+## Charging
+
+Each robot model has a battery, what it draws (standing, driving, lamp), a charging rate and its charge levels, set on the Robot models page: by default charge when idle below 60%, must charge below 25%, critical below 15%, and a 15% reserve (FMS spec 10). fleetcore's dispatcher, once a second:
+
+- gives a robot a mission only if, after it and the trip to the nearest charger, it would still have its reserve (energy is predicted from the model's draw and the travel time, on the high side);
+- sends a robot below must-charge to charge as soon as it is free, and gives it no mission until then; one below critical gives back a mission it has not started and goes at once, and raises a critical alert;
+- sends a robot idle for 10 s below 60% to charge rather than park; while missions are waiting, no more than half the robots in service charge for opportunity at once (`FLEET_PEAK_CHARGING_FRACTION`);
+- charges to 98%, but a robot already above 60% on a charger is offered for missions, and taking one ends the charge.
+
+A charge is a mission of kind `charge`, requested by the FMS itself, through `to_charger` and `charging`; it reserves its charger (one charge per charger, enforced by the database) and shows on the operator screen like any mission. A robot that must charge and finds every charger taken makes one charging only for opportunity give way. Idle robots that need no charge park at the free space nearest, on average, to where missions began in the last two hours.
+
+Not yet: battery health, swap stations and quick charging (CONVENTIONS decision 74).
+
 ## Operator screen
 
 The operator app (`frontend/operatorcore`, `/operator/`) has four pages, with a red **Stop fleet** button on every one:
 
-- **Map**: one floor at a time, live over the WebSocket `/ws/fleet/<floor_id>/?token=<token>`. The grid, zones, route graph and stations; each robot drawn to size on its heading; its route ahead (solid where released, dashed for the horizon) and what it has reserved. Beside it the floor's robots (state, battery, mission, whom each is waiting for) and the open alerts.
+- **Map**: one floor at a time (the Simulator page says which floor each run is on), live over the WebSocket `/ws/fleet/<floor_id>/?token=<token>`. The grid, zones, route graph and stations; each robot drawn to size on its heading, in its own colour (shown beside its name in the list; hover for the name); its route ahead (solid where released, dashed for the horizon) and what it has reserved. Beside it the floor's robots (state, battery, mission and where it goes, whom each is waiting for), its active missions (where each goes, status, robot, or waiting for one) and the open alerts.
 - **Missions**: active or ended missions on the floor; ask for a transport or a UV clean; cancel with a reason.
 - **Robots**: every robot's live state; resume one after a fleet stop.
 - **Alerts**: open or all; acknowledge. An alert about a condition (a robot offline or faulted, kept waiting 10 minutes, a deadlock unresolved for 60 s, fleetcore halted, a fleet stop) clears itself when the condition ends; one about an event (a mission failed) clears when acknowledged.
@@ -160,3 +173,4 @@ A live run first makes the scenario's site, floor, published map and robots (man
 | S5 Missions and dispatch | Missions, tasks and an append-only status log; intake with 12 rejection reasons (FMS-TRN-01); the allocator (greedy, then optimised within 2 s); VDA 5050 orders; fleetcore's dispatcher (lifecycle, faults, cancelling, parking, simple UV); `/api/mission/`; mission workloads in scenarios; 100 missions on 10 virtual robots, in tests and live |
 | S6 Traffic | Reservations of nodes, edge directions and corridors with time windows; FIFO-with-priority corridor locks; release by horizon with VDA 5050 order updates; wait-for graph deadlock detection and resolution by passing place or backing off; nudging idle robots; lost-link holds and operator release (`operator.traffic`); Redis mirror and failover; `/api/traffic/`; simulator collision refereeing; crossing and corridor scenarios, 8 simulated hours each with no collisions |
 | S7 Operator screen | Live map over a WebSocket feed (robots, routes, reservations, zones); missions (list, ask, cancel); robots; alerts raised by fleetcore, dispatch and traffic; fleet stop to every robot within 1 s (measured at 0.22 s for 20 robots), resume per robot or floor (`operator.fleet_stop`, `operator.fleet_resume`); `/api/fleet/` |
+| S8 Charging and idle | Battery, draw and charge levels per robot model; energy prediction; charge missions reserving chargers; opportunistic, must-charge and critical levels; the assignment reserve check; staggered charging and making way; demand-weighted parking; battery alerts; an 8-hour `charging_day` with no robot below critical; run locations on the Simulator page and missions on the operator map |

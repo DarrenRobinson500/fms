@@ -31,6 +31,11 @@ class RobotModelApiTest(ApiMixin, APITestCase):
             ({'max_gap_m': -1}, 'max_gap_m'),
             ({'min_run_width_m': 0.5}, 'min_run_width_m'),  # narrower than the robot
             ({'capabilities': ['flying']}, 'capabilities'),
+            ({'battery_capacity_wh': 0}, 'battery_capacity_wh'),
+            ({'power_drive_w': -5}, 'power_drive_w'),
+            ({'charge_reserve_pct': 120}, 'charge_reserve_pct'),
+            ({'charge_must_pct': 70}, 'charge_must_pct'),        # above the opportunistic 60
+            ({'charge_critical_pct': 30}, 'charge_must_pct'),    # above must-charge 25
         ]
         for change, field in cases:
             with self.subTest(field):
@@ -38,6 +43,15 @@ class RobotModelApiTest(ApiMixin, APITestCase):
                 self.assertEqual(res.status_code, 400)
                 self.assertIn(field, res.data)
         self.assertFalse(RobotModel.objects.exists())
+
+    def test_charge_levels_default_to_the_specifications_and_can_be_changed_per_model(self):
+        pk = self.post('/api/robot/models/', TUG).data['id']
+        model = RobotModel.objects.get(pk=pk)
+        self.assertEqual((model.charge_opportunistic_pct, model.charge_must_pct, model.charge_critical_pct,
+                          model.charge_reserve_pct), (60, 25, 15, 15))
+        res = self.patch(f'/api/robot/models/{pk}/', {'charge_opportunistic_pct': 50, 'charge_must_pct': 30})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.patch(f'/api/robot/models/{pk}/', {'charge_must_pct': 55}).status_code, 400)
 
     def test_others_may_read_but_not_change(self):
         _, token = make_user(functions=['REQUESTER'])

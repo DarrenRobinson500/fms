@@ -29,6 +29,11 @@ function api({ me = OPERATOR, status = NOT_STOPPED, extra = {} } = {}) {
   })
 }
 
+function hexToRgb(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+  return `rgb(${r}, ${g}, ${b})`
+}
+
 function at(path) {
   window.history.replaceState({}, '', `/operator${path}`)
 }
@@ -58,7 +63,15 @@ describe('operator screen', () => {
         socket.receive({ type: 'robots', at: 1, robots: [ROBOT, { ...ROBOT, id: 4, key: 'acme/R2', name: 'Tug 2', x: 9 }] })
         socket.receive({ type: 'traffic', robots: { 'acme/R1': { held: ['n:A', 'e:A>B'], route: ['A', 'B', 'C'], released: 1,
           kind: 'mission', waiting_for: 'acme/R2', waiting_s: 12, windows: [] } } })
-        socket.receive({ type: 'missions', missions: [{ id: 55, robot: 3, status: 'in_transit' }] })
+        socket.receive({ type: 'missions', missions: [
+          { id: 55, robot: 3, robot_name: 'Tug 1', kind: 'transport', priority: 'normal', status: 'in_transit',
+            source_name: 'Pharmacy', destination_name: 'Ward 3' },
+          { id: 56, robot: 4, robot_name: 'Tug 2', kind: 'charge', priority: 'normal', status: 'charging',
+            destination_name: 'Charger 1' },
+          { id: 57, robot: null, kind: 'transport', priority: 'high', status: 'queued', source_name: 'Stores',
+            destination_name: 'Theatres' },
+          { id: 50, robot: 3, kind: 'transport', priority: 'normal', status: 'closed', source_name: 'Kitchen',
+            destination_name: 'Ward 1' }] })
         socket.receive({ type: 'alerts', alerts: [{ id: 9, severity: 'warning', message: 'Tug 2 is waiting' }] })
       })
       expect(screen.getByTestId('feed').textContent).toBe('Live')
@@ -66,9 +79,26 @@ describe('operator screen', () => {
       expect(screen.getByTestId('robot-Tug 2')).toBeTruthy()
       expect(screen.getByTestId('traffic-acme/R1').querySelectorAll('polyline')).toHaveLength(2)   // released and horizon
       expect(screen.getByText('Mission 55: in transit')).toBeTruthy()
+      // Where each mission goes: on its robot's row and in the missions list, with those still waiting.
+      expect(screen.getAllByText('Pharmacy → Ward 3')).toHaveLength(2)
+      expect(screen.getAllByText('Charging at Charger 1')).toHaveLength(2)
+      expect(screen.getByText('Stores → Theatres')).toBeTruthy()
+      expect(screen.getByText('Waiting for a robot')).toBeTruthy()
+      expect(screen.getByText('Missions (3)')).toBeTruthy()   // not the one already closed
+      expect(screen.queryByText('Kitchen → Ward 1')).toBeNull()
       expect(screen.getByText('Waiting 12 s for Tug 2')).toBeTruthy()
       expect(screen.getByText('Tug 2 is waiting')).toBeTruthy()
       expect(screen.getByText('Pharmacy')).toBeTruthy()
+      // Robots are told apart by colour: each row's swatch is its robot's colour on the map, and the map draws
+      // no robot names (they overlapped the stations').
+      for (const name of ['Tug 1', 'Tug 2']) {
+        const fill = screen.getByTestId(`robot-${name}`).querySelector('rect').getAttribute('fill')
+        expect(screen.getByTestId(`colour-${name}`).style.backgroundColor).toBe(hexToRgb(fill))
+      }
+      expect(screen.getByTestId('colour-Tug 1').style.backgroundColor)
+        .not.toBe(screen.getByTestId('colour-Tug 2').style.backgroundColor)
+      const labels = [...screen.getByRole('img', { name: 'Live map' }).querySelectorAll('text')].map(t => t.textContent)
+      expect(labels).toEqual(['Pharmacy'])
     })
 
     it('moves a robot when a new position arrives, without reloading', async () => {

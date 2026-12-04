@@ -142,6 +142,8 @@ FLEET_OFFLINE_AFTER_S = config('FLEET_OFFLINE_AFTER_S', default=2.5, cast=float)
 # (apps.core.clock); without a run it is wall time.
 FLEET_CLOCK = config('FLEET_CLOCK', default='wall')
 FLEET_HEARTBEAT_EVERY_S = 1.0   # fmsHeartbeat to each online robot; robots stop after a 3 s gap
+# FMS-NRG-04: while missions wait, at most this fraction of the robots in service charge for opportunity at once.
+FLEET_PEAK_CHARGING_FRACTION = config('FLEET_PEAK_CHARGING_FRACTION', default=0.5, cast=float)
 FLEET_SNAPSHOT_EVERY_S = 10.0   # a state snapshot to robot_event, besides one on every change
 FLEET_ADVISORY_LOCK_KEY = 5050  # one active fleetcore (rule 5)
 

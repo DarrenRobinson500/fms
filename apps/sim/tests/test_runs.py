@@ -1,10 +1,12 @@
 """Scenarios, seeded runs, setting a scenario up in the FMS, and the simulator API (build spec S4)."""
 import json
 import time
+from datetime import timedelta
 from unittest import mock
 
 import yaml
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.bridge.messages import decode, topic_for
@@ -13,6 +15,7 @@ from apps.core.models import AuditLog
 from apps.core.tests.helpers import ApiMixin, make_user
 from apps.map.models import MapCurrent
 from apps.robot.models import Robot
+from apps.robot.tests.helpers import RedisMixin
 from apps.sim import runner
 from apps.sim.engine import MANUFACTURER, run_headless
 from apps.sim.models import SimRun, SimScenario
@@ -163,6 +166,16 @@ class SimApiTest(ApiMixin, APITestCase):
         self.assertEqual(run.result['trace_sha256'], again.result['trace_sha256'])
         self.assertEqual(run.result['robots'], 2)
 
+    def test_each_run_says_which_floor_to_watch_on_the_operator_map(self):
+        res, _ = self.start(self.admin, mode='headless')
+        self.assertIsNone(res.data['location'], 'not set up yet: there is no floor to watch')
+        from apps.sim.scenario import load
+        from apps.sim.setup import prepare
+        version, _ = prepare(load('smoke_two_robots')[0])
+        self.as_user(self.operator)
+        [run] = self.client.get('/api/sim/runs/').data
+        self.assertEqual(run['location'], {'site': 'Sim smoke', 'floor': 'Ground', 'floor_id': version.floor_id})
+
     @override_settings(FLEET_CLOCK='wall')
     def test_a_fast_live_run_needs_the_shared_clock(self):
         res, start = self.start(self.admin, mode='live', speed=10)
@@ -206,3 +219,53 @@ class TimeTest(SimpleTestCase):
         stats = runner.headless(load('smoke_two_robots')[0], duration_s=10)
         self.assertLessEqual(stats['wall_seconds'], time.perf_counter() - start + 0.01)
         self.assertEqual(stats['sim_seconds'], 10)
+
+
+class OrphanedRunTest(RedisMixin, ApiMixin, APITestCase):
+    """A run whose process has gone (the development worker restarts on every code change) is closed, not shown
+    running or stopping for ever."""
+
+    def setUp(self):
+        super().setUp()
+        sync()
+        _, token = make_user(functions=['SITE_ADMIN'])
+        self.as_user(token)
+        self.scenario = SimScenario.objects.get(name='smoke_two_robots')
+
+    def running(self, seconds_ago=60, **fields):
+        started = timezone.now() - timedelta(seconds=seconds_ago)
+        run = SimRun.objects.create(scenario=self.scenario, scenario_sha256='x', seed=1, speed=10, duration_s=60,
+                                    status='running', **fields)
+        SimRun.objects.filter(pk=run.pk).update(started_at=started, requested_at=started)
+        return run
+
+    def test_a_run_no_longer_marked_alive_is_closed_when_runs_are_listed(self):
+        dead, alive, young = self.running(), self.running(), self.running(seconds_ago=2)
+        self.redis.set(runner.alive_key(alive.pk), '1')
+        runs = {r['id']: r for r in self.client.get('/api/sim/runs/').data}
+        self.assertEqual((runs[dead.pk]['status'], runs[alive.pk]['status'], runs[young.pk]['status']),
+                         ('failed', 'running', 'running'))
+        self.assertIn('the worker restarted', runs[dead.pk]['result']['failure'])
+
+    def test_stopping_a_run_whose_process_has_gone_ends_it_at_once(self):
+        run = self.running(stop_requested=True)
+        res = self.client.post(f'/api/sim/runs/{run.pk}/stop/')
+        self.assertEqual(res.status_code, 409)   # already stopped
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'stopped')
+        self.assertIsNotNone(run.ended_at)
+
+    def test_a_run_is_marked_alive_while_it_runs_and_not_after(self):
+        res = self.post('/api/sim/runs/', {'scenario': 'smoke_two_robots', 'mode': 'headless', 'duration_s': 30}) \
+            if False else None
+        run = SimRun.objects.create(scenario=self.scenario, scenario_sha256='x', seed=1, speed=10, duration_s=30,
+                                    mode='headless')
+        seen = []
+        real = runner.headless
+
+        def watching(*args, **kwargs):
+            seen.append(runner.is_alive(run.pk))
+            return real(*args, **kwargs)
+        with mock.patch.object(runner, 'headless', watching):
+            runner.execute(run.pk)
+        self.assertEqual((seen, runner.is_alive(run.pk)), ([True], False))
