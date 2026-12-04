@@ -1,0 +1,297 @@
+"""VDA 5050 2.x messages as pydantic models (build spec section 6, FMS spec 13.2).
+
+Inbound (robot to FMS): State, Visualization, Connection, Factsheet. Outbound (FMS to robot): Order,
+InstantActions. Field names, required fields and enumerations follow the VDA 5050 2.0 JSON schemas; the
+ICD with the robot team fixes the exact version, custom actions and topics (FMS-DEV-02), and changes land
+here.
+
+Every inbound message is validated against these before anything else sees it. Fields the schema does not
+know are ignored (vendors add their own), but every field it does know must be right: types, enumerations
+and ranges. A robot is not trusted to report a battery of 140 % or a heading of 7 radians."""
+import math
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Custom instant actions agreed for the ICD (build spec section 6).
+CUSTOM_ACTIONS = ('startIrradiation', 'stopIrradiation', 'startAirTreatment', 'stopAirTreatment', 'fmsHeartbeat')
+
+Theta = Annotated[float, Field(ge=-math.pi, le=math.pi, allow_inf_nan=False)]
+Metres = Annotated[float, Field(allow_inf_nan=False)]
+NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+Counter = Annotated[int, Field(ge=0, le=4294967295)]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, frozen=True)
+
+
+class Inbound(Model):
+    """The header every message carries."""
+    headerId: Counter
+    timestamp: datetime
+    version: str
+    manufacturer: str = Field(min_length=1)
+    serialNumber: str = Field(min_length=1)
+
+    @field_validator('version')
+    @classmethod
+    def major_version_2(cls, v):
+        if not v.startswith('2.'):
+            raise ValueError(f'VDA 5050 version {v} is not 2.x')
+        return v
+
+    @field_validator('timestamp')
+    @classmethod
+    def has_time_zone(cls, v):
+        if v.tzinfo is None:
+            raise ValueError('timestamp must be ISO 8601 in UTC, ending in Z')
+        return v.astimezone(timezone.utc)
+
+
+# Enumerations.
+
+class OperatingMode(str, Enum):
+    AUTOMATIC = 'AUTOMATIC'
+    SEMIAUTOMATIC = 'SEMIAUTOMATIC'
+    MANUAL = 'MANUAL'
+    SERVICE = 'SERVICE'
+    TEACHIN = 'TEACHIN'
+
+
+class EStop(str, Enum):
+    AUTOACK = 'AUTOACK'
+    MANUAL = 'MANUAL'
+    REMOTE = 'REMOTE'
+    NONE = 'NONE'
+
+
+class ActionStatus(str, Enum):
+    WAITING = 'WAITING'
+    INITIALIZING = 'INITIALIZING'
+    RUNNING = 'RUNNING'
+    PAUSED = 'PAUSED'
+    FINISHED = 'FINISHED'
+    FAILED = 'FAILED'
+
+
+class ErrorLevel(str, Enum):
+    WARNING = 'WARNING'
+    FATAL = 'FATAL'
+
+
+class ConnectionState(str, Enum):
+    ONLINE = 'ONLINE'
+    OFFLINE = 'OFFLINE'
+    CONNECTIONBROKEN = 'CONNECTIONBROKEN'
+
+
+class BlockingType(str, Enum):
+    NONE = 'NONE'
+    SOFT = 'SOFT'
+    HARD = 'HARD'
+
+
+# Parts of State.
+
+class AgvPosition(Model):
+    x: Metres
+    y: Metres
+    theta: Theta
+    mapId: str
+    positionInitialized: bool
+    localizationScore: Annotated[float, Field(ge=0, le=1)] | None = None
+    deviationRange: NonNegative | None = None
+    mapDescription: str | None = None
+
+
+class Velocity(Model):
+    vx: float | None = None
+    vy: float | None = None
+    omega: float | None = None
+
+
+class NodePosition(Model):
+    x: Metres
+    y: Metres
+    theta: Theta | None = None
+    allowedDeviationXY: NonNegative | None = None
+    allowedDeviationTheta: Annotated[float, Field(ge=0, le=math.pi)] | None = None
+    mapId: str
+    mapDescription: str | None = None
+
+
+class NodeState(Model):
+    nodeId: str
+    sequenceId: Counter
+    released: bool
+    nodeDescription: str | None = None
+    nodePosition: NodePosition | None = None
+
+
+class EdgeState(Model):
+    edgeId: str
+    sequenceId: Counter
+    released: bool
+    edgeDescription: str | None = None
+    trajectory: dict[str, Any] | None = None
+
+
+class ActionState(Model):
+    actionId: str
+    actionType: str | None = None
+    actionDescription: str | None = None
+    actionStatus: ActionStatus
+    resultDescription: str | None = None
+
+
+class BatteryState(Model):
+    batteryCharge: Annotated[float, Field(ge=0, le=100)]
+    charging: bool
+    batteryVoltage: float | None = None
+    batteryHealth: Annotated[int, Field(ge=0, le=100)] | None = None
+    reach: Annotated[int, Field(ge=0)] | None = None
+
+
+class Reference(Model):
+    referenceKey: str
+    referenceValue: str
+
+
+class Error(Model):
+    errorType: str
+    errorLevel: ErrorLevel
+    errorReferences: list[Reference] = []
+    errorDescription: str | None = None
+
+
+class InfoReference(Model):
+    referenceKey: str
+    referenceValue: str
+
+
+class Information(Model):
+    infoType: str
+    infoLevel: Literal['INFO', 'DEBUG']
+    infoReferences: list[InfoReference] = []
+    infoDescription: str | None = None
+
+
+class SafetyState(Model):
+    eStop: EStop
+    fieldViolation: bool
+
+
+class Load(Model):
+    loadId: str | None = None
+    loadType: str | None = None
+    loadPosition: str | None = None
+    weight: NonNegative | None = None
+
+
+# Inbound messages.
+
+class State(Inbound):
+    orderId: str
+    orderUpdateId: Counter
+    zoneSetId: str | None = None
+    lastNodeId: str
+    lastNodeSequenceId: Counter
+    driving: bool
+    paused: bool | None = None
+    newBaseRequest: bool | None = None
+    distanceSinceLastNode: NonNegative | None = None
+    operatingMode: OperatingMode
+    nodeStates: list[NodeState]
+    edgeStates: list[EdgeState]
+    agvPosition: AgvPosition | None = None
+    velocity: Velocity | None = None
+    loads: list[Load] = []
+    actionStates: list[ActionState]
+    batteryState: BatteryState
+    errors: list[Error]
+    information: list[Information] = []
+    safetyState: SafetyState
+
+
+class Visualization(Inbound):
+    agvPosition: AgvPosition | None = None
+    velocity: Velocity | None = None
+
+
+class Connection(Inbound):
+    connectionState: ConnectionState
+
+
+class Factsheet(Inbound):
+    """What a robot says it is. Only the parts the FMS reads are checked; the rest is kept as sent."""
+    model_config = ConfigDict(extra='allow', frozen=True)
+    typeSpecification: dict[str, Any]
+    physicalParameters: dict[str, Any]
+
+
+INBOUND = {'state': State, 'visualization': Visualization, 'connection': Connection, 'factsheet': Factsheet}
+
+
+# Outbound messages.
+
+class ActionParameter(Model):
+    key: str
+    value: Any
+
+
+class Action(Model):
+    actionType: str
+    actionId: str
+    blockingType: BlockingType
+    actionDescription: str | None = None
+    actionParameters: list[ActionParameter] = []
+
+
+class OrderNode(Model):
+    nodeId: str
+    sequenceId: Counter
+    released: bool
+    nodePosition: NodePosition | None = None
+    actions: list[Action] = []
+
+
+class OrderEdge(Model):
+    edgeId: str
+    sequenceId: Counter
+    released: bool
+    startNodeId: str
+    endNodeId: str
+    maxSpeed: NonNegative | None = None
+    orientation: Theta | None = None
+    actions: list[Action] = []
+
+
+class Outbound(Model):
+    headerId: Counter
+    timestamp: datetime
+    version: str = '2.0.0'
+    manufacturer: str
+    serialNumber: str
+
+
+class Order(Outbound):
+    orderId: str
+    orderUpdateId: Counter
+    zoneSetId: str | None = None
+    nodes: list[OrderNode] = Field(min_length=1)
+    edges: list[OrderEdge]
+
+
+class InstantActions(Outbound):
+    actions: list[Action] = Field(min_length=1)
+
+
+OUTBOUND = {'order': Order, 'instantActions': InstantActions}
+
+
+def vda_time(dt):
+    """VDA 5050 timestamps: ISO 8601 in UTC with milliseconds and a Z."""
+    return dt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.') + f'{dt.microsecond // 1000:03d}Z'

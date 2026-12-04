@@ -12,6 +12,8 @@ export default {
         muted: '#64748b',
         subtle: '#94a3b8',
         danger: '#b91c1c',
+        warning: '#b45309',
+        success: '#15803d',
       },
     },
   },

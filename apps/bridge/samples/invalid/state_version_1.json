@@ -1,0 +1,30 @@
+{
+  "topic": "uagv/v2/acme/R1/state",
+  "why": "VDA 5050 1.x is not spoken.",
+  "expect": "is not 2.x",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "1.1.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "orderId": "",
+    "orderUpdateId": 0,
+    "lastNodeId": "",
+    "lastNodeSequenceId": 0,
+    "driving": false,
+    "operatingMode": "AUTOMATIC",
+    "nodeStates": [],
+    "edgeStates": [],
+    "actionStates": [],
+    "batteryState": {
+      "batteryCharge": 87.5,
+      "charging": false
+    },
+    "errors": [],
+    "safetyState": {
+      "eStop": "NONE",
+      "fieldViolation": false
+    }
+  }
+}

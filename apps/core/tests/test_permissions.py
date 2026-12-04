@@ -7,6 +7,7 @@ from rest_framework.test import APITestCase
 from apps.core.models import Function, StaffProfile
 from apps.core.tests.helpers import ApiMixin, make_user
 from apps.map.models import MapVersion
+from apps.robot.tests.helpers import make_robot
 from apps.site.models import Floor, Site
 
 # action -> (method, url, body)
@@ -26,19 +27,22 @@ ACTIONS = {
     'edit_map_draft':  ('post', '/api/map/versions/{draft}/nodes/', {'key': 'N{n}', 'x_m': 1, 'y_m': 1}),
     # Allowed, then refused for want of a reason (400): shows the permission without moving the map.
     'roll_back_map':   ('post', '/api/map/floors/{floor}/rollback/', {'version': '{draft}'}),
+    'register_robot':  ('post', '/api/robot/robots/', {'name': 'Robot {n}', 'manufacturer': 'acme',
+                                                      'serial': 'S{n}', 'model': '{model}'}),
+    'set_maintenance': ('post', '/api/robot/robots/{robot}/maintenance/', {'maintenance': True, 'reason': 'check'}),
 }
 
 OK, CREATED, BAD, FORBIDDEN = 200, 201, 400, 403
 F = FORBIDDEN
 
 MATRIX = {
-    #                    stations site site people person funcs authority audit robot  maps draft rollback
-    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F),
-    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD),
-    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F),
-    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F),
-    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD),
-    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F),
+    #                    stations site site people person funcs authority audit model maps draft rollback robot maint.
+    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
+    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD, F, OK),
+    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
+    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F, F, OK),
+    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD, CREATED, OK),
+    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
 }
 
 
@@ -48,6 +52,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.site = Site.objects.create(name='Hospital')
         self.floor = Floor.objects.create(site=self.site, name='Ground', level=0)
         self.draft = MapVersion.objects.create(floor=self.floor)
+        self.robot = make_robot()
         self.calls = 0
 
     def run_action(self, token, action):
@@ -56,7 +61,8 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         method, url, body = ACTIONS[action]
         self.calls += 1
         values = {'site': self.site.pk, 'requester': Function.objects.get(code='REQUESTER').pk,
-                  'floor': self.floor.pk, 'draft': self.draft.pk, 'n': self.calls}
+                  'floor': self.floor.pk, 'draft': self.draft.pk, 'n': self.calls, 'robot': self.robot.pk,
+                  'model': self.robot.model_id}
         url = url.format(**values)
         if body:
             body = {k: v.format(**values) if isinstance(v, str) else v for k, v in body.items()}
@@ -95,7 +101,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
     def test_without_signing_in_everything_is_401(self):
         for method, url, _ in ACTIONS.values():
             with self.subTest(url=url):
-                url = url.format(site=self.site.pk, requester=1, floor=self.floor.pk, draft=self.draft.pk)
+                url = url.format(site=self.site.pk, requester=1, floor=self.floor.pk, draft=self.draft.pk, robot=self.robot.pk)
                 self.assertEqual(getattr(self.client, method)(url).status_code, 401)
 
     def test_me_lists_the_apps_and_permissions_the_front_ends_show(self):
@@ -103,7 +109,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.as_user(token)
         me = self.client.get('/api/auth/me/').data
         self.assertEqual(me['apps'], ['operator', 'people', 'site'])
-        self.assertEqual(me['capabilities'], ['people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
-                                              'site.sites'])
+        self.assertEqual(me['capabilities'], ['operator.robot_status', 'people.users', 'site.map_publish', 'site.maps',
+                                              'site.robot_models', 'site.robots', 'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
         self.assertFalse(me['is_admin'])

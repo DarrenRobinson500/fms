@@ -1,0 +1,24 @@
+{
+  "topic": "uagv/v2/acme/R1/visualization",
+  "why": "Pose and velocity at a higher rate than state.",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "2.0.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "agvPosition": {
+      "x": 3.21,
+      "y": 5.0,
+      "theta": 0.0,
+      "mapId": "floor-2-v1",
+      "positionInitialized": true,
+      "localizationScore": 0.93
+    },
+    "velocity": {
+      "vx": 0.8,
+      "vy": 0.0,
+      "omega": 0.0
+    }
+  }
+}

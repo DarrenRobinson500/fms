@@ -1,0 +1,31 @@
+{
+  "topic": "uagv/v2/acme/R1/factsheet",
+  "why": "What the robot says it is; extra sections are kept.",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "2.0.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "typeSpecification": {
+      "seriesName": "Tug 300",
+      "agvKinematic": "DIFF",
+      "agvClass": "CARRIER",
+      "maxLoadMass": 300,
+      "localizationTypes": [
+        "NATURAL"
+      ],
+      "navigationTypes": [
+        "VIRTUAL_LINE_GUIDED"
+      ]
+    },
+    "physicalParameters": {
+      "speedMax": 1.2,
+      "width": 0.6,
+      "length": 1.0
+    },
+    "protocolLimits": {
+      "maxStringLens": {}
+    }
+  }
+}

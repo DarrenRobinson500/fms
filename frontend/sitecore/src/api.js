@@ -53,3 +53,11 @@ export const publish = (versionId, reason, acknowledgeWarnings) =>
   mapPost(`/versions/${versionId}/publish/`, { reason, acknowledge_warnings: acknowledgeWarnings })
 export const rollback = (floorId, versionId, reason) => mapPost(`/floors/${floorId}/rollback/`, { version: versionId, reason })
 export const gridUrl = (versionId) => `${MAP}/versions/${versionId}/grid/`
+
+// Robots (/api/robot/robots/): each comes with `live` (online, battery, pose...) from Redis.
+export const getRobots = () => request('/api/robot/robots/')
+export const registerRobot = (payload) => request('/api/robot/robots/', { method: 'POST', body: JSON.stringify(payload) })
+export const setMaintenance = (id, maintenance, reason) =>
+  request(`/api/robot/robots/${id}/maintenance/`, { method: 'POST', body: JSON.stringify({ maintenance, reason }) })
+export const getUnregistered = () => request('/api/robot/robots/unregistered/')
+export const getRobotEvents = (id) => request(`/api/robot/robots/${id}/events/?page_size=20`)

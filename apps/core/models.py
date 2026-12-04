@@ -122,12 +122,15 @@ APPS = [
 # What can be granted inside each app, as in blue: app access lets a function read the app's pages; a
 # capability lets it change one kind of record. Slices add their own (missions in S5, fleet stop in S7).
 RESOURCE_REGISTRY = {
-    'operator': [],
+    'operator': [
+        ('robot_status', 'Putting robots into and out of maintenance'),
+    ],
     'site': [
         ('sites', 'Sites, floors and stations'),
         ('robot_models', 'Robot models and what they can traverse'),
         ('maps', 'Map drafts: grid, route graph and zones'),
         ('map_publish', 'Publishing and rolling back maps'),
+        ('robots', 'Robots: registering them and their details'),
     ],
     'people': [
         ('users', 'Users and their functions'),

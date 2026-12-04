@@ -3,10 +3,11 @@ import AppShell, { NoAccess, useMe } from '../../shared/AppShell'
 import { can } from '../../shared/auth'
 import MapsPage from './pages/MapsPage'
 import RobotModelsPage from './pages/RobotModelsPage'
+import RobotsPage from './pages/RobotsPage'
 import SitesPage from './pages/SitesPage'
 
-// Site setup: sites, floors and stations; maps (S2) and robot models. Zones and chargers join as their
-// slices arrive.
+// Site setup: sites, floors and stations; maps (S2); robots with their live state, and robot models (S3).
+// Zones and chargers join as their slices arrive.
 const navCls = ({ isActive }) => `text-sm ${isActive ? 'text-primary font-medium' : 'text-muted hover:text-primary'}`
 
 export default function App() {
@@ -18,6 +19,7 @@ export default function App() {
     <nav className="flex gap-4">
       <NavLink to="/sites" className={navCls}>Sites</NavLink>
       <NavLink to="/maps" className={navCls}>Maps</NavLink>
+      <NavLink to="/robots" className={navCls}>Robots</NavLink>
       <NavLink to="/robot-models" className={navCls}>Robot models</NavLink>
     </nav>
   )
@@ -27,6 +29,7 @@ export default function App() {
         <Routes>
           <Route path="/sites" element={<SitesPage editable={can(user, 'site.sites')} />} />
           <Route path="/maps" element={<MapsPage canEdit={can(user, 'site.maps')} canPublish={can(user, 'site.map_publish')} />} />
+          <Route path="/robots" element={<RobotsPage canRegister={can(user, 'site.robots')} canSetStatus={can(user, 'operator.robot_status')} />} />
           <Route path="/robot-models" element={<RobotModelsPage editable={can(user, 'site.robot_models')} />} />
           <Route path="*" element={<Navigate to="/sites" replace />} />
         </Routes>

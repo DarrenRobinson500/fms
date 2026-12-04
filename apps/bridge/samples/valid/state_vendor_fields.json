@@ -1,0 +1,34 @@
+{
+  "topic": "uagv/v2/acme/R1/state",
+  "why": "Fields VDA 5050 does not define are ignored.",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "2.0.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "orderId": "",
+    "orderUpdateId": 0,
+    "lastNodeId": "",
+    "lastNodeSequenceId": 0,
+    "driving": false,
+    "operatingMode": "AUTOMATIC",
+    "nodeStates": [],
+    "edgeStates": [],
+    "actionStates": [],
+    "batteryState": {
+      "batteryCharge": 50,
+      "charging": true,
+      "acmeCells": 14
+    },
+    "errors": [],
+    "safetyState": {
+      "eStop": "NONE",
+      "fieldViolation": false
+    },
+    "acmeMotorTemps": [
+      41,
+      43
+    ]
+  }
+}
