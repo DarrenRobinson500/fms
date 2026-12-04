@@ -6,8 +6,8 @@ const ME = { id: 1, display_name: 'Sam', apps: ['site'], capabilities: ['site.si
 const SCENARIOS = { scenarios: [{ id: 1, name: 'twenty_robots', description: 'Twenty tugs on one ring.' }],
   problems: { broken: 'twenty_robots.yaml: duration_s: Field required' } }
 const RUN = { id: 7, scenario_name: 'twenty_robots', mode: 'live', seed: 42, speed: 20, status: 'running',
-  stop_requested: false, result: {} }
-const DONE = { ...RUN, id: 6, mode: 'headless', status: 'finished',
+  stop_requested: false, result: {}, location: { site: 'Sim twenty', floor: 'Ring hall', floor_id: 3 } }
+const DONE = { ...RUN, id: 6, mode: 'headless', status: 'finished', location: null,
   result: { robots: 20, sim_seconds: 300, wall_seconds: 0.9, speed_achieved: 330, trace_sha256: '6b8f119e048ab9d7' } }
 
 function serve(me = ME) {
@@ -35,6 +35,13 @@ describe('simulator', () => {
     render(<App />)
     expect(await screen.findByText(/20 robots, 300 s simulated in 0.9 s \(330×\)/)).toBeTruthy()
     expect(screen.getByText(/broken.yaml cannot be used/)).toBeTruthy()
+  })
+
+  it('shows where each run is, as the operator map names the floor', async () => {
+    serve()
+    render(<App />)
+    expect(await screen.findByText('Sim twenty: Ring hall')).toBeTruthy()
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toContain('Location')
   })
 
   it('starts a run with only the values given', async () => {

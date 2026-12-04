@@ -34,6 +34,7 @@ class RunListView(APIView):
     permission_classes = PERMS
 
     def get(self, request):
+        runner.close_orphans()   # a run whose process has gone is not shown running
         return Response(SimRunSerializer(SimRun.objects.select_related('scenario', 'requested_by')[:50], many=True).data)
 
     def post(self, request):
@@ -84,6 +85,7 @@ class RunStopView(APIView):
     permission_classes = PERMS
 
     def post(self, request, pk):
+        runner.close_orphans()   # a run whose process has gone is closed now, not left stopping
         with transaction.atomic():
             run = SimRun.objects.select_for_update().filter(pk=pk).first()
             if run is None:

@@ -28,6 +28,9 @@ class Status(models.TextChoices):
     AT_AREA = 'at_area', 'At area'
     IRRADIATING = 'irradiating', 'Irradiating'
     COMPLETED = 'completed', 'Completed'
+    # Charging (FMS-NRG-03, 04): a mission the FMS gives itself.
+    TO_CHARGER = 'to_charger', 'To charger'
+    CHARGING = 'charging', 'Charging'
     # The end.
     CLOSED = 'closed', 'Closed'
     REJECTED = 'rejected', 'Rejected'
@@ -38,7 +41,8 @@ class Status(models.TextChoices):
 FINAL = (Status.CLOSED, Status.REJECTED, Status.CANCELLED, Status.FAILED)
 WITH_ROBOT = (Status.ASSIGNED, Status.TO_SOURCE, Status.AT_SOURCE, Status.LOADED, Status.IN_TRANSIT,
               Status.AT_DESTINATION, Status.DELIVERED, Status.TO_AREA, Status.AT_AREA, Status.IRRADIATING,
-              Status.COMPLETED)
+              Status.COMPLETED, Status.TO_CHARGER, Status.CHARGING)
+CHARGE_ACTIVE = (Status.ASSIGNED, Status.TO_CHARGER, Status.CHARGING)
 # Once the payload is on board, the mission stays with its robot (FMS-SCH-02, FMS-TRN-09).
 LOADED_OR_LATER = (Status.LOADED, Status.IN_TRANSIT, Status.AT_DESTINATION, Status.DELIVERED)
 
@@ -70,6 +74,7 @@ class Mission(models.Model):
         API = 'api', 'API client'
         SCHEDULE = 'schedule', 'Schedule'
         SIMULATOR = 'simulator', 'Simulator workload'
+        FMS = 'fms', 'The FMS itself'
 
     kind = models.CharField(max_length=20, choices=Kind.choices)
     priority = models.CharField(max_length=20, choices=Priority.choices, default=Priority.NORMAL)
@@ -108,6 +113,11 @@ class Mission(models.Model):
         db_table = 'mission_mission'
         ordering = ['-requested_at', '-id']
         indexes = [models.Index(fields=['status', 'priority'], name='mission_status_priority')]
+        constraints = [
+            # FMS-NRG-04: a charger is reserved by one charge mission at a time.
+            models.UniqueConstraint(fields=['destination'], name='mission_one_charge_per_charger',
+                                    condition=models.Q(kind='charge', status__in=['assigned', 'to_charger', 'charging'])),
+        ]
 
     def __str__(self):
         return f'Mission {self.pk} ({self.kind}, {self.status})'

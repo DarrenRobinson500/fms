@@ -47,6 +47,8 @@ class FleetHarness:
         # stops changing, as when the bridge's backlog grows.
         self.bridge_behind = False
         self.stopped = set()   # robot keys under a fleet stop, as fleetcore keeps them
+        # Each robot's lowest battery (%), from the simulator's own energy, not from what the FMS was told.
+        self.lowest = {serial: 100.0 for serial in self.sim.robots}
 
     @property
     def now(self):
@@ -77,8 +79,11 @@ class FleetHarness:
             if self.sim.tick % per_second == 0:
                 while self.workload and self.workload[0].at <= self.sim.elapsed + 1e-9:
                     self.submit(self.workload.pop(0))
-                for serial in self.sim.robots:
+                for serial, robot in self.sim.robots.items():
                     self.sim.deliver(serial, 'instantActions', self.sim.instant(serial, 'fmsHeartbeat'))
+                    pct = 100 * robot.energy_wh / robot.model.battery.capacity_wh
+                    if pct < self.lowest[serial]:
+                        self.lowest[serial] = pct
                 if self.sim.tick % round(DISPATCH_EVERY_S / DT) == 0:
                     self._send(self.dispatcher.step(self.now, self.live_view()))
                 if until and until(self):

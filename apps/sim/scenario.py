@@ -67,7 +67,21 @@ class Battery(Strict):
     idle_w: NonNegative = 20
     drive_w: NonNegative = 150        # extra at full speed, in proportion to speed
     lamp_w: NonNegative = 0
-    charge_w: NonNegative = 500
+    charge_w: Positive = 500
+
+
+class ChargeLevels(Strict):
+    """The FMS's charge thresholds for the model (FMS-NRG-03), as % of full. Defaults are the spec's."""
+    opportunistic_pct: Annotated[float, Field(ge=0, le=100)] = 60
+    must_pct: Annotated[float, Field(ge=0, le=100)] = 25
+    critical_pct: Annotated[float, Field(ge=0, le=100)] = 15
+    reserve_pct: Annotated[float, Field(ge=0, le=100)] = 15
+
+    @model_validator(mode='after')
+    def in_order(self):
+        if not self.critical_pct <= self.must_pct <= self.opportunistic_pct:
+            raise ValueError('charge levels must go critical <= must <= opportunistic')
+        return self
 
 
 class RobotModelSpec(Strict):
@@ -84,6 +98,12 @@ class RobotModelSpec(Strict):
     sensor_range_m: Positive = 3.0
     lamp_irradiance_w_m2: NonNegative = 0
     battery: Battery = Battery()
+    charge: ChargeLevels = ChargeLevels()
+
+    def charge_thresholds(self):
+        c = self.charge
+        return {'charge_opportunistic_pct': c.opportunistic_pct, 'charge_must_pct': c.must_pct,
+                'charge_critical_pct': c.critical_pct, 'charge_reserve_pct': c.reserve_pct}
 
 
 class MapSpec(Strict):

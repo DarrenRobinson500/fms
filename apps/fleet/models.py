@@ -22,6 +22,7 @@ class Alert(models.Model):
         DEADLOCK = 'deadlock', 'Deadlock not resolved'
         MISSION_FAILED = 'mission_failed', 'Mission failed'
         FLEETCORE = 'fleetcore', 'Fleet control halted'
+        BATTERY = 'battery', 'Battery'
 
     key = models.CharField(max_length=200, db_index=True)
     kind = models.CharField(max_length=20, choices=Kind.choices)

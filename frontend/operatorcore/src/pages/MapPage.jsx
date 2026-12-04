@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ErrorText, inputCls } from '../../../shared/AppShell'
 import { getCurrentMap, getGraph } from '../api'
-import LiveMap from '../components/LiveMap'
+import LiveMap, { robotColour } from '../components/LiveMap'
 import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
 
 // The live map (build spec S7): one floor at a time, updated over the WebSocket feed. Beside it the floor's
@@ -34,7 +34,36 @@ export function FloorPicker({ floors, value, onChange }) {
   )
 }
 
-function RobotRow({ robot, traffic, mission, selected, onSelect, names }) {
+const ENDED = ['closed', 'cancelled', 'failed', 'rejected']
+const words = (s) => s.replaceAll('_', ' ')
+
+// Where a mission goes, in a few words: from and to for a transport, the station for a UV clean or a charge.
+function missionRoute(m) {
+  if (m.kind === 'transport') return `${m.source_name || '?'} → ${m.destination_name || '?'}`
+  if (m.kind === 'charge') return `Charging at ${m.destination_name || '?'}`
+  return `${words(m.kind).replace('uv', 'UV')} at ${m.destination_name || '?'}`
+}
+
+function MissionRow({ mission, robotKey, selected, onSelect }) {
+  const urgent = ['emergency', 'high'].includes(mission.priority)
+  return (
+    <li>
+      <button onClick={() => robotKey && onSelect(robotKey)} disabled={!robotKey}
+        className={`w-full text-left px-3 py-1.5 rounded border ${selected ? 'border-primary bg-background' : 'border-transparent hover:bg-background'}`}>
+        <div className="flex justify-between gap-2">
+          <span className="text-primary">{missionRoute(mission)}</span>
+          <span className="text-xs text-muted whitespace-nowrap">#{mission.id}</span>
+        </div>
+        <div className="flex justify-between gap-2 text-xs text-muted">
+          <span className="capitalize">{words(mission.status)}{urgent && <span className="text-danger"> · {mission.priority}</span>}</span>
+          <span>{mission.robot_name || 'Waiting for a robot'}</span>
+        </div>
+      </button>
+    </li>
+  )
+}
+
+function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }) {
   const state = robotState(robot)
   const waiting = traffic?.waiting_for
   return (
@@ -42,13 +71,18 @@ function RobotRow({ robot, traffic, mission, selected, onSelect, names }) {
       <button onClick={() => onSelect(robot.key)}
         className={`w-full text-left px-3 py-2 rounded border ${selected ? 'border-primary bg-background' : 'border-transparent hover:bg-background'}`}>
         <div className="flex justify-between gap-2">
-          <span className="font-medium text-primary">{robot.name}</span>
+          <span className="flex items-center gap-2 font-medium text-primary">
+            <span data-testid={`colour-${robot.name}`} aria-hidden="true" className="inline-block w-3 h-3 rounded-sm shrink-0"
+              style={{ backgroundColor: colour }} />
+            {robot.name}
+          </span>
           <span className={`text-xs ${TONE_CLS[state.tone]}`}>{state.label}</span>
         </div>
         <div className="flex justify-between gap-2 text-xs text-muted">
-          <span>{mission ? `Mission ${mission.id}: ${mission.status.replace('_', ' ')}` : traffic?.kind === 'park' ? 'Parking' : 'No mission'}</span>
+          <span>{mission ? `Mission ${mission.id}: ${words(mission.status)}` : traffic?.kind === 'park' ? 'Parking' : 'No mission'}</span>
           <span>{robot.battery != null ? `${Math.round(robot.battery)}%` : ''}</span>
         </div>
+        {mission && <div className="text-xs text-primary">{missionRoute(mission)}</div>}
         {waiting && traffic.waiting_s >= 5 && (
           <div className="text-xs text-warning">Waiting {Math.round(traffic.waiting_s)} s for {names[waiting] || waiting}</div>
         )}
@@ -65,10 +99,14 @@ export default function MapPage({ floors, floorId, onFloor }) {
   const missionOf = useMemo(() => {
     const out = {}
     for (const m of feed.missions) {
-      if (m.robot && !['closed', 'cancelled', 'failed', 'rejected'].includes(m.status)) out[m.robot] = m
+      if (m.robot && !ENDED.includes(m.status)) out[m.robot] = m
     }
     return out
   }, [feed.missions])
+  const keyOf = useMemo(() => Object.fromEntries(feed.robots.map(r => [r.id, r.key])), [feed.robots])
+  // Under way first (by id), then those waiting for a robot (oldest first).
+  const active = useMemo(() => feed.missions.filter(m => !ENDED.includes(m.status))
+    .sort((a, b) => (a.robot ? 0 : 1) - (b.robot ? 0 : 1) || a.id - b.id), [feed.missions])
   if (!floors.length) return <p className="text-sm text-muted">No floors yet: set one up in Site setup.</p>
   return (
     <div className="flex flex-col gap-3 h-[calc(100vh-9rem)]">
@@ -90,9 +128,19 @@ export default function MapPage({ floors, floorId, onFloor }) {
           <section className="bg-surface border border-border rounded-lg p-2">
             <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Robots ({feed.robots.length})</h2>
             <ul className="text-sm">
-              {feed.robots.map(r => (
-                <RobotRow key={r.key} robot={r} traffic={feed.traffic[r.key]} mission={missionOf[r.id]} names={names}
+              {feed.robots.map((r, i) => (
+                <RobotRow key={r.key} robot={r} colour={robotColour(r, i)} traffic={feed.traffic[r.key]} mission={missionOf[r.id]} names={names}
                   selected={selected === r.key} onSelect={setSelected} />
+              ))}
+            </ul>
+          </section>
+          <section className="bg-surface border border-border rounded-lg p-2">
+            <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
+            <ul className="text-sm">
+              {active.length === 0 && <li className="px-3 py-1 text-muted">None under way or waiting.</li>}
+              {active.map(m => (
+                <MissionRow key={m.id} mission={m} robotKey={keyOf[m.robot]} selected={selected && selected === keyOf[m.robot]}
+                  onSelect={setSelected} />
               ))}
             </ul>
           </section>

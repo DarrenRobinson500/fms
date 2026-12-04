@@ -42,6 +42,19 @@ class RobotModel(models.Model):
     max_slope_deg = models.FloatField(default=0.0)
     docking_precision_m = models.FloatField(default=0.01)
     capabilities = models.JSONField(default=list, validators=[validate_capabilities])
+    # Energy (FMS-NRG-01): what the FMS uses to predict a mission's energy. Power in watts.
+    battery_capacity_wh = models.FloatField(default=1000, help_text='Usable battery energy when full.')
+    power_idle_w = models.FloatField(default=20, help_text='Drawn standing still, lamp off.')
+    power_drive_w = models.FloatField(default=150, help_text='Extra drawn driving at full speed.')
+    power_lamp_w = models.FloatField(default=0, help_text='Extra drawn with the UV lamp on.')
+    charge_power_w = models.FloatField(default=500, help_text='Charging rate on a charger.')
+    # Charge thresholds (FMS-NRG-02, 03), as % of a full battery.
+    charge_opportunistic_pct = models.FloatField(default=60, help_text='Charge below this when idle.')
+    charge_must_pct = models.FloatField(default=25, help_text='Below this: no new missions until charged.')
+    charge_critical_pct = models.FloatField(default=15, help_text='Below this: unstarted work is given up and the '
+                                                                  'robot goes to charge at once.')
+    charge_reserve_pct = models.FloatField(default=15, help_text='A mission is given only if the robot would '
+                                                                 'still have this much on reaching a charger after it.')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -55,6 +68,17 @@ class RobotModel(models.Model):
                 condition=models.Q(footprint_length_m__gt=0, footprint_width_m__gt=0, max_speed_mps__gt=0,
                                    min_run_width_m__gt=0),
                 name='robot_model_positive_dimensions'),
+            models.CheckConstraint(
+                condition=models.Q(battery_capacity_wh__gt=0, power_idle_w__gte=0, power_drive_w__gte=0,
+                                   power_lamp_w__gte=0, charge_power_w__gt=0),
+                name='robot_model_energy_positive'),
+            models.CheckConstraint(
+                condition=models.Q(charge_critical_pct__gte=0,
+                                   charge_must_pct__gte=models.F('charge_critical_pct'),
+                                   charge_opportunistic_pct__gte=models.F('charge_must_pct'),
+                                   charge_opportunistic_pct__lte=100, charge_reserve_pct__gte=0,
+                                   charge_reserve_pct__lte=100),
+                name='robot_model_charge_thresholds_in_order'),
         ]
 
     def __str__(self):
