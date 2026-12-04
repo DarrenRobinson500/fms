@@ -18,6 +18,7 @@ function serve(me = ME) {
     if (url === '/api/sim/runs/' && options.method === 'POST') return json(RUN, 201)
     if (url === '/api/sim/runs/') return json([RUN, DONE])
     if (url.endsWith('/stop/')) return json({ ...RUN, stop_requested: true })
+    if (options.method === 'DELETE') return { ok: true, status: 204, json: async () => ({}) }
     return json([])
   })
 }
@@ -35,6 +36,21 @@ describe('simulator', () => {
     render(<App />)
     expect(await screen.findByText(/20 robots, 300 s simulated in 0.9 s \(330×\)/)).toBeTruthy()
     expect(screen.getByText(/broken.yaml cannot be used/)).toBeTruthy()
+  })
+
+  it('deletes a run that has ended once asked to confirm, but not one still running', async () => {
+    const fetchMock = serve()
+    render(<App />)
+    await screen.findByText('Sim twenty: Ring hall')
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)   // run 6 only: 7 is running
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'No' }))
+    expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText(/Delete run 6\?/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(screen.queryByText(/330×/)).toBeNull())
+    expect(fetchMock.mock.calls.find(([, o]) => o?.method === 'DELETE')[0]).toBe('/api/sim/runs/6/')
   })
 
   it('shows where each run is, as the operator map names the floor', async () => {

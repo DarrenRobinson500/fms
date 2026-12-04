@@ -26,6 +26,7 @@ export default function SimulatorPage({ editable }) {
   const [runs, setRuns] = useState([])
   const [values, setValues] = useState({ scenario: '', seed: '', speed: '', duration_s: '', mode: 'live' })
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState(null)   // the run whose delete awaits Yes or No
 
   const loadRuns = useCallback(async () => {
     const res = await api.getRuns()
@@ -57,6 +58,13 @@ export default function SimulatorPage({ editable }) {
     const res = await api.stopRun(id)
     if (!res.ok) return setError(res.error)
     loadRuns()
+  }
+  const remove = async (id) => {
+    setDeleting(null)
+    const res = await api.deleteRun(id)
+    if (!res.ok) return setError(res.error)
+    setError('')
+    setRuns(rs => rs.filter(r => r.id !== id))
   }
 
   return (
@@ -111,9 +119,19 @@ export default function SimulatorPage({ editable }) {
               <td>{run.speed}×</td>
               <td>{run.status}{run.stop_requested && run.status === 'running' ? ' (stopping)' : ''}</td>
               <td><Result run={run} /></td>
-              <td>{editable && ['requested', 'running'].includes(run.status) && !run.stop_requested && (
-                <button className={linkButtonCls} onClick={() => stop(run.id)}>Stop</button>
-              )}</td>
+              <td className="whitespace-nowrap">
+                {editable && ['requested', 'running'].includes(run.status) && !run.stop_requested && (
+                  <button className={linkButtonCls} onClick={() => stop(run.id)}>Stop</button>
+                )}
+                {editable && !['requested', 'running'].includes(run.status) && (deleting === run.id ? (
+                  <span className="text-xs">Delete run {run.id}?{' '}
+                    <button className={linkButtonCls} onClick={() => remove(run.id)}>Yes</button>{' '}
+                    <button className={linkButtonCls} onClick={() => setDeleting(null)}>No</button>
+                  </span>
+                ) : (
+                  <button className={linkButtonCls} onClick={() => setDeleting(run.id)}>Delete</button>
+                ))}
+              </td>
             </tr>
           ))}
         </tbody>

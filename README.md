@@ -155,7 +155,7 @@ The simulator referees: every step it checks each pair of robots for outlines th
 
 A scenario's `missions:` are asked of the FMS through intake during a live run, as an API client would; headless runs skip them. Live runs with the FMS in the loop are limited by the bridge: ten robots keep up at 10x, not at 20x. If live state falls more than 5 s behind, the dispatcher leaves those robots alone and logs a warning.
 
-A live run first makes the scenario's site, floor, published map and robots (manufacturer `fleetsim`), then its robots appear on the Robots page. Faster than real time needs `FLEET_CLOCK=shared` in `.env` (it is in `.env.example`; restart `pnpm dev` after adding it), so fleetcore's heartbeat and watchdog follow the simulator's clock. On site it stays `wall`. The same seed gives the same headless run: the result's `trace_sha256` says so. Runs can also be started and stopped on the Simulator page (`site.simulations`), carried out by the Celery worker.
+A live run first makes the scenario's site, floor, published map and robots (manufacturer `fleetsim`), then its robots appear on the Robots page. Faster than real time needs `FLEET_CLOCK=shared` in `.env` (it is in `.env.example`; restart `pnpm dev` after adding it), so fleetcore's heartbeat and watchdog follow the simulator's clock. On site it stays `wall`. The same seed gives the same headless run: the result's `trace_sha256` says so. Runs can also be started and stopped on the Simulator page (`site.simulations`), carried out by the Celery worker. A run that has ended can be deleted there (`DELETE /api/sim/runs/<id>/`, kept in the audit log); a running one must be stopped first.
 
 ## Deploying
 

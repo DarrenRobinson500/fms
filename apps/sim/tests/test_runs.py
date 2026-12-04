@@ -166,6 +166,21 @@ class SimApiTest(ApiMixin, APITestCase):
         self.assertEqual(run.result['trace_sha256'], again.result['trace_sha256'])
         self.assertEqual(run.result['robots'], 2)
 
+    def test_a_run_that_has_ended_can_be_deleted(self):
+        res, _ = self.start(self.admin, mode='headless', duration_s=30)
+        pk = res.data['id']
+        url = f'/api/sim/runs/{pk}/'
+        self.assertEqual(self.client.delete(url).status_code, 409, 'still requested: stop it first')
+        runner.execute(pk)
+        self.as_user(self.operator)
+        self.assertEqual(self.client.delete(url).status_code, 403, 'needs site.simulations')
+        self.as_user(self.admin)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertFalse(SimRun.objects.filter(pk=pk).exists())
+        log = AuditLog.objects.get(object_type='sim.simrun', action='delete')
+        self.assertEqual((log.before['scenario'], log.before['status']), ('smoke_two_robots', 'finished'))
+        self.assertEqual(self.client.delete(url).status_code, 404)
+
     def test_each_run_says_which_floor_to_watch_on_the_operator_map(self):
         res, _ = self.start(self.admin, mode='headless')
         self.assertIsNone(res.data['location'], 'not set up yet: there is no floor to watch')
