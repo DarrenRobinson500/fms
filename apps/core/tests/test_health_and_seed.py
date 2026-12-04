@@ -15,8 +15,12 @@ class HealthTest(TestCase):
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body['status'], 'ok')
-        self.assertEqual(body['migrations']['core'], '0002_functions_and_audit_log')
-        self.assertEqual(body['migrations']['site'], '0001_sites_floors_stations')
+        # Each FMS app's newest migration, as the code has it (so this needs no change as migrations are added).
+        from django.db import connection
+        from django.db.migrations.loader import MigrationLoader
+        leaves = dict(MigrationLoader(connection).graph.leaf_nodes())
+        for app in ('core', 'site', 'robot', 'map'):
+            self.assertEqual(body['migrations'][app], leaves[app])
 
     def test_full_health_lists_no_unapplied_migrations_on_a_migrated_database(self):
         self.assertEqual(self.client.get('/health/?full=1').json()['unapplied'], [])

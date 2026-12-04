@@ -35,7 +35,7 @@ python manage.py seed_core
 | --- | --- |
 | http://localhost:5277/auth/ | Sign in |
 | http://localhost:5278/operator/ | Operator screen |
-| http://localhost:5280/site/ | Site setup: sites, floors, stations |
+| http://localhost:5280/site/ | Site setup: sites, floors, stations, maps, robot models |
 | http://localhost:5279/coreadmin/ | People: people, functions and what they may do, the audit log |
 | http://localhost:8100/admin/ | Django admin |
 | http://localhost:8100/health/ | Health, with the latest migration per app |
@@ -59,7 +59,7 @@ The pre-push hook runs all three, plus a check for missing migrations, and block
 | Folder | What |
 | --- | --- |
 | `fleet/` | Project package: settings, URLs, ASGI, Celery |
-| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations); `map`, `robot` and the rest as their slices arrive |
+| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations), `robot` (robot models), `map` (map versions, route graph, zones, checks); the rest as their slices arrive |
 | `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `sitecore` (site setup), `coreadmin` (people), `shared` (sign-in, the shared header, colours) |
 | `docs/` | The FMS specification and the build spec |
 
@@ -68,6 +68,10 @@ The pre-push hook runs all three, plus a check for missing migrations, and block
 Each person holds functions (roles). A function opens apps (read their pages) and may hold permissions to change one kind of record; both are set on the People app's Functions page, by an administrator only. `apps/core/tests/test_permissions.py` holds the table of what each seeded function may do.
 
 Every change made through the API is written to the audit log (`core_audit_log`) in the same transaction, and the log cannot be changed or deleted, even directly in the database. The Django admin is read-only for the same reason: changes there would not be audited.
+
+## Maps
+
+Each floor has map versions. A draft starts from a ROS map upload (the YAML and the PGM or PNG) or as a copy of another version; its route graph and zones are edited on the Maps page as one JSON document (`fleet-route-graph/1`), or node by node through `/api/map/versions/<id>/nodes/`, `edges/` and `zones/`. Publishing runs the checks: errors block it, and warnings must be acknowledged. A published version never changes again; the floor's current version is a pointer, moved by publishing and by rolling back to an earlier version. A version that changes zones must be published by someone who did not edit it. Editing drafts needs `site.maps`; publishing and rolling back need `site.map_publish` (Site admin and Fleet operator).
 
 ## Deploying
 
@@ -78,3 +82,5 @@ Every change made through the API is written to the audit log (`core_audit_log`)
 | Slice | What it added |
 | --- | --- |
 | S0 Skeleton | Project, settings and environment handling from blue; dev stack (Postgres, Redis, Mosquitto) and `pnpm dev`; Celery on blue's database broker; ASGI with Channels; users and staff profiles with token sign-in (`/api/auth/login/`, `logout/`, `me/`); `seed_core`; `/health/`; sign-in and operator shell front ends; pre-push hook; Dockerfile |
+| S1 Core and site | Functions, app access and permissions from blue's CoreAdmin; the People app (people, functions, audit log); an append-only `core_audit_log` written with every change; sites, floors and stations with the sitecore front end |
+| S2 Map service | Robot models with their traversability profile; map versions per floor from ROS grids; route graph and zones; checks (grid, connectivity, keep-out zones, per-model reachability); publish with acknowledged warnings and a second approver for zone changes; published versions locked by triggers; rollback by moving the current pointer; Maps and Robot models pages |

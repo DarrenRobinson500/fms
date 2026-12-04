@@ -24,3 +24,32 @@ export const STATION_KINDS = [
   ['parking', 'Parking'],
   ['swap', 'Swap station'],
 ]
+
+// Robot models (/api/robot/).
+export const getRobotModels = () => request('/api/robot/models/')
+export const createRobotModel = (payload) => request('/api/robot/models/', { method: 'POST', body: JSON.stringify(payload) })
+export const updateRobotModel = (id, payload) => request(`/api/robot/models/${id}/`, { method: 'PATCH', body: JSON.stringify(payload) })
+
+// Maps (/api/map/).
+const MAP = '/api/map'
+const mapPost = (path, payload) => request(MAP + path, { method: 'POST', body: JSON.stringify(payload ?? {}) })
+export const getVersions = (floorId) => request(`${MAP}/versions/?floor=${floorId}`)
+export const getCurrent = (floorId) => request(`${MAP}/floors/${floorId}/current/`)
+export const uploadVersion = (floorId, yamlFile, imageFile, reason) => {
+  const form = new FormData()
+  form.append('floor', floorId)
+  form.append('yaml', yamlFile)
+  form.append('image', imageFile)
+  form.append('reason', reason)
+  return request(`${MAP}/versions/`, { method: 'POST', body: form })
+}
+export const newDraft = (versionId, reason) => mapPost(`/versions/${versionId}/draft/`, { reason })
+export const deleteDraft = (versionId) => request(`${MAP}/versions/${versionId}/`, { method: 'DELETE' })
+export const getGraph = (versionId) => request(`${MAP}/versions/${versionId}/graph/`)
+export const putGraph = (versionId, graph, reason) =>
+  request(`${MAP}/versions/${versionId}/graph/`, { method: 'PUT', body: JSON.stringify({ graph, reason }) })
+export const getChecks = (versionId) => request(`${MAP}/versions/${versionId}/checks/`)
+export const publish = (versionId, reason, acknowledgeWarnings) =>
+  mapPost(`/versions/${versionId}/publish/`, { reason, acknowledge_warnings: acknowledgeWarnings })
+export const rollback = (floorId, versionId, reason) => mapPost(`/floors/${floorId}/rollback/`, { version: versionId, reason })
+export const gridUrl = (versionId) => `${MAP}/versions/${versionId}/grid/`

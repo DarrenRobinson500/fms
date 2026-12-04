@@ -125,6 +125,9 @@ RESOURCE_REGISTRY = {
     'operator': [],
     'site': [
         ('sites', 'Sites, floors and stations'),
+        ('robot_models', 'Robot models and what they can traverse'),
+        ('maps', 'Map drafts: grid, route graph and zones'),
+        ('map_publish', 'Publishing and rolling back maps'),
     ],
     'people': [
         ('users', 'Users and their functions'),
