@@ -1,24 +1,75 @@
-"""Creates the first administrator from ADMIN_EMAIL and ADMIN_PASSWORD (settings or .env), as blue's
-seed_core does. Safe to run again: an existing account is left as it is.
+"""Seeds the FMS's functions (FMS spec 13.1) and the first administrator, as blue's seed_core does.
 
     python manage.py seed_core
-"""
-from decouple import config
-from django.core.management.base import BaseCommand, CommandError
 
-from apps.core.models import User
+Safe to run again: functions that exist are left as they are (an administrator may have changed what they
+may do), and so is an existing administrator. The administrator comes from ADMIN_EMAIL and ADMIN_PASSWORD;
+without them only the functions are seeded."""
+from decouple import config
+from django.core.management.base import BaseCommand
+from django.db import transaction
+
+from apps.core import audit
+from apps.core.models import Function, FunctionAppAccess, FunctionCapability, User
+
+# code, name, description, apps, capabilities ('app.resource'). Permissions for missions (S5), map edits
+# (S2), fleet stop (S7) and the rest are added to these as their slices arrive.
+FUNCTIONS = [
+    ('REQUESTER', 'Requester',
+     'Asks for transport and UV cleans, and follows them (ward, store and lab staff).',
+     ['operator'], []),
+    ('OPERATOR', 'Fleet operator',
+     'Watches and directs the fleet from the live map: priorities, cancellations, map changes, fleet stop.',
+     ['operator', 'site'], []),
+    ('INFECTION_CONTROL', 'Infection control',
+     'Sets dose policy, schedules UV and reviews dose maps and coverage.',
+     ['operator'], []),
+    ('SITE_ADMIN', 'Site admin',
+     'Sets up the site: floors, stations, zones, chargers, integrations, and people and their functions.',
+     ['operator', 'site', 'people'], ['site.sites', 'people.users']),
+    ('MAINTENANCE', 'Maintenance',
+     'Looks after robot health: batteries, lamps, faults and maintenance state.',
+     ['operator'], []),
+]
+
+
+def seed_functions():
+    """Creates any of FUNCTIONS not yet there, with their apps and permissions; returns the names created."""
+    created_names = []
+    with transaction.atomic():
+        for code, name, description, apps, capabilities in FUNCTIONS:
+            fn, created = Function.objects.get_or_create(
+                code=code, defaults={'name': name, 'description': description})
+            if not created:
+                continue
+            for app in apps:
+                FunctionAppAccess.objects.create(function=fn, app=app)
+            for cap in capabilities:
+                app, resource = cap.split('.', 1)
+                FunctionCapability.objects.create(function=fn, app=app, resource=resource)
+            audit.record(None, 'create', fn, None, {'code': code, 'name': name, 'app_access': apps,
+                                                     'capabilities': capabilities}, reason='seed_core')
+            created_names.append(name)
+    return created_names
 
 
 class Command(BaseCommand):
-    help = 'Creates the first administrator from ADMIN_EMAIL and ADMIN_PASSWORD.'
+    help = "Seeds the FMS's functions and the first administrator (ADMIN_EMAIL, ADMIN_PASSWORD)."
 
     def handle(self, *args, **options):
+        for name in seed_functions():
+            self.stdout.write(f'Created function {name}.')
+
         email = config('ADMIN_EMAIL', default='').strip().lower()
         password = config('ADMIN_PASSWORD', default='')
         if not email or not password:
-            raise CommandError('Set ADMIN_EMAIL and ADMIN_PASSWORD (in .env or the environment) first.')
+            self.stdout.write('ADMIN_EMAIL and ADMIN_PASSWORD not set: no administrator created.')
+            return
         if User.objects.filter(email__iexact=email).exists():
             self.stdout.write(f'{email} already exists; left as it is.')
             return
-        User.objects.create_superuser(email=email, password=password, first_name='Fleet', last_name='Admin')
+        with transaction.atomic():
+            user = User.objects.create_superuser(email=email, password=password, first_name='Fleet', last_name='Admin')
+            user.staff_profile.functions.set(Function.objects.filter(code='SITE_ADMIN'))
+            audit.record(None, 'create', user, None, {'email': email, 'role': 'admin'}, reason='seed_core')
         self.stdout.write(self.style.SUCCESS(f'Created administrator {email}.'))

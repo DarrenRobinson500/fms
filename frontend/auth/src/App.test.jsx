@@ -28,6 +28,31 @@ describe('sign in', () => {
     expect(window.location.assign.mock.calls[0][0]).toContain('/operator/')
   })
 
+  it('goes to the first app the person may open', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true, json: async () => ({ token: 't', user: { apps: ['people'] } }),
+    })
+    render(<App />)
+    fill()
+    await waitFor(() => expect(window.location.assign).toHaveBeenCalled())
+    expect(window.location.assign.mock.calls[0][0]).toContain('/coreadmin/')
+  })
+
+  it('asks for a new password first when someone else set theirs', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ token: 't', user: { must_change_password: true } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ user: { must_change_password: false, apps: ['operator'] } }) })
+    render(<App />)
+    fill()
+    fireEvent.change(await screen.findByLabelText('New password'), { target: { value: 'my-own-pass-1' } })
+    fireEvent.change(screen.getByLabelText('New password again'), { target: { value: 'my-own-pass-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and carry on' }))
+    await waitFor(() => expect(window.location.assign).toHaveBeenCalled())
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/auth/change-password/')
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Token t')
+    expect(window.location.assign.mock.calls[0][0]).toContain('/operator/')
+  })
+
   it('shows why a sign-in was refused', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: false, json: async () => ({ non_field_errors: ['Invalid credentials.'] }),

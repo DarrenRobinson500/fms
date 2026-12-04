@@ -8,6 +8,17 @@ const USER_KEY = 'fleet_user'
 export const AUTH_BASE = import.meta.env.DEV ? 'http://localhost:5277/auth/' : '/auth/'
 export const OPERATOR_BASE = import.meta.env.DEV ? 'http://localhost:5278/operator/' : '/operator/'
 
+// The FMS's apps, in menu order. `key` matches the server's app keys (core.models.APPS): a person sees the
+// apps their functions open (user.apps from /api/auth/me/). In development each app has its own port.
+const dev = (port, path) => (import.meta.env.DEV ? `http://localhost:${port}${path}` : path)
+export const APPS = [
+  { key: 'operator', label: 'Operator', href: dev(5278, '/operator/') },
+  { key: 'site', label: 'Site setup', href: dev(5280, '/site/') },
+  { key: 'people', label: 'People', href: dev(5279, '/coreadmin/') },
+]
+export const appsFor = (user) => APPS.filter(a => (user?.apps || []).includes(a.key))
+export const can = (user, capability) => Boolean(user?.capabilities?.includes(capability))
+
 // A token handed over in the URL (development, where each app has its own port): keep it, then drop it
 // from the address so it isn't bookmarked or shared.
 export function takeHandoff() {

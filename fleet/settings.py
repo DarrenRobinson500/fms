@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'channels',
     'apps.core',
+    'apps.site',
     'django_celery_beat',
     'django_celery_results',
 ]
@@ -140,7 +141,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'apps.core.authentication.FleetTokenAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
@@ -149,7 +150,7 @@ REST_FRAMEWORK = {
 
 CORS_ALLOWED_ORIGINS = config(
     'CORS_ALLOWED_ORIGINS',
-    default='http://localhost:5277,http://localhost:5278',
+    default='http://localhost:5277,http://localhost:5278,http://localhost:5279,http://localhost:5280',
     cast=lambda v: [s.strip() for s in v.split(',')],
 )
 CORS_ALLOW_CREDENTIALS = True
