@@ -25,7 +25,7 @@ pnpm dev
 
 That starts Postgres, Redis and Mosquitto in Docker (`docker-compose.dev.yml`), applies migrations, and runs Django (ASGI, port 8100), the Celery worker and beat, and the front ends.
 
-The first time, create the administrator from `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
+The first time, seed the functions (Requester, Fleet operator, Infection control, Site admin, Maintenance) and create the administrator from `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
 
 ```bash
 python manage.py seed_core
@@ -35,10 +35,12 @@ python manage.py seed_core
 | --- | --- |
 | http://localhost:5277/auth/ | Sign in |
 | http://localhost:5278/operator/ | Operator screen |
+| http://localhost:5280/site/ | Site setup: sites, floors, stations |
+| http://localhost:5279/coreadmin/ | People: people, functions and what they may do, the audit log |
 | http://localhost:8100/admin/ | Django admin |
 | http://localhost:8100/health/ | Health, with the latest migration per app |
 
-Ports are chosen so the FMS runs alongside blue: Postgres on 5434, Django on 8100, Vite on 5277 and 5278. Redis is on 6379 and Mosquitto on 1883.
+Ports are chosen so the FMS runs alongside blue: Postgres on 5434, Django on 8100, Vite on 5277 to 5280. Redis is on 6379 and Mosquitto on 1883.
 
 `pnpm services:stop` stops the containers; `pnpm services:reset` also deletes the database.
 
@@ -57,9 +59,15 @@ The pre-push hook runs all three, plus a check for missing migrations, and block
 | Folder | What |
 | --- | --- |
 | `fleet/` | Project package: settings, URLs, ASGI, Celery |
-| `apps/` | Django apps, one per area (`core` now; `site`, `map`, `robot` and the rest as their slices arrive) |
-| `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `shared` (sign-in helpers and colours) |
+| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations); `map`, `robot` and the rest as their slices arrive |
+| `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `sitecore` (site setup), `coreadmin` (people), `shared` (sign-in, the shared header, colours) |
 | `docs/` | The FMS specification and the build spec |
+
+## Who may do what
+
+Each person holds functions (roles). A function opens apps (read their pages) and may hold permissions to change one kind of record; both are set on the People app's Functions page, by an administrator only. `apps/core/tests/test_permissions.py` holds the table of what each seeded function may do.
+
+Every change made through the API is written to the audit log (`core_audit_log`) in the same transaction, and the log cannot be changed or deleted, even directly in the database. The Django admin is read-only for the same reason: changes there would not be audited.
 
 ## Deploying
 

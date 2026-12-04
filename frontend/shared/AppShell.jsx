@@ -1,0 +1,67 @@
+// The frame every signed-in FMS app shares: a header with the app's name, links to the person's other apps,
+// who is signed in and Sign out. `useMe` loads who is signed in from the server (a 401 goes back to sign in).
+// Each app's vite.config dedupes react, so this file outside the app uses the app's own React.
+import { useEffect, useState } from 'react'
+import { APPS, AUTH_BASE, appsFor, clearAuth, getToken, request, signInAgain, takeHandoff, withHandoff } from './auth'
+
+export function useMe() {
+  const [state, setState] = useState({ user: null, error: '' })
+  useEffect(() => {
+    takeHandoff()
+    if (!getToken()) {
+      signInAgain()
+      return
+    }
+    request('/api/auth/me/').then(res => setState(res.ok ? { user: res.data, error: '' } : { user: null, error: res.error }))
+  }, [])
+  return state
+}
+
+export default function AppShell({ app, user, nav, children }) {
+  const signOut = async () => {
+    await request('/api/auth/logout/', { method: 'POST' })
+    clearAuth()
+    window.location.assign(AUTH_BASE + '?logout=true')
+  }
+  const others = appsFor(user).filter(a => a.key !== app)
+  return (
+    <div className="min-h-screen bg-background flex flex-col">
+      <header className="bg-surface border-b border-border px-6 py-3 flex items-center justify-between gap-6">
+        <div className="flex items-center gap-6">
+          <h1 className="text-lg font-semibold text-primary whitespace-nowrap">Fleet · {appLabel(app)}</h1>
+          {nav}
+        </div>
+        <div className="flex items-center gap-4 text-sm">
+          {others.map(a => (
+            <a key={a.key} href={withHandoff(a.href)} className="text-muted hover:text-primary">{a.label}</a>
+          ))}
+          <span className="text-muted" data-testid="who">{user.display_name}</span>
+          <button onClick={signOut} className="text-primary hover:underline">Sign out</button>
+        </div>
+      </header>
+      <main className="flex-1 p-6">{children}</main>
+    </div>
+  )
+}
+
+function appLabel(key) {
+  return APPS.find(a => a.key === key)?.label || key
+}
+
+// Shown in place of an app to someone whose functions don't include it.
+export function NoAccess({ app }) {
+  return (
+    <p role="alert" className="p-6 text-muted">
+      Your functions don't include {appLabel(app)}. Ask whoever manages people to add it.
+    </p>
+  )
+}
+
+// Small shared pieces, styled as blue's forms are.
+export const inputCls = 'border border-border rounded px-2 py-1 text-sm text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-accent'
+export const buttonCls = 'bg-primary text-white rounded px-3 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50'
+export const linkButtonCls = 'text-accent hover:underline text-sm'
+
+export function ErrorText({ error }) {
+  return error ? <p role="alert" className="text-sm text-danger">{error}</p> : null
+}

@@ -48,6 +48,10 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('health/', health),
     path('api/auth/', include('apps.core.urls')),
+    path('api/core/', include('apps.core.api_urls')),
+    path('api/site/', include('apps.site.urls')),
     re_path(r'^auth/.*$', _spa_view('auth')),
     re_path(r'^operator/.*$', _spa_view('operator')),
+    re_path(r'^coreadmin/.*$', _spa_view('coreadmin')),
+    re_path(r'^site/.*$', _spa_view('site')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

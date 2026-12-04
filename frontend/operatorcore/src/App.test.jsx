@@ -12,12 +12,31 @@ describe('operator shell', () => {
   it('shows who is signed in, as the server says', async () => {
     localStorage.setItem('fleet_token', 'tok')
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true, status: 200, json: async () => ({ id: 1, email: 'op@fleet.test', display_name: 'Olive Operator' }),
+      ok: true, status: 200, json: async () => ({ id: 1, email: 'op@fleet.test', display_name: 'Olive Operator', apps: ['operator', 'site'] }),
     })
     render(<App />)
     expect((await screen.findByTestId('who')).textContent).toBe('Olive Operator')
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/me/')
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Token tok')
+  })
+
+  it('links to the other apps the person may open, and only those', async () => {
+    localStorage.setItem('fleet_token', 'tok')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ id: 1, display_name: 'Sam', apps: ['operator', 'site'] }),
+    })
+    render(<App />)
+    expect(await screen.findByText('Site setup')).toBeTruthy()
+    expect(screen.queryByText('People')).toBeNull()
+  })
+
+  it('tells someone without the operator app that their functions do not include it', async () => {
+    localStorage.setItem('fleet_token', 'tok')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ id: 1, display_name: 'Pat', apps: ['people'] }),
+    })
+    render(<App />)
+    expect((await screen.findByRole('alert')).textContent).toContain("don't include Operator")
   })
 
   it('sends someone not signed in to sign in, without asking the server', () => {

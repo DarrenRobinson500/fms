@@ -96,17 +96,22 @@ App config as blue: `name = 'apps.map'`, `label = 'map'`, `default_auto_field = 
 
 ### Users, functions and permissions
 
-Copied from blue's core, cut to what the FMS needs:
+Copied from blue's core, cut to what the FMS needs (built in S1):
 
 - `User` with email login. `user_type` keeps only `staff` for now; requesters are staff with a function (decision 6).
-- `StaffProfile` with name and access level (staff, admin) in S0; functions added in S1.
+- `StaffProfile` with name, access level (staff, admin) and functions.
 - `Function` (`core_function`, a tree), `FunctionAppAccess`, `FunctionCapability`, `RESOURCE_REGISTRY`, `HasCapability`, `is_admin`, `IsAdmin`.
 - Functions to seed: Requester, Fleet operator, Infection control, Site admin, Maintenance (FMS spec 13.1).
-- Not copied: advisers, customers, APRA (regulator), the adviser portal testing aids. MFA is left out of S1 and can be copied later unchanged.
+- Reads need app access (`HasAppAccess('people')`); changes need the capability (`HasCapability('site', 'sites')`). Sites, floors and stations are readable by everyone signed in (requesters pick stations), as blue's shared read pages.
+- Only an administrator may change what a function may do, give the Admin access level, change an administrator, or change their own functions (so nobody who manages people can raise themselves).
+- A password set by someone else must be changed at the next sign-in; until then the API refuses everything but `me`, `change-password` and `logout` (blue's rule, in `core.authentication`).
+- Not copied: advisers, customers, APRA (regulator), the adviser portal testing aids. MFA can be copied later unchanged.
 
 ### Audit
 
-`core_audit_log` (new, per the build spec): user, time, action, object type and id, before and after (JSON), and a reason where the action needs one, following blue's `ReasonedHistoryBase`. One service function, `core.audit.record(user, action, obj, before, after, reason='')`, is called inside the same transaction as the change. Tests assert a row for every write endpoint.
+`core_audit_log` (new, per the build spec): user, time, action, object type and id, before and after (JSON), and a reason where the action needs one, following blue's `ReasonedHistoryBase`. `apps.core.audit` has `snapshot(obj)`, `record(user, action, obj, before, after, reason='')` and `record_update(...)` (only the changed fields, nothing if nothing changed), called inside the same transaction as the change. Passwords are never logged. The model and a Postgres trigger both refuse updates and deletes; people in the log can't be deleted (they are deactivated). `apps/core/tests/test_audit.py` calls every write endpoint and expects one row each: a new endpoint goes in that list.
+
+The Django admin is read-only for every audited model, because an edit there would skip the log.
 
 ### Celery
 
@@ -129,6 +134,7 @@ Blue logs plain text. The FMS keeps `logging.getLogger(__name__)` and adds one J
 ### Front end
 
 - pnpm workspace, Vite 5, React 18, plain JSX, react-router 6, Tailwind 3 with blue's colour tokens adapted (no Bluegum branding), ESLint 9, Vitest.
+- `frontend/shared/AppShell.jsx` is the shared header (app links by the person's apps, who is signed in, sign out) and `useMe()`; each app's `vite.config.js` dedupes `react` so the shared file uses the app's own copy, and each `tailwind.config.js` scans `../shared`.
 - `frontend/shared/auth.js` holds blue's `apiFetch` and `request()` wrapper (returning `{ ok, data, error }`) and the token handoff; each SPA's `src/api.js` (from S1) builds on it.
 - Builds into `staticfiles/<name>/`. Django serves the SPA's `index.html` and WhiteNoise serves the assets, as blue.
 - New in S7: `react-konva` (and its peer `konva`) for the live map only.

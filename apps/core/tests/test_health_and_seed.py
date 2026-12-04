@@ -2,10 +2,10 @@
 from io import StringIO
 from unittest import mock
 
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from django.test import TestCase
 
-from apps.core.models import StaffProfile, User
+from apps.core.models import Function, StaffProfile, User
 
 
 class HealthTest(TestCase):
@@ -15,7 +15,8 @@ class HealthTest(TestCase):
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body['status'], 'ok')
-        self.assertEqual(body['migrations']['core'], '0001_initial')
+        self.assertEqual(body['migrations']['core'], '0002_functions_and_audit_log')
+        self.assertEqual(body['migrations']['site'], '0001_sites_floors_stations')
 
     def test_full_health_lists_no_unapplied_migrations_on_a_migrated_database(self):
         self.assertEqual(self.client.get('/health/?full=1').json()['unapplied'], [])
@@ -47,6 +48,13 @@ class SeedCoreTest(TestCase):
         self.assertIn('already exists', out)
         self.assertTrue(User.objects.get(email='admin@fleet.test').check_password('first-pass-1'))
 
-    def test_refuses_without_an_email_and_password(self):
-        with self.assertRaises(CommandError):
-            self.run_seed(ADMIN_EMAIL='admin@fleet.test')
+    def test_without_an_email_and_password_it_seeds_only_the_functions(self):
+        out = self.run_seed(ADMIN_EMAIL='admin@fleet.test')
+        self.assertIn('no administrator created', out)
+        self.assertFalse(User.objects.exists())
+        self.assertEqual(Function.objects.count(), 5)
+
+    def test_the_administrator_is_a_site_admin(self):
+        self.run_seed(ADMIN_EMAIL='admin@fleet.test', ADMIN_PASSWORD='a-good-pass-1')
+        codes = list(User.objects.get().staff_profile.functions.values_list('code', flat=True))
+        self.assertEqual(codes, ['SITE_ADMIN'])

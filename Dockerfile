@@ -11,6 +11,8 @@ WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY frontend/auth/package.json frontend/auth/
 COPY frontend/operatorcore/package.json frontend/operatorcore/
+COPY frontend/coreadmin/package.json frontend/coreadmin/
+COPY frontend/sitecore/package.json frontend/sitecore/
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/ frontend/

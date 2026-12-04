@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ command }) => ({
   base: command === 'serve' ? '/operator/' : '/static/operator/',
   plugins: [react()],
+  // frontend/shared imports react from outside this app: use this app's copy.
+  resolve: { dedupe: ['react', 'react-dom'] },
   build: {
     outDir: '../../staticfiles/operator',
     emptyOutDir: true,
