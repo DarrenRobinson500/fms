@@ -29,6 +29,8 @@ OUTBOUND = PREFIX + 'outbound'
 FLEETCORE = PREFIX + 'fleetcore'
 TRAFFIC = PREFIX + 'traffic'                    # fleetcore's reservations, mirrored (apps.traffic.manager)
 TRAFFIC_RELEASE = PREFIX + 'traffic:release'    # robots an operator asked to release (set of keys)
+STOPPED = PREFIX + 'stopped'                    # robots under a fleet stop: key -> JSON {since, command}
+RESUME = PREFIX + 'resume'                      # stopped robots an operator asked to resume (set of keys)
 
 
 def robot_key(manufacturer, serial):

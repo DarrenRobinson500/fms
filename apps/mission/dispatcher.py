@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from django.db import transaction
 
 from apps.core import fleetlog
+from apps.fleet import alerts
+from apps.fleet.models import Alert
 from apps.map.models import MapCurrent
 from apps.robot.live import LIVE_STALE_S, read_live, reported_at, robot_key
 from apps.robot.models import Robot
@@ -88,6 +90,7 @@ class Dispatcher:
         self.last_allocation = None
         self.seen = {}         # mission id -> what it was last followed on (skip it while that is unchanged)
         self.stale_logged = set()   # robot ids whose staleness has been logged
+        self.stopped = set()   # robot keys under a fleet stop (fleetcore's): left alone, as if stale
         self._spaces = {}      # floor id -> parking nodes, for one step
 
     # The step.
@@ -156,6 +159,9 @@ class Dispatcher:
             elif robot.pk in self.stale_logged:
                 self.stale_logged.discard(robot.pk)
                 fleetlog.log(logger, logging.INFO, 'live state fresh again', robot=key)
+        if key in self.stopped:
+            # Under a fleet stop: no new work, and its missions keep it (nothing is requeued) until resumed.
+            view.stale = view.stale or 'stopped by a fleet stop'
         return view
 
     # Following a mission.
@@ -298,6 +304,10 @@ class Dispatcher:
         self.lamp.pop(mission.pk, None)
         level = logging.WARNING if to == Status.FAILED else logging.INFO
         fleetlog.log(logger, level, f'mission {to}', mission=mission.pk, reason=reason)
+        if to == Status.FAILED:
+            alerts.raise_alert(f'mission:{mission.pk}', Alert.Kind.MISSION_FAILED, Alert.Severity.WARNING,
+                               f'Mission {mission.pk} failed: {reason}', robot=mission.robot, mission=mission,
+                               floor=mission.source.floor if mission.source_id else None, at=at)
 
     @staticmethod
     def _tasks(mission, start, finish, at):

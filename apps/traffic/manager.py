@@ -44,6 +44,9 @@ from apps.mission import routing
 from apps.robot.live import LIVE_STALE_S, read_live, reported_at, robot_key
 from apps.robot.models import Robot
 
+from apps.fleet import alerts
+from apps.fleet.models import Alert
+
 from .graph import PASSING_CLEARANCE_M, traffic_map
 from .models import Deadlock, TrafficLock
 
@@ -143,6 +146,7 @@ class Traffic:
         self.locks = {}                     # corridor resource -> (TrafficLock id)
         self.last_occupied = {}             # robot key -> nodes, as last seen
         self.pinned = set()                 # robots with work under way (the dispatcher's): never asked to move
+        self.stopped = set()                # robots under a fleet stop (fleetcore's): reserve nothing more
         self.stuck = set()                  # robots alerted as kept waiting STUCK_ALERT_S
         self.robots = {}
         self._registry_at = -math.inf
@@ -391,8 +395,8 @@ class Traffic:
 
     def _reserve(self, view, now, waits):
         key, plan = view.entry.key, self.plans[view.entry.key]
-        if not view.fresh or plan.cancelled_at is not None:
-            return
+        if not view.fresh or plan.cancelled_at is not None or key in self.stopped:
+            return   # a stopped robot keeps what it holds and is released no more (FMS-SAF-08)
         if plan.sent_upto >= 0 and view.live.get('order_id') != plan.order_id:
             return   # sent, not yet taken: no updates to an order the robot does not know
         if plan.yield_to and self._yielding(key, plan, now):
@@ -485,6 +489,14 @@ class Traffic:
                 self.stats['stuck_alerts'] += 1
                 fleetlog.log(logger, logging.ERROR, 'robot kept waiting: an operator may be needed', robot=key,
                              waiting_for=other, resource=resource, for_s=round(now - since))
+                if key in self.robots:
+                    entry = self.robots[key]
+                    alerts.raise_alert(f'stuck:{key}', Alert.Kind.STUCK, Alert.Severity.WARNING,
+                                       f'{entry.robot.name} has been kept waiting {round((now - since) / 60)} min '
+                                       f'for {self.robots[other].robot.name if other in self.robots else other}',
+                                       robot=entry.robot, at=now)
+        for key in self.stuck - set(waits):
+            alerts.clear_alert(f'stuck:{key}', at=now)
         self.stuck &= set(waits)
         if set(waits) != set(self.waits):
             self.changed = True
@@ -508,13 +520,25 @@ class Traffic:
                 self._record_deadlock(members, now, first, None, Deadlock.Action.UNRESOLVED, {})
                 fleetlog.log(logger, logging.ERROR, 'deadlock not resolved: an operator is needed',
                              robots=sorted(members), for_s=round(now - first))
+                names = ', '.join(self.robots[k].robot.name for k in sorted(members) if k in self.robots)
+                alerts.raise_alert(self._deadlock_alert(members), Alert.Kind.DEADLOCK, Alert.Severity.CRITICAL,
+                                   f'Deadlock not resolved for a minute: {names}', at=now,
+                                   detail={'robots': sorted(members)})
+        for members, (_, alerted) in self.cycles.items():
+            if alerted and members not in found:
+                alerts.clear_alert(self._deadlock_alert(members), at=now)
         self.cycles = {m: v for m, v in self.cycles.items() if m in found}
         for key, (other, _, since) in waits.items():
-            if (other not in self.plans and other not in self.pinned and other in views and views[other].fresh
+            if (other not in self.plans and other not in self.pinned and other not in self.stopped
+                    and other in views and views[other].fresh
                     and now - since >= NUDGE_AFTER_S
                     and now - self.nudged.get(other, -math.inf) >= NUDGE_EVERY_S):
                 self.nudged[other] = now
                 self._nudge(other, key, views, now)
+
+    @staticmethod
+    def _deadlock_alert(members):
+        return 'deadlock:' + ','.join(sorted(members))
 
     @staticmethod
     def _cycles(edges):

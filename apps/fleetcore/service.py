@@ -14,6 +14,12 @@ and runs the watchdog; S5 adds dispatch (apps.mission.dispatcher), and traffic (
   a piece at a time (apps.traffic.manager). Its reservations are mirrored to Redis (fleet:traffic) for the
   screens, and taken over from there by the next active instance; operators' requests to release an offline
   robot's reservations arrive through Redis too (fleet:traffic:release).
+- Fleet stop (S7, FMS-SAF-08). The API sends the stop itself and marks robots stopped (apps.fleet.stop). Every
+  second fleetcore sends the stop again to each robot still marked, and the dispatcher and traffic leave
+  those robots alone. Resumes asked for through Redis (fleet:resume) unmark the robot and send stopPause.
+  This happens even when halted: a resume is an operator's deliberate act.
+- Alerts (S7). A robot going offline, one with a fatal error or an e-stop, and fleetcore halting raise
+  alerts, cleared when the condition ends (apps.fleet.alerts).
 - Fail to stop (rule 2). An unhandled error in a tick halts dispatch (no new orders) and is shown on
   /health/; heartbeat and watchdog go on, so robots finish what they were released and stop."""
 import asyncio
@@ -30,7 +36,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import FLEETCORE, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import FLEETCORE, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -94,6 +100,8 @@ class Fleetcore:
         self._traffic_at = 0.0
         self.traffic = self.dispatcher = None
         self.halted = None
+        self.stopped = set()      # robot keys under a fleet stop
+        self._alerts_at = 0.0
 
     async def activate(self):
         """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
@@ -126,6 +134,7 @@ class Fleetcore:
                                       {'reason': 'watchdog', 'silent_for_s': silent},
                                       datetime.fromtimestamp(self.clock(), timezone.utc))
                 fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason='watchdog', silent_for_s=silent)
+                await self.db.run(_offline_alert, key, self.clock())
         return marked
 
     async def heartbeat(self):
@@ -138,12 +147,44 @@ class Fleetcore:
         for key in self.robots:
             await self.store.send(key, 'instantActions', {'actions': [{
                 'actionType': 'fmsHeartbeat', 'actionId': f'hb-{int(now * 1000)}', 'blockingType': 'NONE'}]}, created=now)
+        # Each robot under a fleet stop is told again, in case it missed it or came back since.
+        from apps.fleet.stop import stop_messages
+        for key in self.stopped:
+            await self.store.send(key, 'instantActions', stop_messages(key, await self.store.get(key) or {}, now),
+                                  created=now)
         return len(self.robots)
+
+    async def fleet_stop(self):
+        """Who is under a fleet stop, and the resumes operators have asked for (FMS-SAF-08)."""
+        now = self.clock()
+        resumes = await self.store.r.spop(RESUME, 1000) or []
+        for key in resumes:
+            if await self.store.r.hdel(STOPPED, key):
+                await self.store.send(key, 'instantActions', {'actions': [{
+                    'actionType': 'stopPause', 'actionId': f'resume-{int(now * 1000)}', 'blockingType': 'NONE',
+                    'actionParameters': []}]}, created=now)
+                fleetlog.log(logger, logging.WARNING, 'resumed after a fleet stop', robot=key)
+        stopped = set(await self.store.r.hkeys(STOPPED))
+        self.stopped = stopped
+        if self.dispatcher is not None:
+            self.dispatcher.stopped = self.traffic.stopped = stopped
+
+    async def alerts(self):
+        """Once a second: alerts about robots, raised and cleared as their state changes."""
+        now = self.clock()
+        if 0 <= now - self._alerts_at < 1.0:
+            return
+        self._alerts_at = now
+        online = await self.store.online()
+        states = {key: await self.store.get(key) or {} for key in self.robots}
+        await self.db.run(_robot_alerts, online, states, self.halted, bool(self.stopped), now)
 
     async def tick(self):
         await self.refresh_registry()
+        await self.fleet_stop()
         await self.heartbeat()
         await self.watchdog()
+        await self.alerts()
         try:
             await self.release_work()
         except Exception as exc:  # rule 2: stop releasing, keep the heartbeat and watchdog going
@@ -176,6 +217,54 @@ class Fleetcore:
         for key, kind, body in messages:
             await self.store.send(key, kind, body, created=now)
 
+
+
+def _offline_alert(key, now):
+    from apps.fleet.alerts import raise_alert
+    from apps.fleet.models import Alert
+    robot = _robot(key)
+    if robot is not None:
+        raise_alert(f'offline:{key}', Alert.Kind.OFFLINE, Alert.Severity.WARNING,
+                    f'{robot.name} is offline: its reservations are held until it is back (FMS-TRF-07)',
+                    robot=robot, at=now)
+
+
+def _robot(key):
+    from apps.robot.models import Robot
+    manufacturer, _, serial = key.partition('/')
+    return Robot.objects.select_related('current_map_version__floor').filter(
+        manufacturer=manufacturer, serial=serial).first()
+
+
+def _robot_alerts(online, states, halted, any_stopped, now):
+    """Clears offline alerts for robots back online; raises and clears fault alerts (a fatal error, an e-stop);
+    raises one while fleetcore is halted; clears the fleet stop's once no robot is stopped."""
+    from apps.fleet.alerts import clear_alert, clear_alerts, clear_except, raise_alert
+    from apps.fleet.models import Alert
+    from apps.fleet.stop import FLEET_STOP_ALERT
+    clear_alerts([f'offline:{key}' for key in online], now)
+    if not any_stopped:
+        clear_alert(FLEET_STOP_ALERT, now)
+    faulty = set()
+    for key, state in states.items():
+        if key not in online:
+            continue
+        fatal = [e for e in state.get('errors') or [] if e.get('level') == 'FATAL']
+        e_stop = state.get('e_stop') not in (None, 'NONE')
+        if fatal or e_stop:
+            faulty.add(f'fault:{key}')
+            robot = _robot(key)
+            if robot is not None:
+                what = f'e-stop ({state["e_stop"]})' if e_stop else ', '.join(
+                    e.get('description') or e.get('type', 'error') for e in fatal)
+                raise_alert(f'fault:{key}', Alert.Kind.FAULT, Alert.Severity.WARNING, f'{robot.name}: {what}',
+                            robot=robot, at=now)
+    clear_except('fault:', faulty, now)
+    if halted:
+        raise_alert('fleetcore-halted', Alert.Kind.FLEETCORE, Alert.Severity.CRITICAL,
+                    f'Fleet control has halted: no new work is being released ({halted})', at=now)
+    else:
+        clear_alert('fleetcore-halted', now)
 
 async def run(stop=None, on_active=None):
     from apps.core.dbworker import DbWorker

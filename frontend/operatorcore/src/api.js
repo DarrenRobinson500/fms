@@ -1,0 +1,35 @@
+import { apiFetch, getToken, request } from '../../shared/auth'
+
+const post = (path, payload) => request(path, { method: 'POST', body: JSON.stringify(payload ?? {}) })
+
+// Floors and their maps (read from the site and map APIs).
+export const getFloors = () => request('/api/site/floors/')
+export const getCurrentMap = (floorId) => request(`/api/map/floors/${floorId}/current/`)
+export const getGraph = (versionId) => request(`/api/map/versions/${versionId}/graph/`)
+export const fetchGrid = (versionId) => apiFetch(`/api/map/versions/${versionId}/grid/`)
+
+// Missions (/api/mission/).
+export const getMissions = (query = '') => request(`/api/mission/missions/${query}`)
+export const getStations = () => request('/api/mission/stations/')
+export const askMission = (payload) => post('/api/mission/missions/', payload)
+export const cancelMission = (id, reason) => post(`/api/mission/missions/${id}/cancel/`, { reason })
+
+// Robots, with their live state.
+export const getRobots = () => request('/api/robot/robots/')
+
+// Fleet stop, resume and alerts (/api/fleet/).
+export const stopFleet = (reason = '') => post('/api/fleet/stop/', { reason })
+export const getFleetStatus = () => request('/api/fleet/status/')
+export const resumeRobot = (id, reason) => post(`/api/fleet/robots/${id}/resume/`, { reason })
+export const resumeFloor = (id, reason) => post(`/api/fleet/floors/${id}/resume/`, { reason })
+export const getAlerts = (state = 'open') => request(`/api/fleet/alerts/?state=${state}&page_size=200`)
+export const acknowledgeAlert = (id) => post(`/api/fleet/alerts/${id}/acknowledge/`)
+
+// The live map's feed (read-only): robots twice a second, traffic, missions, alerts and fleet stops.
+export const feedUrl = (floorId) => {
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${scheme}://${window.location.host}/ws/fleet/${floorId}/?token=${encodeURIComponent(getToken() || '')}`
+}
+
+export const MISSION_KINDS = [['transport', 'Transport'], ['uv_surface', 'UV surface clean']]
+export const PRIORITIES = [['emergency', 'Emergency'], ['high', 'High'], ['normal', 'Normal'], ['low', 'Low']]
