@@ -180,6 +180,13 @@ Darren's rule (4 December 2026): where the build spec and blue differ, follow bl
 | 22 | Second approver for zones (FMS-SAF-10) | A version whose zones differ from the current ones must be published by someone who did not edit it. Editors are recorded on the draft | FMS-SAF-10 asks for a second approver on safety-zone changes. Graph-only changes can be published by their editor |
 | 23 | Checks and publishing | Errors (no grid, no nodes, zero-length edge, node off the grid, bad zone, station on another floor) block publishing. Warnings (node or edge on an occupied cell, route through a keep-out zone, graph not strongly connected, station with no node, station a robot model cannot reach and return from) need `acknowledge_warnings`, recorded in the audit row. Notes (edges too narrow for a model) are for information | A site's first maps will have warnings that are fine; making someone say they have read them keeps them seen without blocking |
 | 24 | Grid storage | ROS map_server's trinary import, stored as a normalised 8-bit PNG (0 occupied, 254 free, 205 unknown) in `MEDIA_ROOT`. Pillow (as blue) reads it; NumPy, Shapely and NetworkX are added for the checks | One stored form, whatever was uploaded; the same values map_server writes. Up to 25 million cells. A draft copied from a published version shares its grid file, which never changes |
+| 25 | Robot status and connection | `robot_robot.status` is what people decide: active or maintenance (FMS-FLT-03). Online or offline is live state in Redis, written by the bridge and the watchdog, with every change in `robot_event` | The spec lists offline as a status. Keeping them apart means a robot in maintenance that drops off the network is still in maintenance when it comes back, and Postgres is not written several times a second |
+| 26 | When a robot is offline | After 2.5 s with no valid message (`FLEET_OFFLINE_AFTER_S`), checked ten times a second. A VDA `connection` message of OFFLINE or CONNECTIONBROKEN (the robot's last will) takes it offline at once. The API also shows a robot offline if it has been silent past the limit, so a stopped fleetcore cannot leave it showing online | Rule 3 says after 3 s; S3's acceptance says within 3 s of losing the connection. A robot reporting at 2 Hz goes quiet up to 0.5 s before its link is known to be lost, so 2.5 s keeps both true. Measured: 2.5 s end to end |
+| 27 | What counts as hearing from a robot | Any valid `state`, `visualization` or `connection: ONLINE`. Robots must send state or visualization at least twice a second (FMS spec 14.1); this goes in the ICD | VDA 5050 only requires `state` every 30 s, far too slow for a 3 s watchdog |
+| 28 | Checking inbound messages | Every field VDA 5050 defines is checked: types, enumerations, ranges (battery 0 to 100, heading -pi to pi, no NaN), UTC timestamps, version 2.x, and the manufacturer and serial must match the topic. Fields it does not define are ignored. An invalid message is dropped and written to `robot_event`, at most once per robot every 10 s with a count of those in between. A message from an unregistered robot is dropped and listed on the Robots page | Vendors add their own fields; refusing those would refuse every vendor. The throttle stops a misbehaving robot filling the table at 2 rows a second |
+| 29 | Sending to robots | fleetcore puts messages on a Redis stream; the bridge checks each against its schema, adds the header (`headerId` per robot and topic, timestamp) and publishes it. A message older than 2 s is dropped, not sent late, and after a restart the bridge sends only what is queued from then on | Build spec section 3. One writer (rule 5): only fleetcore decides what is sent. A late order or heartbeat is worse than none |
+| 30 | The heartbeat | `fmsHeartbeat` as an instant action (blocking type NONE) to every registered robot once a second, including robots in maintenance | Rule 3. Robots in maintenance can still move under an engineer's control and should still stop if the FMS goes away |
+| 31 | Dependencies for S3 | `pydantic` and `aiomqtt`, named in the spec, and the `redis` client, planned in decision 5. No `fakeredis` or mock broker: tests use the dev stack's Redis (database 15, emptied by each test) and Mosquitto, as they use its Postgres | Tests run against what production runs. `pnpm services` must be up for the tests, as it already had to be for Postgres |
 
 ### Deviations from blue, in one table
 
@@ -189,7 +196,7 @@ Darren's rule (4 December 2026): where the build spec and blue differ, follow bl
 | Server | gunicorn (WSGI) | daphne (ASGI), Channels |
 | Database | Postgres, or SQLite locally | Postgres only |
 | Audit | Per-domain history tables | One `core_audit_log` |
-| Robot messaging (S3) | None | Mosquitto, VDA 5050 over MQTT, `aiomqtt`, `pydantic` |
+| Robot messaging (S3) | None | Mosquitto, VDA 5050 over MQTT, `aiomqtt`, `pydantic`; `vdabridge` |
 | Control loop (S3) | None | `fleetcore`, an asyncio service, one instance by Postgres advisory lock |
 | Live state (S3) | None | Redis |
 | Geometry (S2) | None | GeoJSON in JSONB, Shapely, NetworkX, NumPy |
@@ -216,3 +223,14 @@ Acceptance, checked on 4 December 2026:
 - An unreachable station is flagged, per robot model: with a 0.7 m corridor to Ward 3, the 1.0 m tug is warned it cannot reach Ward 3 while the 0.6 m UV robot is not (`apps/map/tests/test_checks.py`).
 - Live, against `runserver`: upload of a PGM and YAML, graph import, checks, a publish refused until warnings were acknowledged, a 409 on changing the published version, a second version, rollback, and the audit rows.
 - Pre-push checks: 108 Django tests, 22 front-end tests, lint clean, no missing migrations.
+
+## 7. S3: robots and bridge
+
+Built: robots and the append-only `robot_event` (`apps/robot`), live state in Redis (`apps/robot/live.py`), VDA 5050 2.x messages and the MQTT bridge (`apps/bridge`, `manage.py run_vdabridge`), and fleetcore's first duties: the advisory lock, the heartbeat and the watchdog (`apps/fleetcore`, `manage.py run_fleetcore`). Both run under `pnpm dev` and supervisord. The sitecore Robots page shows each robot's live state. Decisions 25 to 31.
+
+Acceptance, checked on 4 December 2026:
+
+- Recorded sample messages pass and fail as expected: 9 valid and 20 invalid messages in `apps/bridge/samples/`, each invalid one refused for its stated reason (`apps/bridge/tests/test_samples.py`).
+- A robot shows offline within 3 s of losing its connection. End to end over Mosquitto, through the real bridge and fleetcore, a robot reporting at 2 Hz that goes quiet showed offline in the API 2.52 to 2.54 s after its last message, and the watchdog marked it 2.52 to 2.63 s after (`apps/fleetcore/tests/test_offline_live.py`, run repeatedly). Live against the dev stack: 2.54 s, with heartbeats received and an invalid message recorded.
+- One active fleetcore: a second instance stood by, and took over the lock as soon as the first stopped.
+- Pre-push checks: 143 Django tests, 27 front-end tests, lint clean, no missing migrations.

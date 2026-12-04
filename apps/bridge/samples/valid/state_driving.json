@@ -1,0 +1,67 @@
+{
+  "topic": "uagv/v2/acme/R1/state",
+  "why": "A robot driving an order, localised, with a heartbeat acknowledged.",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "2.0.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "orderId": "m-17",
+    "orderUpdateId": 2,
+    "lastNodeId": "C",
+    "lastNodeSequenceId": 2,
+    "driving": true,
+    "operatingMode": "AUTOMATIC",
+    "nodeStates": [
+      {
+        "nodeId": "D",
+        "sequenceId": 4,
+        "released": true,
+        "nodePosition": {
+          "x": 8.0,
+          "y": 5.0,
+          "mapId": "floor-2-v1"
+        }
+      }
+    ],
+    "edgeStates": [
+      {
+        "edgeId": "C-D",
+        "sequenceId": 3,
+        "released": true
+      }
+    ],
+    "actionStates": [
+      {
+        "actionId": "hb-1733274123000",
+        "actionType": "fmsHeartbeat",
+        "actionStatus": "FINISHED"
+      }
+    ],
+    "batteryState": {
+      "batteryCharge": 64.0,
+      "charging": false,
+      "batteryVoltage": 48.1,
+      "reach": 9000
+    },
+    "errors": [],
+    "safetyState": {
+      "eStop": "NONE",
+      "fieldViolation": false
+    },
+    "agvPosition": {
+      "x": 3.21,
+      "y": 5.0,
+      "theta": 0.0,
+      "mapId": "floor-2-v1",
+      "positionInitialized": true,
+      "localizationScore": 0.93
+    },
+    "velocity": {
+      "vx": 0.8,
+      "vy": 0.0,
+      "omega": 0.0
+    }
+  }
+}

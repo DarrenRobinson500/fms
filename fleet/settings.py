@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     'apps.site',
     'apps.robot',
     'apps.map',
+    'apps.bridge',
+    'apps.fleetcore',
     'django_celery_beat',
     'django_celery_results',
 ]
@@ -110,10 +112,31 @@ if 'test' in sys.argv:
     # Real password hashing is slow by design and most tests create users.
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
-# Redis and Mosquitto: started by docker-compose.dev.yml now, used from S3.
+# Redis: live robot state, and the stream fleetcore sends outbound messages on (S3).
 REDIS_URL = config('REDIS_URL', default='redis://localhost:6379/0')
+if 'test' in sys.argv:
+    # Tests flush their Redis database; never the one development runs on.
+    REDIS_URL = config('TEST_REDIS_URL', default='redis://localhost:6379/15')
+
+# Mosquitto: VDA 5050 to and from robots. Topics are <interface>/<major version>/<manufacturer>/<serial>/<topic>.
+# TLS with a certificate per robot (FMS-SEC-02) is configured on site; development runs without.
 MQTT_HOST = config('MQTT_HOST', default='localhost')
 MQTT_PORT = config('MQTT_PORT', default=1883, cast=int)
+MQTT_USERNAME = config('MQTT_USERNAME', default='')
+MQTT_PASSWORD = config('MQTT_PASSWORD', default='')
+MQTT_TLS_CA = config('MQTT_TLS_CA', default='')          # CA file; set to use TLS
+MQTT_TLS_CERT = config('MQTT_TLS_CERT', default='')      # the FMS's own client certificate and key
+MQTT_TLS_KEY = config('MQTT_TLS_KEY', default='')
+VDA_INTERFACE = config('VDA_INTERFACE', default='uagv')
+VDA_MAJOR_VERSION = 'v2'
+
+# fleetcore (build spec section 8): a robot is offline once nothing valid has come from it for this long.
+# Rule 3 says after 3 s; 2.5 s, checked ten times a second, keeps "offline within 3 s of losing its
+# connection" true for a robot reporting at 2 Hz (FMS spec 14.1).
+FLEET_OFFLINE_AFTER_S = config('FLEET_OFFLINE_AFTER_S', default=2.5, cast=float)
+FLEET_HEARTBEAT_EVERY_S = 1.0   # fmsHeartbeat to each online robot; robots stop after a 3 s gap
+FLEET_SNAPSHOT_EVERY_S = 10.0   # a state snapshot to robot_event, besides one on every change
+FLEET_ADVISORY_LOCK_KEY = 5050  # one active fleetcore (rule 5)
 
 AUTH_USER_MODEL = 'core.User'
 
@@ -156,6 +179,15 @@ CORS_ALLOWED_ORIGINS = config(
     cast=lambda v: [s.strip() for s in v.split(',')],
 )
 CORS_ALLOW_CREDENTIALS = True
+
+# Plain text to stdout, as blue. fleetcore and vdabridge lines carry robot= and mission= (apps.core.fleetlog).
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+    'loggers': {'apps': {'handlers': ['console'], 'level': config('LOG_LEVEL', default='INFO'), 'propagate': False}},
+}
 
 if 'test' in sys.argv:
     # Expected warnings would clutter the test output.

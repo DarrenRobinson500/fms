@@ -1,0 +1,178 @@
+"""fleetcore: the control service (build spec section 3). In S3 it holds the advisory lock, sends the heartbeat
+and runs the watchdog; dispatch (S5) and traffic (S6) join it.
+
+- One writer (rule 5). Only the instance holding Postgres advisory lock FLEET_ADVISORY_LOCK_KEY acts. A
+  standby keeps trying for the lock and does nothing else. The lock lives on one database connection; if
+  that connection fails, the lock is gone, so the instance stops acting at once and goes back to trying.
+- Heartbeat (rule 3). fmsHeartbeat, an instant action, to every registered robot at least once a second.
+  Robots treat a 3 s gap as stop and lamp off (ICD), so a dead fleetcore stops the fleet.
+- Watchdog (rule 3, FMS-TRF-07). Ten times a second: a robot online but silent for FLEET_OFFLINE_AFTER_S is
+  marked offline, with a robot_event. Its reservations are held (traffic, S6).
+- Fail to stop (rule 2). An unhandled error in a tick halts the release of new work (there is none to
+  release until S5) and is shown on /health/; heartbeat and watchdog go on, so robots finish what they
+  were released and stop."""
+import asyncio
+import logging
+import os
+import socket
+import time
+
+import psycopg
+from django.conf import settings
+from django.db import connection as django_connection
+
+from apps.core import fleetlog
+from apps.robot import events
+from apps.robot.live import FLEETCORE, LiveStore
+from apps.robot.models import RobotEvent
+
+logger = logging.getLogger(__name__)
+
+TICK_S = 0.1
+REGISTRY_REFRESH_S = 10.0
+LOCK_CHECK_S = 1.0
+
+
+def _conninfo():
+    params = django_connection.get_connection_params()
+    return psycopg.conninfo.make_conninfo(**{k: v for k, v in params.items()
+                                             if k in ('dbname', 'user', 'password', 'host', 'port') and v})
+
+
+class AdvisoryLock:
+    """Session-level pg_try_advisory_lock on a connection of its own."""
+
+    def __init__(self, key):
+        self.key = key
+        self.conn = None
+
+    async def try_acquire(self):
+        try:
+            if self.conn is None or self.conn.closed:
+                self.conn = await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True)
+            row = await (await self.conn.execute('SELECT pg_try_advisory_lock(%s)', [self.key])).fetchone()
+            return bool(row[0])
+        except psycopg.Error:
+            await self.release()
+            return False
+
+    async def still_held(self):
+        try:
+            sql = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = %s AND pid = pg_backend_pid() AND granted"
+            row = await (await self.conn.execute(sql, [self.key])).fetchone()
+            return row[0] > 0
+        except (psycopg.Error, AttributeError):
+            return False
+
+    async def release(self):
+        if self.conn is not None and not self.conn.closed:
+            try:
+                await self.conn.close()
+            except psycopg.Error:
+                pass
+        self.conn = None
+
+
+class Fleetcore:
+
+    def __init__(self, store: LiveStore, db, clock=time.time, instance=None):
+        self.store = store
+        self.db = db
+        self.clock = clock
+        self.instance = instance or f'{socket.gethostname()}:{os.getpid()}'
+        self.robots = {}
+        self._registry_at = 0.0
+        self._heartbeat_at = 0.0
+        self.halted = None
+
+    async def refresh_registry(self, force=False):
+        if force or self.clock() - self._registry_at >= REGISTRY_REFRESH_S:
+            self.robots = await self.db.run(events.registry)
+            self._registry_at = self.clock()
+
+    async def watchdog(self):
+        """Marks silent robots offline. Returns the keys it marked."""
+        cutoff = self.clock() - settings.FLEET_OFFLINE_AFTER_S
+        marked = []
+        for key in await self.store.silent_since(cutoff):
+            if await self.store.offline_if_silent(key, cutoff):
+                marked.append(key)
+                state = await self.store.get(key) or {}
+                silent = round(self.clock() - state.get('received_at', cutoff), 2)
+                robot = self.robots.get(key)
+                if robot:
+                    await self.db.run(events.record, robot['id'], RobotEvent.Kind.OFFLINE,
+                                      {'reason': 'watchdog', 'silent_for_s': silent})
+                fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason='watchdog', silent_for_s=silent)
+        return marked
+
+    async def heartbeat(self):
+        """fmsHeartbeat to every registered robot, once a second."""
+        now = self.clock()
+        if now - self._heartbeat_at < settings.FLEET_HEARTBEAT_EVERY_S:
+            return 0
+        self._heartbeat_at = now
+        for key in self.robots:
+            await self.store.send(key, 'instantActions', {'actions': [{
+                'actionType': 'fmsHeartbeat', 'actionId': f'hb-{int(now * 1000)}', 'blockingType': 'NONE'}]})
+        return len(self.robots)
+
+    async def tick(self):
+        await self.refresh_registry()
+        await self.heartbeat()
+        await self.watchdog()
+        try:
+            await self.release_work()
+        except Exception as exc:  # rule 2: stop releasing, keep the heartbeat and watchdog going
+            if not self.halted:
+                self.halted = f'{type(exc).__name__}: {exc}'
+                logger.exception('halted: no new work will be released')
+                await self.store.r.hset(FLEETCORE, 'halted', self.halted)
+        await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': self.clock()})
+
+    async def release_work(self):
+        """Dispatch and traffic (S5, S6) release order segments here, unless halted."""
+        if self.halted:
+            return
+
+
+async def run(stop=None, on_active=None):
+    from apps.core.dbworker import DbWorker
+    from apps.robot.live import async_client
+
+    stop = stop or asyncio.Event()
+    redis_client = async_client()
+    db = DbWorker('fleetcore-db')
+    core = Fleetcore(LiveStore(redis_client), db)
+    lock = AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY)
+    waiting_logged = 0.0
+    try:
+        while not stop.is_set():
+            if not await lock.try_acquire():
+                if time.time() - waiting_logged > 10:
+                    fleetlog.log(logger, logging.INFO, 'standby: another fleetcore holds the lock', instance=core.instance)
+                    waiting_logged = time.time()
+                await asyncio.wait([asyncio.create_task(stop.wait())], timeout=1.0)
+                continue
+            fleetlog.log(logger, logging.INFO, 'active: holding the fleetcore lock', instance=core.instance)
+            await redis_client.hset(FLEETCORE, mapping={'instance': core.instance, 'active_since': time.time(),
+                                                        'tick_at': time.time()})
+            await redis_client.hdel(FLEETCORE, 'halted')
+            await core.refresh_registry(force=True)
+            if on_active:
+                on_active()
+            checked = time.time()
+            while not stop.is_set():
+                started = time.monotonic()
+                if time.time() - checked >= LOCK_CHECK_S:
+                    checked = time.time()
+                    if not await lock.still_held():
+                        fleetlog.log(logger, logging.ERROR, 'lost the fleetcore lock; standing by', instance=core.instance)
+                        await lock.release()
+                        break
+                await core.tick()
+                await asyncio.sleep(max(0.0, TICK_S - (time.monotonic() - started)))
+    finally:
+        await lock.release()
+        await redis_client.aclose()
+        db.close()

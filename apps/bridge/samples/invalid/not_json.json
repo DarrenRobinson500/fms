@@ -1,0 +1,6 @@
+{
+  "topic": "uagv/v2/acme/R1/state",
+  "why": "Not JSON at all.",
+  "expect": "not JSON",
+  "raw": "{\"headerId\": 1, "
+}

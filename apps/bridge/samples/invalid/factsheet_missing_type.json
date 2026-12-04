@@ -1,0 +1,13 @@
+{
+  "topic": "uagv/v2/acme/R1/factsheet",
+  "why": "typeSpecification is required.",
+  "expect": "typeSpecification",
+  "payload": {
+    "headerId": 41,
+    "timestamp": "2026-12-04T01:02:03.450Z",
+    "version": "2.0.0",
+    "manufacturer": "acme",
+    "serialNumber": "R1",
+    "physicalParameters": {}
+  }
+}

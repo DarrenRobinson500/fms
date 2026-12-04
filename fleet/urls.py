@@ -11,8 +11,9 @@ from django.views.generic import RedirectView
 def health(request):
     """Up, and which version of the database it's on: the latest migration applied in each FMS app, so
     a deploy can be checked from a browser. ?full=1 also lists migrations in the code not yet applied.
-    Always 200 while the server runs; a database problem is reported, not raised. Copied from blue.
-    fleetcore's lock and last tick are added here when fleetcore exists (S3)."""
+    Always 200 while the server runs; a database or Redis problem is reported, not raised. Copied from
+    blue, plus fleetcore: which instance holds the lock, how long since its last tick (it ticks ten times a
+    second), and whether it has halted the release of work (build spec rule 2)."""
     data = {'status': 'ok'}
     try:
         from django.apps import apps
@@ -30,6 +31,11 @@ def health(request):
             data['unapplied'] = [f'{m.app_label}.{m.name}' for m, _ in plan]
     except Exception as exc:  # still up; say what's wrong with the database
         data['database'] = f'error: {exc}'
+    try:
+        from apps.robot.live import read_fleetcore
+        data['fleetcore'] = read_fleetcore() or 'not running'
+    except Exception as exc:  # still up; say what's wrong with Redis
+        data['redis'] = f'error: {exc}'
     return JsonResponse(data)
 
 
