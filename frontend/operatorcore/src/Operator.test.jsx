@@ -101,6 +101,20 @@ describe('operator screen', () => {
       expect(labels).toEqual(['Pharmacy'])
     })
 
+    it('draws what robots have seen that the map does not have, with the edges it closes', async () => {
+      const spill = { id: 9, kind: 'hazard', klass: 'hazard', status: 'blocking', x_m: 7.5, y_m: 0, radius_m: 0.3,
+        passes: 1, edges: [['B', 'C', 0]] }
+      const passing = { id: 10, kind: 'obstacle', klass: 'pending', status: 'watching', x_m: 2, y_m: 1, radius_m: 0.3,
+        passes: 1, edges: [] }
+      api({ extra: { 'GET /api/map/changes/?floor=7&open=1': [spill, passing] } })
+      at('/map')
+      render(<App />)
+      const drawn = await screen.findByTestId('change-9')
+      expect(drawn.querySelectorAll('line')).toHaveLength(1)
+      expect(drawn.querySelector('title').textContent).toBe('Hazard: blocking, seen on 1 pass(es)')
+      expect(screen.queryByTestId('change-10')).toBeNull()   // not yet classified: not drawn
+    })
+
     it('moves a robot when a new position arrives, without reloading', async () => {
       api()
       at('/map')

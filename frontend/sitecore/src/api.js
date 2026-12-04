@@ -54,6 +54,15 @@ export const publish = (versionId, reason, acknowledgeWarnings) =>
 export const rollback = (floorId, versionId, reason) => mapPost(`/floors/${floorId}/rollback/`, { version: versionId, reason })
 export const gridUrl = (versionId) => `${MAP}/versions/${versionId}/grid/`
 
+// Map changes (S9): what robots saw, and deciding on it.
+export const getChanges = (floorId, open) => request(`${MAP}/changes/?floor=${floorId}${open ? '&open=1' : ''}`)
+export const getChange = (id) => request(`${MAP}/changes/${id}/`)
+export const approveChange = (id, acknowledgeWarnings, reason = '') =>
+  mapPost(`/changes/${id}/approve/`, { acknowledge_warnings: acknowledgeWarnings, reason })
+export const rejectChange = (id, reason) => mapPost(`/changes/${id}/reject/`, { reason })
+export const clearChange = (id, reason) => mapPost(`/changes/${id}/clear/`, { reason })
+export const getStaleness = (floorId) => request(`${MAP}/floors/${floorId}/staleness/`)
+
 // Robots (/api/robot/robots/): each comes with `live` (online, battery, pose...) from Redis.
 export const getRobots = () => request('/api/robot/robots/')
 export const registerRobot = (payload) => request('/api/robot/robots/', { method: 'POST', body: JSON.stringify(payload) })

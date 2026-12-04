@@ -183,6 +183,7 @@ class ObstacleSpec(Strict):
     x: float
     y: float
     radius: Positive = 0.3
+    hazard: bool = False   # reported as a hazard (a spill, a cable on the floor), not an obstacle
 
 
 class Step(Strict):

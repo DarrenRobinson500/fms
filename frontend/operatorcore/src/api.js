@@ -6,6 +6,7 @@ const post = (path, payload) => request(path, { method: 'POST', body: JSON.strin
 export const getFloors = () => request('/api/site/floors/')
 export const getCurrentMap = (floorId) => request(`/api/map/floors/${floorId}/current/`)
 export const getGraph = (versionId) => request(`/api/map/versions/${versionId}/graph/`)
+export const getOpenChanges = (floorId) => request(`/api/map/changes/?floor=${floorId}&open=1`)
 export const fetchGrid = (versionId) => apiFetch(`/api/map/versions/${versionId}/grid/`)
 
 // Missions (/api/mission/).

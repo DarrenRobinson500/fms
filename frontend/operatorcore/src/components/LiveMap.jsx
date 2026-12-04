@@ -41,7 +41,61 @@ function useGridImage(version) {
   return src
 }
 
-export default function LiveMap({ version, graph, robots, traffic, selected, onSelect }) {
+const CHANGE_LABEL = { hazard: 'Hazard', semi_static: 'Obstacle', static: 'Proposed map change', pending: 'Seen',
+  localisation: 'Poor localisation' }
+
+// The key to the map: one row per kind of mark, each drawn with the same stroke as on the map. Robot-coloured
+// marks are shown in blue; on the map each takes its robot's colour from the list.
+const KEY_ROBOT = '#2563eb'
+const Swatch = ({ children }) => (
+  <svg aria-hidden="true" width="36" height="14" viewBox="0 0 36 14" className="shrink-0">{children}</svg>
+)
+const KEY_ROWS = [
+  ['Path, two-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" />],
+  ['Path, one-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" strokeDasharray="6 3" />],
+  ['Route a robot is cleared to drive', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="3" />],
+  ['Route planned, not yet cleared', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="2"
+    strokeDasharray="4 4" strokeOpacity="0.6" />],
+  ['Path reserved by a robot (wide band)', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeOpacity="0.25"
+    strokeWidth="10" />],
+  ['Point reserved by a robot', <circle cx="18" cy="7" r="6" fill={KEY_ROBOT} fillOpacity="0.2" />],
+  ['Path closed by a hazard', <line x1="2" y1="7" x2="34" y2="7" stroke="#dc2626" strokeWidth="4" strokeDasharray="4 4" />],
+  ['Path closed by an obstacle or map change', <line x1="2" y1="7" x2="34" y2="7" stroke="#f59e0b" strokeWidth="4"
+    strokeDasharray="4 4" />],
+  ['Hazard seen', <circle cx="18" cy="7" r="5" fill="#dc2626" fillOpacity="0.45" stroke="#dc2626" />],
+  ['Obstacle or map change seen', <circle cx="18" cy="7" r="5" fill="#f59e0b" fillOpacity="0.45" stroke="#f59e0b" />],
+  ['Station', <circle cx="18" cy="7" r="4" fill="#16a34a" />],
+  ['Waypoint', <circle cx="18" cy="7" r="2" fill="#64748b" />],
+  ['Robot, arrow shows heading', <g><rect x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#ffffff" />
+    <polygon points="27,7 23,4 23,10" fill="#ffffff" /></g>],
+  ['Robot stopped or faulted', <rect x="9" y="2" width="18" height="10" rx="1.5" fill="#dc2626" />],
+  ['Robot offline', <rect x="9" y="2" width="18" height="10" rx="1.5" fill="#94a3b8" fillOpacity="0.4" />],
+  ['Robot selected', <rect x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#0f172a" strokeWidth="2" />],
+]
+const ZONE_LABEL = { keep_out: 'Keep-out zone', slow: 'Slow zone', no_stop: 'No-stop zone', one_way: 'One-way zone',
+  uv_permitted: 'UV permitted zone', uv_prohibited: 'UV prohibited zone' }
+
+export function MapKey() {
+  return (
+    <details open className="bg-surface border border-border rounded-lg p-2" data-testid="map-key">
+      <summary className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide cursor-pointer">Map key</summary>
+      <ul className="text-xs text-muted space-y-1 px-2 pt-1 pb-1">
+        {KEY_ROWS.map(([label, mark]) => (
+          <li key={label} className="flex items-center gap-2"><Swatch>{mark}</Swatch><span>{label}</span></li>
+        ))}
+        {Object.entries(ZONE_FILL).map(([kind, colour]) => (
+          <li key={kind} className="flex items-center gap-2">
+            <Swatch><rect x="6" y="1" width="24" height="12" fill={colour} fillOpacity="0.15" stroke={colour} /></Swatch>
+            <span>{ZONE_LABEL[kind]}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="px-2 text-xs text-muted">Blue stands for any robot: on the map each uses its colour from the list.</p>
+    </details>
+  )
+}
+
+export default function LiveMap({ version, graph, robots, traffic, changes = [], selected, onSelect }) {
   const src = useGridImage(version)
   const nodes = useMemo(() => graph?.nodes || [], [graph])
   const byKey = useMemo(() => Object.fromEntries(nodes.map(n => [n.key, n])), [nodes])
@@ -75,6 +129,22 @@ export default function LiveMap({ version, graph, robots, traffic, selected, onS
         if (!a || !b) return null
         return <line key={`${e.from}-${e.to}`} x1={a.x_m} y1={-a.y_m} x2={b.x_m} y2={-b.y_m} stroke="#cbd5e1"
           strokeWidth={r * 1.2} strokeDasharray={e.one_way ? `${r * 3} ${r * 1.5}` : undefined} />
+      })}
+      {changes.filter(c => c.klass !== 'pending').map(c => {
+        const colour = c.kind === 'hazard' ? '#dc2626' : '#f59e0b'
+        return (
+          <g key={`change-${c.id}`} data-testid={`change-${c.id}`}>
+            {(['blocking', 'proposed', 'rejected'].includes(c.status) ? c.edges : []).map(([a, b, left]) => (
+              byKey[a] && byKey[b] && left < 0.9 ? (
+                <line key={`${a}-${b}`} x1={byKey[a].x_m} y1={-byKey[a].y_m} x2={byKey[b].x_m} y2={-byKey[b].y_m}
+                  stroke={colour} strokeWidth={r * 2} strokeDasharray={`${r * 2} ${r * 2}`} />
+              ) : null))}
+            <circle cx={c.x_m} cy={-c.y_m} r={Math.max(c.radius_m, r * 3)} fill={colour} fillOpacity="0.45" stroke={colour}
+              strokeWidth={r / 2}>
+              <title>{`${CHANGE_LABEL[c.klass] || c.klass}: ${c.status}, seen on ${c.passes} pass(es)`}</title>
+            </circle>
+          </g>
+        )
       })}
       {Object.entries(traffic || {}).map(([key, t]) => {
         const colour = colourOf[key] || '#64748b'

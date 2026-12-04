@@ -19,4 +19,12 @@ urlpatterns = [
     path('versions/<int:pk>/zones/<int:part>/', views.ZoneDetailView.as_view()),
     path('floors/<int:floor>/current/', views.CurrentView.as_view()),
     path('floors/<int:floor>/rollback/', views.RollbackView.as_view()),
+    path('floors/<int:floor>/staleness/', views.StalenessView.as_view()),
+    path('versions/<int:pk>/package/', views.PackageView.as_view()),
+    path('signing-key/', views.SigningKeyView.as_view()),
+    path('changes/', views.ChangeListView.as_view()),
+    path('changes/<int:pk>/', views.ChangeDetailView.as_view()),
+    path('changes/<int:pk>/approve/', views.ChangeDecisionView.as_view(action='approve')),
+    path('changes/<int:pk>/reject/', views.ChangeDecisionView.as_view(action='reject')),
+    path('changes/<int:pk>/clear/', views.ChangeDecisionView.as_view(action='clear')),
 ]

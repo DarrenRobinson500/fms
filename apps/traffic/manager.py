@@ -81,7 +81,7 @@ class Plan:
     nodes: list
     actions: dict = field(default_factory=dict)    # index in nodes -> [VDA 5050 actions]
     priority: str = 'normal'
-    kind: str = 'mission'                          # mission, charge, park or nudge
+    kind: str = 'mission'                          # mission, charge, park, patrol or nudge
     created: float = 0.0
     released: int = 0                              # the last node released (reserved) to the robot
     progress: int = 0                              # the last node the robot reached
@@ -93,6 +93,7 @@ class Plan:
     yield_to: list = field(default_factory=list)   # robots it moved aside for, after a deadlock
     yield_from: int = 0                            # where it waits for them (its refuge)
     yield_until: float = 0.0
+    map_id: str | None = None                      # the robot's map when the order was first sent
 
     def to_dict(self):
         out = asdict(self)
@@ -149,6 +150,7 @@ class Traffic:
         self.stopped = set()                # robots under a fleet stop (fleetcore's): reserve nothing more
         self.stuck = set()                  # robots alerted as kept waiting STUCK_ALERT_S
         self.robots = {}
+        self.narrowed = {}                  # floor id -> the dynamic layer (the dispatcher's, apps.map.changes)
         self._registry_at = -math.inf
         self.stats = {'deadlocks': 0, 'resolved': 0, 'unresolved_alerts': 0, 'stuck_alerts': 0, 'nudges': 0,
                       'max_wait_s': 0.0, 'corridor_grants': 0}
@@ -202,6 +204,7 @@ class Traffic:
     def step(self, now, live=None):
         """now: the FMS clock. live: {robot key: live state}, read from Redis if not given. Returns the
         messages to send, as (robot key, kind, body)."""
+        self._clamp_to(now)
         self._refresh(now)
         if live is None:
             live = read_live(list(self.robots))
@@ -212,6 +215,7 @@ class Traffic:
                 self._drop(key, now)
         for key, view in views.items():
             self._progress(view, now, out)
+        self._avoid_closed()
         waits, self._blocking, self._blocked_on = {}, {}, {}
         for key in sorted((k for k in self.plans if k in views), key=self._rank):
             self._reserve(views[key], now, waits)
@@ -219,6 +223,29 @@ class Traffic:
             self._send(view, now, out)
         self._waiting(waits, views, now, out)
         return out
+
+    def _clamp_to(self, now):
+        """No time it keeps is later than now. The shared clock can go back (a faster simulator run ends and
+        it falls back to wall time, and fleetcore restores the plans that run left): a time in the future
+        would make every 'now - then >= limit' wait until the clock caught up, so a cancelled plan would
+        never settle, an order never taken never be dropped, and the robot stay busy to the dispatcher."""
+        for plan in self.plans.values():
+            for name in ('created', 'sent_at', 'cancelled_at', 'cancel_sent_at'):
+                value = getattr(plan, name)
+                if value is not None and value > now:
+                    setattr(plan, name, now)
+            plan.yield_until = min(plan.yield_until, now + YIELD_MAX_S)
+        for key, (other, resource, since) in list(self.waits.items()):
+            if since > now:
+                self.waits[key] = (other, resource, now)
+        for members, (first, alerted) in list(self.cycles.items()):
+            if first > now:
+                self.cycles[members] = (now, alerted)
+        for key, at in list(self.nudged.items()):
+            if at > now:
+                self.nudged[key] = now
+        if self._registry_at > now:
+            self._registry_at = -math.inf
 
     def _rank(self, key):
         plan = self.plans[key]
@@ -239,7 +266,7 @@ class Traffic:
                 continue
             key = robot_key(r.manufacturer, r.serial)
             self.robots[key] = Entry(key, r, version.floor_id, traffic_map(version.pk, passing),
-                                     routing.routes(version, r.model))
+                                     routing.routes(version, r.model, self.narrowed.get(version.floor_id, frozenset())))
 
     def _view(self, entry, state, now):
         when = reported_at(state)
@@ -403,7 +430,10 @@ class Traffic:
             return
         last = len(plan.nodes) - 1
         r = plan.released
+        closed = view.entry.routes.closed
         while r < last:
+            if closed and tuple(sorted(plan.nodes[r:r + 2])) in closed:
+                break   # the dynamic layer closed the way and no other was found (_avoid_closed): wait
             if self._ahead_s(key, plan, r) >= HORIZON_S and self._valid_end(key, plan, r):
                 break
             j = r + 1
@@ -424,6 +454,36 @@ class Traffic:
         if r != plan.released:
             plan.released = r
             self.changed = True
+
+    def _avoid_closed(self):
+        """Routes a plan whose part not yet released crosses an edge the dynamic layer has closed (an obstacle,
+        a hazard: apps.map.changes) another way, from its last released node on to its remaining stops. Where
+        there is no other way the plan stays, and _reserve releases nothing onto the closed edge."""
+        for key, plan in self.plans.items():
+            entry = self.robots.get(key)
+            if entry is None or not entry.routes.closed or plan.cancelled_at is not None:
+                continue
+            r = plan.released
+            if not any(tuple(sorted(plan.nodes[i:i + 2])) in entry.routes.closed for i in range(r, len(plan.nodes) - 1)):
+                continue
+            stops = sorted({i for i in range(r + 1, len(plan.nodes)) if plan.actions.get(i)} | {len(plan.nodes) - 1})
+            tail, actions, here = [plan.nodes[r]], {}, plan.nodes[r]
+            for i in stops:
+                leg = entry.routes.path(here, plan.nodes[i])
+                if leg is None:
+                    tail = None
+                    break
+                tail.extend(leg[1:])
+                if plan.actions.get(i):
+                    actions[r + len(tail) - 1] = plan.actions[i]
+                here = plan.nodes[i]
+            if tail is None:
+                continue
+            plan.nodes = plan.nodes[:r] + tail
+            plan.actions = {i: a for i, a in plan.actions.items() if i <= r} | actions
+            self.changed = True
+            fleetlog.log(logger, logging.INFO, 'route changed for the dynamic map layer', robot=key,
+                         order=plan.order_id)
 
     def _yielding(self, key, plan, now):
         """Is a robot that moved aside still waiting for the others to pass?"""
@@ -451,6 +511,10 @@ class Traffic:
         if plan is None or plan.cancelled_at is not None or not view.fresh:
             return
         if plan.sent_upto < 0:
+            # The map the robot is on, if an earlier one of its floor (it gets the new one when idle,
+            # apps.map.push): node keys and positions carry over, so the route is the same on either.
+            on = str(view.live.get('map_id') or '')
+            plan.map_id = on if on.startswith(f'floor{view.entry.floor}-v') else None
             out.append((key, 'order', self._order(view.entry, plan, 0)))
             plan.sent_upto, plan.sent_at = plan.released, now
         elif plan.released > plan.sent_upto and view.live.get('order_id') == plan.order_id:
@@ -462,7 +526,7 @@ class Traffic:
     def _order(entry, plan, start):
         """The order, or an update starting at the last node the robot was released (VDA 5050)."""
         tmap = entry.tmap
-        map_id = tmap.version.vda_map_id
+        map_id = plan.map_id or tmap.version.vda_map_id
         nodes = []
         for i in range(start, len(plan.nodes)):
             x, y = tmap.positions[plan.nodes[i]]

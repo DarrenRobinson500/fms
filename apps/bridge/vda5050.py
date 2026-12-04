@@ -17,6 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Custom instant actions agreed for the ICD (build spec section 6).
 CUSTOM_ACTIONS = ('startIrradiation', 'stopIrradiation', 'startAirTreatment', 'stopAirTreatment', 'fmsHeartbeat')
+# Map distribution (VDA 5050 2.1's downloadMap and enableMap, with the FMS's sequence and signature added:
+# build spec rule 6). downloadMap: mapId, mapVersion, sequence, mapHash, mapDownloadLink, signature.
+MAP_ACTIONS = ('downloadMap', 'enableMap')
 
 Theta = Annotated[float, Field(ge=-math.pi, le=math.pi, allow_inf_nan=False)]
 Metres = Annotated[float, Field(allow_inf_nan=False)]
@@ -233,22 +236,35 @@ class Factsheet(Inbound):
 
 
 class Candidate(Model):
-    """One thing a robot saw that is not on its map (FMS spec 5.1). geometry is GeoJSON in the map frame."""
+    """One thing a robot saw that is not on its map (FMS spec 5.1). geometry is a GeoJSON Point in the map
+    frame and extentM its radius. kind hazard is a spill, a drop-off, a cable on the floor or a door that no
+    longer opens: the FMS blocks the way at once (FMS spec 5.2)."""
     candidateId: str
     observedAt: datetime
     mapId: str
     geometry: dict[str, Any]
-    kind: Literal['obstacle', 'free_space', 'localisation'] = 'obstacle'
+    extentM: Annotated[float, Field(ge=0, le=50, allow_inf_nan=False)] | None = None
+    kind: Literal['obstacle', 'free_space', 'localisation', 'hazard'] = 'obstacle'
     confidence: Annotated[float, Field(ge=0, le=1)]
+
+    @field_validator('geometry')
+    @classmethod
+    def _point(cls, geometry):
+        coords = geometry.get('coordinates') if geometry.get('type') == 'Point' else None
+        if not (isinstance(coords, list) and len(coords) == 2
+                and all(isinstance(c, (int, float)) and math.isfinite(c) for c in coords)):
+            raise ValueError('geometry must be a GeoJSON Point with two finite coordinates')
+        return geometry
 
 
 class MapChanges(Inbound):
-    """Custom topic mapChanges (ICD): change candidates from robots. Read by the map service from S9."""
+    """Custom topic mapChanges (ICD): change candidates from robots, about once a second while something
+    differs (FMS spec 5.1). The bridge queues them for fleetcore (apps.map.changes)."""
     candidates: list[Candidate] = Field(min_length=1)
 
 
 INBOUND = {'state': State, 'visualization': Visualization, 'connection': Connection, 'factsheet': Factsheet}
-# Custom inbound topics agreed in the ICD, checked when they are read (mapChanges from S9).
+# Custom inbound topics agreed in the ICD.
 CUSTOM_INBOUND = {'mapChanges': MapChanges}
 
 # ICD conventions inside state.information: the UV lamp and its sensor (FMS-SAF-01 telemetry).

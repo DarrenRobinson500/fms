@@ -3,7 +3,7 @@ import math
 from rest_framework import serializers
 
 from .graph import polygon_problem, zone_parameters_problem
-from .models import MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+from .models import MapChange, MapChangePass, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
 
 
 def _person(user):
@@ -143,7 +143,38 @@ class MapCurrentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MapCurrent
-        fields = ['floor', 'version', 'since', 'set_by']
+        fields = ['floor', 'version', 'since', 'set_by', 'sequence']
 
     def get_set_by(self, c):
         return _person(c.set_by)
+
+
+class MapChangePassSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MapChangePass
+        fields = ['robot', 'started_at', 'ended_at', 'sightings', 'x_m', 'y_m', 'confidence']
+
+
+class MapChangeSerializer(serializers.ModelSerializer):
+    floor_name = serializers.CharField(source='floor.name', read_only=True)
+    published_number = serializers.IntegerField(source='published.number', read_only=True, default=None)
+    decided_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MapChange
+        fields = ['id', 'floor', 'floor_name', 'version', 'kind', 'klass', 'status', 'x_m', 'y_m', 'radius_m', 'edges',
+                  'first_seen', 'last_seen', 'sightings', 'passes', 'robots', 'proposed_at', 'published',
+                  'published_number', 'decided_by', 'decided_by_name', 'decided_at', 'reason']
+        read_only_fields = fields
+
+    def get_decided_by_name(self, change):
+        user = change.decided_by
+        return (getattr(user, 'display_name', '') or user.get_username()) if user else None
+
+
+class MapChangeDetailSerializer(MapChangeSerializer):
+    evidence = MapChangePassSerializer(many=True, read_only=True)
+
+    class Meta(MapChangeSerializer.Meta):
+        fields = [*MapChangeSerializer.Meta.fields, 'evidence']
+        read_only_fields = fields

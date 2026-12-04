@@ -138,6 +138,10 @@ class Bridge:
                 fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason=message.connectionState.value)
             return 'ok'
 
+        if t.kind == 'mapChanges':
+            await self.store.map_changes(key, [c.model_dump(mode='json') for c in message.candidates], self.clock())
+            return 'ok'
+
         if t.kind == 'factsheet':
             await self._event(robot, RobotEvent.Kind.FACTSHEET, message.model_dump(mode='json'))
             fields = {}

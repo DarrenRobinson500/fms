@@ -300,3 +300,137 @@ def _part_views(model, serializer_class, label):
 NodeListView, NodeDetailView = _part_views(MapNode, MapNodeSerializer, 'Node')
 EdgeListView, EdgeDetailView = _part_views(MapEdge, MapEdgeSerializer, 'Edge')
 ZoneListView, ZoneDetailView = _part_views(MapZone, MapZoneSerializer, 'Zone')
+
+
+# Map changes (S9, FMS spec 5).
+
+def _may_clear(user):
+    """Clearing what robots saw (a hazard cleaned up, a trolley moved): site.maps, or operator.mission_control
+    (fleet operators deal with hazards as they happen)."""
+    from apps.core.permissions import user_has_capability
+    return user_has_capability(user, 'site', 'maps') or user_has_capability(user, 'operator', 'mission_control')
+
+
+class ChangeListView(MapView):
+    """GET ?floor=<id>&open=1: map changes, newest first (open ones only with open=1; at most 200)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .models import MapChange
+        from .serializers import MapChangeSerializer
+        qs = MapChange.objects.select_related('floor', 'published', 'decided_by')
+        if request.query_params.get('floor'):
+            qs = qs.filter(floor_id=request.query_params['floor'])
+        if request.query_params.get('open') in ('1', 'true'):
+            qs = qs.filter(status__in=MapChange.OPEN)
+        else:
+            qs = qs.exclude(klass='transient')
+        return Response(MapChangeSerializer(qs[:200], many=True).data)
+
+
+class ChangeDetailView(MapView):
+    """GET: a change with its evidence passes (FMS-MCH-02)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        from .models import MapChange
+        from .serializers import MapChangeDetailSerializer
+        change = get_object_or_404(MapChange.objects.select_related('floor', 'published', 'decided_by'), pk=pk)
+        return Response(MapChangeDetailSerializer(change).data)
+
+
+class ChangeDecisionView(MapView):
+    """POST approve {acknowledge_warnings, reason}, reject {reason} or clear {reason}. Approving publishes a
+    new version, so it needs site.map_publish, as rejecting does; clearing, see _may_clear."""
+    permission_classes = [IsAuthenticated]
+    action = None
+
+    def post(self, request, pk):
+        from apps.core.permissions import user_has_capability
+
+        from . import change_services
+        from .models import MapChange
+        from .serializers import MapChangeDetailSerializer, MapVersionSerializer
+        change = get_object_or_404(MapChange, pk=pk)
+        allowed = _may_clear(request.user) if self.action == 'clear' else \
+            user_has_capability(request.user, 'site', 'map_publish')
+        if not allowed:
+            return Response({'detail': 'Your functions do not allow this.'}, status=status.HTTP_403_FORBIDDEN)
+        reason = request.data.get('reason', '')
+        try:
+            if self.action == 'approve':
+                version, rejected = change_services.approve(
+                    request.user, change, acknowledge_warnings=bool(request.data.get('acknowledge_warnings')),
+                    reason=reason)
+                change.refresh_from_db()
+                return Response({'change': MapChangeDetailSerializer(change).data,
+                                 'version': MapVersionSerializer(version).data, 'missions_rejected': rejected})
+            change = getattr(change_services, self.action)(request.user, change, reason)
+        except change_services.ChangeError as exc:
+            return _error(exc)
+        return Response({'change': MapChangeDetailSerializer(change).data})
+
+
+class StalenessView(MapView):
+    """GET: how long since each edge of the floor's current map was observed (FMS-MCH-05), stalest first."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, floor):
+        from django.conf import settings
+        from django.utils import timezone
+
+        from apps.mission.patrol import PATROL_FROM
+
+        from .changes import FloorEdges
+        from .models import MapEdgeSeen
+        current = MapCurrent.objects.filter(floor_id=floor).select_related('version').first()
+        if current is None:
+            return Response({'detail': 'This floor has no published map yet.'}, status=status.HTTP_404_NOT_FOUND)
+        first = MapVersion.objects.filter(floor_id=floor, published_at__isnull=False).order_by('published_at').first()
+        seen = {(s.a, s.b): s.seen_at for s in MapEdgeSeen.objects.filter(floor_id=floor)}
+        now = timezone.now()
+        limit = float(settings.FLEET_MAP_MAX_UNOBSERVED_S)
+        edges = []
+        for (a, b), _pa, _pb, _w in FloorEdges.of(current.version).edges:
+            when = seen.get((a, b))
+            age = (now - (when or first.published_at)).total_seconds()
+            edges.append({'a': a, 'b': b, 'seen_at': when, 'age_s': round(age), 'staleness': round(age / limit, 3)})
+        edges.sort(key=lambda e: -e['age_s'])
+        return Response({'max_unobserved_s': limit, 'patrol_from_s': round(PATROL_FROM * limit),
+                         'over_limit': sum(1 for e in edges if e['staleness'] >= 1), 'edges': edges})
+
+
+class SigningKeyView(APIView):
+    """GET: the public key robots check map packages with (build spec rule 6)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from . import signing
+        return Response({'algorithm': 'Ed25519', 'public_key': signing.public_key_b64()})
+
+
+class PackageView(MapView):
+    """GET: a published version as robots receive it: its grid (PNG, base64) and route graph, with the hash
+    and signature downloadMap carries. Robots' credentials for this are the ICD's (FMS-SEC-02)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        import base64
+
+        from . import signing
+        version = get_object_or_404(MapVersion, pk=pk)
+        if not version.is_published:
+            return Response({'detail': 'Only a published version is sent to robots.'}, status=status.HTTP_404_NOT_FOUND)
+        grid_png = ''
+        if version.grid_image:
+            with version.grid_image.open('rb') as f:
+                grid_png = base64.b64encode(f.read()).decode()
+        current = MapCurrent.objects.filter(floor_id=version.floor_id).first()
+        body = {'mapId': version.vda_map_id, 'mapVersion': str(version.number), 'mapHash': version.content_sha256,
+                'grid': {'png_base64': grid_png, 'resolution_m': version.resolution_m,
+                         'origin': [version.origin_x_m, version.origin_y_m, version.origin_theta_rad]},
+                'graph': graph.export(version)}
+        if current and current.version_id == version.pk:
+            body['sequence'] = current.sequence
+            body['signature'] = signing.sign(version.vda_map_id, current.sequence, version.content_sha256)
+        return Response(body)

@@ -11,7 +11,7 @@ class RobotModelSerializer(serializers.ModelSerializer):
     class Meta:
         model = RobotModel
         fields = ['id', 'name', 'footprint_length_m', 'footprint_width_m', 'max_speed_mps', 'payload_kg',
-                  'min_run_width_m', 'max_gap_m', 'max_step_m', 'max_slope_deg', 'docking_precision_m',
+                  'min_run_width_m', 'max_gap_m', 'max_step_m', 'max_slope_deg', 'docking_precision_m', 'sensor_range_m',
                   'capabilities', *ENERGY_FIELDS, 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
@@ -20,7 +20,7 @@ class RobotModelSerializer(serializers.ModelSerializer):
                       'battery_capacity_wh', 'charge_power_w'):
             if field in data and data[field] <= 0:
                 raise serializers.ValidationError({field: ['Must be more than zero.']})
-        for field in ('payload_kg', 'max_gap_m', 'max_step_m', 'max_slope_deg', 'docking_precision_m',
+        for field in ('payload_kg', 'max_gap_m', 'max_step_m', 'max_slope_deg', 'docking_precision_m', 'sensor_range_m',
                       'power_idle_w', 'power_drive_w', 'power_lamp_w'):
             if field in data and data[field] < 0:
                 raise serializers.ValidationError({field: ['Cannot be negative.']})

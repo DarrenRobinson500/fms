@@ -1,6 +1,7 @@
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import AppShell, { NoAccess, useMe } from '../../shared/AppShell'
 import { can } from '../../shared/auth'
+import MapChangesPage from './pages/MapChangesPage'
 import MapsPage from './pages/MapsPage'
 import RobotModelsPage from './pages/RobotModelsPage'
 import RobotsPage from './pages/RobotsPage'
@@ -8,7 +9,7 @@ import SimulatorPage from './pages/SimulatorPage'
 import SitesPage from './pages/SitesPage'
 
 // Site setup: sites, floors and stations; maps (S2); robots with their live state, and robot models (S3);
-// the simulator (S4).
+// the simulator (S4); map changes robots have seen (S9).
 // Zones and chargers join as their slices arrive.
 const navCls = ({ isActive }) => `text-sm ${isActive ? 'text-primary font-medium' : 'text-muted hover:text-primary'}`
 
@@ -21,6 +22,7 @@ export default function App() {
     <nav className="flex gap-4">
       <NavLink to="/sites" className={navCls}>Sites</NavLink>
       <NavLink to="/maps" className={navCls}>Maps</NavLink>
+      <NavLink to="/map-changes" className={navCls}>Map changes</NavLink>
       <NavLink to="/robots" className={navCls}>Robots</NavLink>
       <NavLink to="/robot-models" className={navCls}>Robot models</NavLink>
       <NavLink to="/simulator" className={navCls}>Simulator</NavLink>
@@ -32,6 +34,8 @@ export default function App() {
         <Routes>
           <Route path="/sites" element={<SitesPage editable={can(user, 'site.sites')} />} />
           <Route path="/maps" element={<MapsPage canEdit={can(user, 'site.maps')} canPublish={can(user, 'site.map_publish')} />} />
+          <Route path="/map-changes" element={<MapChangesPage canPublish={can(user, 'site.map_publish')}
+            canClear={can(user, 'site.maps') || can(user, 'operator.mission_control')} />} />
           <Route path="/robots" element={<RobotsPage canRegister={can(user, 'site.robots')} canSetStatus={can(user, 'operator.robot_status')} />} />
           <Route path="/robot-models" element={<RobotModelsPage editable={can(user, 'site.robot_models')} />} />
           <Route path="/simulator" element={<SimulatorPage editable={can(user, 'site.simulations')} />} />

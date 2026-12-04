@@ -93,7 +93,8 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
     end = scenario.duration_s if duration_s is None else duration_s
     redis_client = await asyncio.to_thread(sync_client)
     wall0 = time.time()
-    sim = Simulation(scenario, seed, map_id=map_id, t0=wall0)
+    from apps.map.signing import public_key_b64
+    sim = Simulation(scenario, seed, map_id=map_id, t0=wall0, map_key=public_key_b64())
     shared = settings.FLEET_CLOCK == 'shared'
     if shared and not await asyncio.to_thread(clock.publish, redis_client, sim0=wall0, speed_=speed,
                                               run=run_label, wall0=wall0):

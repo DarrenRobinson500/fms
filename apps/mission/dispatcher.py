@@ -14,7 +14,11 @@ it
    below its opportunistic level charges rather than parks. No mission is given that would leave a robot
    without its reserve on reaching a charger afterwards (FMS-NRG-02);
 6. sends a robot that has stood idle for IDLE_BEFORE_PARK_S, and needs no charge, to a free parking space,
-   preferring those nearest where missions have lately begun (FMS-SCH-06).
+   preferring those nearest where missions have lately begun (FMS-SCH-06), or on patrol if part of the
+   floor has gone unobserved too long (patrol.py, FMS-MCH-05);
+7. turns robots' change candidates into map changes and the dynamic layer that narrows or closes edges
+   (apps.map.changes, FMS spec 5.2), and sends a robot a newly published map once it is idle
+   (apps.map.push, FMS-MCH-03).
 
 It acts only on live state it can trust. A robot online but whose newest report (its own VDA 5050 timestamp)
 is more than LIVE_STALE_S behind the FMS clock is stale: the bridge is behind, or the robot's clock is wrong.
@@ -38,7 +42,9 @@ from django.db import transaction
 from apps.core import fleetlog
 from apps.fleet import alerts
 from apps.fleet.models import Alert
+from apps.map.changes import MapChanges, ReportReader
 from apps.map.models import MapCurrent
+from apps.map.push import MapPush
 from apps.robot.live import LIVE_STALE_S, read_live, reported_at, robot_key
 from apps.robot.models import Robot
 from apps.site.models import Station
@@ -47,6 +53,7 @@ from apps.traffic.manager import Plan, Traffic
 
 from . import allocator, energy, orders, routing
 from .charging import Charging
+from .patrol import Patrol
 from .intake import HANDLING_S, needed_capabilities, transition
 from .models import CHARGE_ACTIVE, LOADED_OR_LATER, WITH_ROBOT, Mission, Status, Task
 
@@ -75,6 +82,7 @@ class RobotView:
     problem: str = ''           # why it cannot work now ('' if it can)
     reported_at: float | None = None   # the robot's timestamp on its newest message (FMS clock seconds)
     stale: str = ''             # why its live state is not to be acted on now ('' if it is)
+    map_behind: bool = False    # on an earlier map of its floor (the new one goes to it when it is idle)
 
     @property
     def order_done(self):
@@ -102,20 +110,36 @@ class Dispatcher:
         self._demand = {}      # floor id -> {node: missions begun there lately}, for one step
         self.charging = Charging(self)
         self.pending_out = []  # instant actions decided outside a step's own list (stopCharging)
+        self.map_changes = MapChanges()
+        self.reports = ReportReader()
+        self.map_push = MapPush(self)
+        self.patrol = Patrol(self)
+        self.current = {}      # floor id -> MapCurrent, for one step
 
     # The step.
 
-    def step(self, now, live=None):
-        """now: the FMS clock (seconds). live: {robot key: live state}, read from Redis if not given."""
+    def step(self, now, live=None, reports=None):
+        """now: the FMS clock (seconds). live: {robot key: live state}, read from Redis if not given.
+        reports: [(robot key, change candidate)] since the last step, read from Redis if not given."""
         robots = {r.pk: r for r in Robot.objects.select_related('model', 'current_map_version')}
         if live is None:
             live = read_live([robot_key(r.manufacturer, r.serial) for r in robots.values()])
-        current = {c.floor_id: c.version for c in MapCurrent.objects.select_related('version')}
+        if reports is None:
+            reports = self.reports.read()
+        self.current = {c.floor_id: c for c in MapCurrent.objects.select_related('version')}
+        current = {floor: c.version for floor, c in self.current.items()}
         views = {pk: self._view(robot, live, current, now) for pk, robot in robots.items()}
+        self.map_changes.step(now, views, reports)
+        if self.map_changes.changed:
+            for view in views.values():
+                if view.version is not None and view.routes is not None:
+                    view.routes = routing.routes(view.version, view.robot.model, self._narrowed(view.version))
+        self.traffic.narrowed = self.map_changes.narrowed
         out = []
         self._spaces = {}
         self._demand = {}
         self.charging.new_step()
+        self.patrol.new_step(now)
         active = list(Mission.objects.filter(status__in=WITH_ROBOT).select_related('source', 'destination', 'robot'))
         busy = set()
         for mission in active:
@@ -125,15 +149,20 @@ class Dispatcher:
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
+        self.map_push.step(views, busy, now, out)
         # A robot with a mission under way (unloading, irradiating, charging) is not asked to move aside.
         self.traffic.pinned = {views[pk].key for pk in busy if pk in views}
         self._cancel_queued_requests(now)
         self._allocate(views, busy, now, out)
+        self.patrol.pre_empt(views, now)
         self.charging.step(views, busy, now, out)
         self._park(views, busy, now, out)
         out += self.pending_out
         self.pending_out = []
         return out
+
+    def _narrowed(self, version):
+        return self.map_changes.narrowed.get(version.floor_id, frozenset())
 
     def _view(self, robot, live, current, now):
         key = robot_key(robot.manufacturer, robot.serial)
@@ -155,8 +184,11 @@ class Dispatcher:
             view.problem = view.problem or 'no current map for its floor'
             return view
         if not view.problem and state.get('map_id') != view.version.vda_map_id:
-            view.problem = f'on map {state.get("map_id")}, not {view.version.vda_map_id}'
-        view.routes = routing.routes(view.version, robot.model)
+            if str(state.get('map_id') or '').startswith(f'floor{view.version.floor_id}-v'):
+                view.map_behind = True   # an earlier map of its floor: it gets the new one when idle (push.py)
+            else:
+                view.problem = f'on map {state.get("map_id")}, not {view.version.vda_map_id}'
+        view.routes = routing.routes(view.version, robot.model, self._narrowed(view.version))
         last = state.get('last_node_id')
         if last and view.routes.has(last):
             view.node = last
@@ -185,7 +217,8 @@ class Dispatcher:
     def _signature(self, mission, view, now):
         """What following a mission depends on. None: follow it whatever (it has timers running)."""
         ours = view.live.get('order_id') == mission.order_id
-        if mission.status in (Status.IRRADIATING, Status.AT_AREA) or mission.kind == Mission.Kind.CHARGE or not ours:
+        if (mission.status in (Status.IRRADIATING, Status.AT_AREA) or not ours
+                or mission.kind in (Mission.Kind.CHARGE, Mission.Kind.PATROL)):
             return None
         actions = view.live.get('actions') or {}
         return (mission.status, mission.cancel_requested, view.problem, view.order_done, view.node,
@@ -205,6 +238,7 @@ class Dispatcher:
             at = _dt(now)
             ours = view.live.get('order_id') == mission.order_id and bool(mission.order_id)
             charge = mission.kind == Mission.Kind.CHARGE
+            own = mission.kind in (Mission.Kind.CHARGE, Mission.Kind.PATROL)   # the FMS's own: never requeued
             if mission.cancel_requested:
                 self.traffic.cancel(view.key, now, mission.order_id)
                 if mission.status == Status.IRRADIATING and view.live.get('online'):
@@ -216,7 +250,7 @@ class Dispatcher:
                 self._end(mission, Status.CANCELLED, at, 'cancelled at the operator\'s request')
                 return
             if view.problem:
-                if charge:   # nothing to requeue: the FMS sends it again once the robot is well
+                if own:   # nothing to requeue: the FMS sends it again once the robot is well
                     self.traffic.cancel(view.key, now, mission.order_id)
                     return self._end(mission, Status.CANCELLED, at, f'{view.robot.name}: {view.problem}')
                 self._robot_trouble(mission, view, now, at)
@@ -224,16 +258,24 @@ class Dispatcher:
             if not ours:
                 # Judged on what the robot said after the order had time to arrive, not on time since sending.
                 reported = view.reported_at if view.reported_at is not None else now
+                if mission.order_sent_at and mission.order_sent_at.timestamp() > now:
+                    # The shared clock went back (a faster simulator run ended): time it from now, or it
+                    # would wait for the clock to catch up, with the robot busy all that while.
+                    mission.order_sent_at = at
+                    mission.save(update_fields=['order_sent_at'])
+                    return
                 if mission.order_sent_at and reported - mission.order_sent_at.timestamp() > ORDER_ACCEPT_TIMEOUT_S:
                     errors = ', '.join(e.get('description') or e['type'] for e in view.live.get('errors') or [])
                     self.traffic.cancel(view.key, now, mission.order_id)
                     why = f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else '')
-                    if charge:
+                    if own:
                         return self._end(mission, Status.FAILED, at, why)
                     self._requeue(mission, at, why)
                 return
             if charge:
                 self.charging.follow(mission, view, now, at, out)
+            elif mission.kind == Mission.Kind.PATROL:
+                self.patrol.follow(mission, view, now, at)
             elif mission.kind == Mission.Kind.TRANSPORT:
                 self._follow_transport(mission, view, at)
             else:
@@ -463,11 +505,15 @@ class Dispatcher:
                 self.idle_since.pop(pk, None)
                 continue
             trip = self.parking.get(pk)
-            if trip and (view.node == trip[0] or view.live.get('order_id') == trip[1]):
-                continue   # parked, or on its way
+            if trip and view.node != trip[0] and view.live.get('order_id') == trip[1]:
+                continue   # on its way
             since = self.idle_since.setdefault(pk, now)
             if now - since < IDLE_BEFORE_PARK_S:
                 continue
+            if self.patrol.instead_of_parking(view, now):
+                continue   # FMS-MCH-05: part of its floor has gone unobserved too long
+            if trip and (view.node == trip[0] or view.live.get('order_id') == trip[1]):
+                continue   # parked
             spaces = self._parking_nodes(view)
             if view.node in spaces:
                 self.parking[pk] = (view.node, view.live.get('order_id'))

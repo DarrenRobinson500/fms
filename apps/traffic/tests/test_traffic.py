@@ -4,7 +4,7 @@ robot in the way is moved aside, an offline robot keeps what it holds until an o
 robot is ever released more than it has reserved."""
 from django.test import TestCase
 
-from apps.traffic.manager import Traffic
+from apps.traffic.manager import Plan, Traffic
 from apps.traffic.models import Deadlock, TrafficLock
 
 from .helpers import AISLE, CORRIDOR, arrived, collisions, go, key, world
@@ -123,3 +123,22 @@ class MirrorTest(TestCase):
         again.restore(snap)
         self.assertEqual(again.holder, h.traffic.holder)
         self.assertEqual(again.plans[key('T1')].to_dict(), h.traffic.plans[key('T1')].to_dict())
+
+    def test_plans_stamped_ahead_of_the_clock_still_end(self):
+        # A faster simulator run left plans stamped an hour ahead; its clock is gone and fleetcore restores them.
+        # One was cancelled, one sent but never taken; neither robot is running it. Both must end within the
+        # usual limits, not once the clock has caught up, or the robots stay busy to the dispatcher.
+        h = world(AISLE, {'T1': 'L', 'T2': 'R'})
+        h.run(2)
+        ahead = h.now + 3600
+        snap = h.traffic.snapshot(h.now)
+        snap['robots'][key('T1')]['plan'] = Plan('old-1', ['L', 'M'], created=ahead, released=1, sent_upto=1,
+                                                 sent_at=ahead, cancelled_at=ahead).to_dict()
+        snap['robots'][key('T2')]['plan'] = Plan('old-2', ['R', 'M'], created=ahead, released=1, sent_upto=1,
+                                                 sent_at=ahead).to_dict()
+        h.traffic = h.dispatcher.traffic = Traffic()
+        h.traffic.restore(snap)
+        self.assertTrue(h.traffic.busy(key('T1')) and h.traffic.busy(key('T2')))
+        h.run(30)
+        self.assertFalse(h.traffic.busy(key('T1')), h.traffic.snapshot(h.now)['robots'][key('T1')])
+        self.assertFalse(h.traffic.busy(key('T2')), h.traffic.snapshot(h.now)['robots'][key('T2')])

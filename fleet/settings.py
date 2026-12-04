@@ -144,6 +144,13 @@ FLEET_CLOCK = config('FLEET_CLOCK', default='wall')
 FLEET_HEARTBEAT_EVERY_S = 1.0   # fmsHeartbeat to each online robot; robots stop after a 3 s gap
 # FMS-NRG-04: while missions wait, at most this fraction of the robots in service charge for opportunity at once.
 FLEET_PEAK_CHARGING_FRACTION = config('FLEET_PEAK_CHARGING_FRACTION', default=0.5, cast=float)
+# Map changes (S9, FMS spec 5). The private key that signs map packages: 32 bytes, base64 (apps.map.signing);
+# in development one is derived from SECRET_KEY if this is empty.
+FLEET_MAP_SIGNING_KEY = config('FLEET_MAP_SIGNING_KEY', default='')
+# Classification thresholds, overriding apps.map.changes.DEFAULTS (FMS spec 5.2: site-configurable), and the
+# longest an edge may go unobserved (FMS-MCH-05). One site per deployment, so these are the site's.
+FLEET_MAP_CHANGES = {}
+FLEET_MAP_MAX_UNOBSERVED_S = config('FLEET_MAP_MAX_UNOBSERVED_S', default=7 * 86400, cast=float)
 FLEET_SNAPSHOT_EVERY_S = 10.0   # a state snapshot to robot_event, besides one on every change
 FLEET_ADVISORY_LOCK_KEY = 5050  # one active fleetcore (rule 5)
 

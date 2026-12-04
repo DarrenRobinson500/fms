@@ -44,7 +44,7 @@ function useGridImage(version) {
 }
 
 // Metres in the site frame, y up; SVG's y runs down, so y is drawn as -y.
-export function Preview({ version, graph, findings }) {
+export function Preview({ version, graph, findings, overlay }) {
   const src = useGridImage(version)
   const flagged = useMemo(() => {
     const nodes = new Set()
@@ -101,6 +101,7 @@ export function Preview({ version, graph, findings }) {
           <text x={n.x_m + r * 2} y={-n.y_m - r * 2} fontSize={r * 5} fill="#1e293b">{n.station || n.key}</text>
         </g>
       ))}
+      {overlay && overlay(r, byKey)}
     </svg>
   )
 }

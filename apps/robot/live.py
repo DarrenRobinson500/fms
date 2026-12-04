@@ -31,6 +31,8 @@ TRAFFIC = PREFIX + 'traffic'                    # fleetcore's reservations, mirr
 TRAFFIC_RELEASE = PREFIX + 'traffic:release'    # robots an operator asked to release (set of keys)
 STOPPED = PREFIX + 'stopped'                    # robots under a fleet stop: key -> JSON {since, command}
 RESUME = PREFIX + 'resume'                      # stopped robots an operator asked to resume (set of keys)
+MAP_CHANGES = PREFIX + 'mapchanges'             # change candidates from robots, for fleetcore (stream)
+MAP_CHANGES_MAXLEN = 20000
 
 
 def robot_key(manufacturer, serial):
@@ -104,6 +106,11 @@ class LiveStore:
 
     async def unknown_robot(self, key, topic, reason=''):
         await self.r.hset(UNKNOWN, key, json.dumps({'last_seen': time.time(), 'topic': topic, 'reason': reason}))
+
+    async def map_changes(self, key, candidates, at):
+        """Queues a robot's change candidates for fleetcore (apps.map.changes), with when they arrived."""
+        await self.r.xadd(MAP_CHANGES, {'robot': key, 'at': at, 'candidates': json.dumps(candidates)},
+                          maxlen=MAP_CHANGES_MAXLEN, approximate=True)
 
     async def send(self, key, kind, body, created):
         """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5). created

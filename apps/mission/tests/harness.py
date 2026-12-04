@@ -32,7 +32,10 @@ class FleetHarness:
         routing.forget()
         graph.forget()
         self.version, self.robots = prepare(scenario)
-        self.sim = Simulation(scenario, seed, map_id=self.version.vda_map_id, t0=EPOCH)
+        from apps.map.signing import public_key_b64
+        self.sim = Simulation(scenario, seed, map_id=self.version.vda_map_id, t0=EPOCH, map_key=public_key_b64())
+        self.reports = []   # change candidates since the dispatcher last ran: [(robot key, candidate)]
+        self.map_sent = []  # (elapsed, serial, whether the robot was busy) for each map sent (apps.map.push)
         self.dispatcher = Dispatcher()
         self.traffic = self.dispatcher.traffic
         self.live, self.seen = {}, {}
@@ -85,17 +88,21 @@ class FleetHarness:
                     if pct < self.lowest[serial]:
                         self.lowest[serial] = pct
                 if self.sim.tick % round(DISPATCH_EVERY_S / DT) == 0:
-                    self._send(self.dispatcher.step(self.now, self.live_view()))
+                    reports, self.reports = self.reports, []
+                    self._send(self.dispatcher.step(self.now, self.live_view(), reports))
                 if until and until(self):
                     return True
             if self.sim.tick % round(TRAFFIC_EVERY_S / DT) == 0:
                 self._send(self.traffic.step(self.now, self.live_view()))
             for serial, kind, body in self.sim.step():
                 self._trace(f'{serial}/{kind}', body)
-                if kind not in ('state', 'visualization'):
+                if kind not in ('state', 'visualization', 'mapChanges'):
                     continue
                 _, message = decode(str(topic_for(MANUFACTURER, serial, kind)), json.dumps(body).encode())
                 key = robot_key(MANUFACTURER, serial)
+                if kind == 'mapChanges':   # as the bridge queues them for fleetcore
+                    self.reports.extend((key, c.model_dump(mode='json')) for c in message.candidates)
+                    continue
                 self.seen[key] = self.now
                 if not self.bridge_behind:
                     self.live.setdefault(key, {}).update(live_fields(message))
@@ -121,6 +128,10 @@ class FleetHarness:
     def _send(self, messages):
         for key, kind, body in messages:
             self.sent.append((self.sim.elapsed, key, kind, body))
+            if kind == 'instantActions' and any(a['actionType'] == 'downloadMap' for a in body['actions']):
+                robot = self.sim.robots[key.split('/', 1)[1]]
+                busy = robot.next_i < len(robot.nodes) or bool(robot.running or robot.pending) or robot.v != 0
+                self.map_sent.append((self.sim.elapsed, robot.serial, busy))
             self._trace(f'fms>{key}/{kind}', body)
             self.sim.deliver(key.split('/', 1)[1], kind, json.loads(json.dumps(body)))
 
