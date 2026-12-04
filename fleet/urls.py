@@ -58,6 +58,7 @@ urlpatterns = [
     path('api/site/', include('apps.site.urls')),
     path('api/robot/', include('apps.robot.urls')),
     path('api/map/', include('apps.map.urls')),
+    path('api/mission/', include('apps.mission.urls')),
     path('api/sim/', include('apps.sim.urls')),
     re_path(r'^auth/.*$', _spa_view('auth')),
     re_path(r'^operator/.*$', _spa_view('operator')),

@@ -130,7 +130,8 @@ class FunctionsTest(ApiMixin, APITestCase):
         self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'description': 'Ward staff'}).status_code, 200)
         self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'capabilities': ['site.sites']}).status_code, 403)
         # Sending the grants unchanged (as a form does) is not a change.
-        self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'app_access': ['operator'], 'capabilities': [],
+        self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'app_access': ['operator'],
+                                                                   'capabilities': ['operator.missions'],
                                                                    'name': 'Requester'}).status_code, 200)
 
     def test_a_function_cannot_sit_under_itself(self):

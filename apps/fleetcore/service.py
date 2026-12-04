@@ -1,5 +1,5 @@
 """fleetcore: the control service (build spec section 3). In S3 it holds the advisory lock, sends the heartbeat
-and runs the watchdog; dispatch (S5) and traffic (S6) join it.
+and runs the watchdog; S5 adds dispatch (apps.mission.dispatcher), and traffic (S6) joins it.
 
 - One writer (rule 5). Only the instance holding Postgres advisory lock FLEET_ADVISORY_LOCK_KEY acts. A
   standby keeps trying for the lock and does nothing else. The lock lives on one database connection; if
@@ -8,9 +8,10 @@ and runs the watchdog; dispatch (S5) and traffic (S6) join it.
   Robots treat a 3 s gap as stop and lamp off (ICD), so a dead fleetcore stops the fleet.
 - Watchdog (rule 3, FMS-TRF-07). Ten times a (clock) second: a robot online but silent for FLEET_OFFLINE_AFTER_S is
   marked offline, with a robot_event. Its reservations are held (traffic, S6).
-- Fail to stop (rule 2). An unhandled error in a tick halts the release of new work (there is none to
-  release until S5) and is shown on /health/; heartbeat and watchdog go on, so robots finish what they
-  were released and stop."""
+- Dispatch (S5). Once a clock second the dispatcher follows missions, allocates queued ones to free robots
+  and queues their orders for the bridge.
+- Fail to stop (rule 2). An unhandled error in a tick halts dispatch (no new orders) and is shown on
+  /health/; heartbeat and watchdog go on, so robots finish what they were released and stop."""
 import asyncio
 import logging
 import os
@@ -84,6 +85,9 @@ class Fleetcore:
         self.robots = {}
         self._registry_at = 0.0
         self._heartbeat_at = 0.0
+        self._dispatch_at = 0.0
+        from apps.mission.dispatcher import Dispatcher
+        self.dispatcher = Dispatcher()
         self.halted = None
 
     async def refresh_registry(self, force=False):
@@ -134,9 +138,16 @@ class Fleetcore:
         await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})  # wall: for /health/
 
     async def release_work(self):
-        """Dispatch and traffic (S5, S6) release order segments here, unless halted."""
+        """Dispatch (S5), and traffic (S6), release orders here, unless halted."""
+        from apps.mission.dispatcher import DISPATCH_EVERY_S
         if self.halted:
             return
+        now = self.clock()
+        if 0 <= now - self._dispatch_at < DISPATCH_EVERY_S:
+            return
+        self._dispatch_at = now
+        for key, kind, body in await self.db.run(self.dispatcher.step, now):
+            await self.store.send(key, kind, body, created=now)
 
 
 async def run(stop=None, on_active=None):

@@ -53,6 +53,11 @@ class MapVersion(models.Model):
     # Fingerprint of everything robots receive (grid and graph export); the package's signature comes with S3.
     content_sha256 = models.CharField(max_length=64, blank=True)
 
+    @property
+    def vda_map_id(self):
+        """The mapId robots and orders use for this version: floor and version number (published only)."""
+        return f'floor{self.floor_id}-v{self.number}'
+
     class Meta:
         db_table = 'map_version'
         ordering = ['floor_id', '-number', '-created_at']

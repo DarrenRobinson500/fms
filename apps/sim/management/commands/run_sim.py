@@ -33,14 +33,18 @@ class Command(BaseCommand):
             except runner.RunError as exc:
                 raise CommandError(str(exc))
             version, robots = prepare(scenario)
+            missions = len(scenario.mission_list(options['seed']))
             self.stdout.write(f'{len(robots)} robots on {version.floor} (map {map_id(version)}); '
-                              f'running at {speed}x. Ctrl+C stops.')
+                              f'running at {speed}x' + (f', asking for {missions} missions' if missions else '')
+                              + '. Ctrl+C stops.')
             result = {}
+            submit_mission = runner.workload_submitter(version.floor)   # reads stations: not in the event loop
 
             async def main(stop):
                 result['stats'] = await runner.live(
                     scenario, seed=options['seed'], speed=speed, duration_s=options['duration'],
-                    map_id=map_id(version), run_label='run_sim', should_stop=stop.is_set)
+                    map_id=map_id(version), run_label='run_sim', should_stop=stop.is_set,
+                    submit_mission=submit_mission)
 
             run_service(main)
             stats = result.get('stats')

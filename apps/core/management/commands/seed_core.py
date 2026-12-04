@@ -12,22 +12,24 @@ from django.db import transaction
 from apps.core import audit
 from apps.core.models import Function, FunctionAppAccess, FunctionCapability, User
 
-# code, name, description, apps, capabilities ('app.resource'). Permissions for missions (S5), fleet stop
-# (S7) and the rest are added to these as their slices arrive.
+# code, name, description, apps, capabilities ('app.resource'). Permissions for fleet stop (S7) and the rest
+# are added to these as their slices arrive.
 FUNCTIONS = [
     ('REQUESTER', 'Requester',
      'Asks for transport and UV cleans, and follows them (ward, store and lab staff).',
-     ['operator'], []),
+     ['operator'], ['operator.missions']),
     ('OPERATOR', 'Fleet operator',
      'Watches and directs the fleet from the live map: priorities, cancellations, map changes, fleet stop.',
-     ['operator', 'site'], ['site.map_publish', 'operator.robot_status']),
+     ['operator', 'site'], ['site.map_publish', 'operator.robot_status', 'operator.missions',
+                           'operator.mission_control']),
     ('INFECTION_CONTROL', 'Infection control',
      'Sets dose policy, schedules UV and reviews dose maps and coverage.',
-     ['operator'], []),
+     ['operator'], ['operator.missions']),
     ('SITE_ADMIN', 'Site admin',
      'Sets up the site: floors, stations, zones, chargers, integrations, and people and their functions.',
      ['operator', 'site', 'people'], ['site.sites', 'site.robot_models', 'site.robots', 'site.maps', 'site.map_publish',
-                                   'site.simulations', 'operator.robot_status', 'people.users']),
+                                   'site.simulations', 'operator.robot_status', 'operator.missions',
+                                   'operator.mission_control', 'people.users']),
     ('MAINTENANCE', 'Maintenance',
      'Looks after robot health: batteries, lamps, faults and maintenance state.',
      ['operator'], ['operator.robot_status']),

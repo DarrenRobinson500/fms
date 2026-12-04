@@ -30,11 +30,15 @@ a script of what happens when: orders, instant actions, faults and obstacles.
       - {at: 30, robot: SIM02, fault: bumper, duration_s: 10}
       - {at: 40, obstacle: {name: trolley, x: 7, y: 8, radius: 0.4}, until: 200}
       - {at: 50, robot: SIM01, instant: startIrradiation, params: {duration_s: 60}}
+    missions:                # the workload, for live runs: asked of the FMS through mission intake
+      - {at: 10, source: Pharmacy, destination: Ward 3, priority: high, window_s: 300}
+      - {generate: 50, every_s: 12, stations: [Pharmacy, Ward 3], priorities: {normal: 4, high: 1}}
 
 Times in the script are simulated seconds from the start of the run. A scenario is checked whole when it is
 loaded, so a mistake is found before a run starts."""
 import hashlib
 import math
+import random
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -183,6 +187,42 @@ class Step(Strict):
         return self
 
 
+class MissionSpec(Strict):
+    """A mission the scenario's workload asks the FMS for, at a simulated time (live runs only: it goes
+    through mission intake like any API client's request)."""
+    at: NonNegative
+    kind: Literal['transport', 'uv_surface'] = 'transport'
+    source: str | None = None          # station names
+    destination: str
+    priority: Literal['emergency', 'high', 'normal', 'low'] = 'normal'
+    mass_kg: NonNegative = 0
+    handling: Literal['standard', 'fragile', 'temperature_controlled', 'secure', 'hazardous'] = 'standard'
+    window_s: Positive | None = None   # latest delivery, seconds after `at`
+    window_hard: bool = False
+    duration_s: Positive | None = None  # UV lamp time
+
+
+class MissionGenerator(Strict):
+    """`generate` transport missions between random pairs of `stations`, one every `every_s` from `at`."""
+    generate: Annotated[int, Field(ge=1, le=10000)]
+    at: NonNegative = 0
+    every_s: Positive
+    stations: list[str] = Field(min_length=2)
+    priorities: dict[Literal['emergency', 'high', 'normal', 'low'], Positive] = {'normal': 1}
+    window_s: Positive | None = None
+    seed: int | None = None
+
+    def expand(self, seed):
+        rng = random.Random(f'missions:{self.seed if self.seed is not None else seed}')
+        names, weights = zip(*sorted(self.priorities.items()))
+        out = []
+        for i in range(self.generate):
+            source, destination = rng.sample(self.stations, 2)
+            out.append(MissionSpec(at=self.at + i * self.every_s, source=source, destination=destination,
+                                   priority=rng.choices(names, weights)[0], window_s=self.window_s))
+        return out
+
+
 class Scenario(Strict):
     name: Annotated[str, Field(pattern=r'^[a-z0-9_]+$')]
     description: str = ''
@@ -194,6 +234,13 @@ class Scenario(Strict):
     robot_models: list[RobotModelSpec] = Field(min_length=1)
     robots: list[RobotSpec | RobotGroup] = Field(min_length=1)
     script: list[Step] = []
+    missions: list[MissionSpec | MissionGenerator] = []
+
+    def mission_list(self, seed=None):
+        out = []
+        for m in self.missions:
+            out.extend(m.expand(self.seed if seed is None else seed) if isinstance(m, MissionGenerator) else [m])
+        return sorted(out, key=lambda m: m.at)
 
     def robot_list(self):
         out = []
@@ -263,6 +310,15 @@ class Scenario(Strict):
                         problems.append(f'{where}: actions at {key}, which the order does not visit.')
             if step.fault and step.fault != 'battery' and step.duration_s is None:
                 problems.append(f'{where}: a {step.fault} fault needs duration_s.')
+        stations = {s.name for s in self.floor.stations}
+        for i, m in enumerate(self.missions):
+            where = f'Mission entry {i + 1}'
+            named = m.stations if isinstance(m, MissionGenerator) else [n for n in (m.source, m.destination) if n]
+            for name in named:
+                if name not in stations:
+                    problems.append(f'{where}: there is no station {name}.')
+            if isinstance(m, MissionSpec) and m.kind == 'transport' and not m.source:
+                problems.append(f'{where}: a transport mission needs a source.')
         if problems:
             raise ScenarioError('; '.join(problems))
         return self

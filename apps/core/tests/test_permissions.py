@@ -30,19 +30,23 @@ ACTIONS = {
     'register_robot':  ('post', '/api/robot/robots/', {'name': 'Robot {n}', 'manufacturer': 'acme',
                                                       'serial': 'S{n}', 'model': '{model}'}),
     'set_maintenance': ('post', '/api/robot/robots/{robot}/maintenance/', {'maintenance': True, 'reason': 'check'}),
+    # Allowed, then rejected by intake (422, station_unknown): shows the permission without queueing work.
+    'ask_mission':     ('post', '/api/mission/missions/', {'kind': 'transport', 'source': 999999, 'destination': 999998}),
+    'mission_priority': ('post', '/api/mission/missions/{mission}/priority/', {'priority': 'high', 'reason': 'ward call'}),
 }
 
-OK, CREATED, BAD, FORBIDDEN = 200, 201, 400, 403
+OK, CREATED, BAD, FORBIDDEN, REJECTED = 200, 201, 400, 403, 422
 F = FORBIDDEN
 
 MATRIX = {
     #                    stations site site people person funcs authority audit model maps draft rollback robot maint.
-    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
-    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD, F, OK),
-    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
-    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F, F, OK),
-    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD, CREATED, OK),
-    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F),
+    #                    mission priority
+    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F),
+    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD, F, OK, REJECTED, OK),
+    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F),
+    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F, F, OK, F, F),
+    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD, CREATED, OK, REJECTED, OK),
+    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, F, F),
 }
 
 
@@ -53,6 +57,10 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.floor = Floor.objects.create(site=self.site, name='Ground', level=0)
         self.draft = MapVersion.objects.create(floor=self.floor)
         self.robot = make_robot()
+        from django.utils import timezone
+
+        from apps.mission.models import Mission
+        self.mission = Mission.objects.create(kind='transport', status='queued', requested_at=timezone.now())
         self.calls = 0
 
     def run_action(self, token, action):
@@ -62,7 +70,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.calls += 1
         values = {'site': self.site.pk, 'requester': Function.objects.get(code='REQUESTER').pk,
                   'floor': self.floor.pk, 'draft': self.draft.pk, 'n': self.calls, 'robot': self.robot.pk,
-                  'model': self.robot.model_id}
+                  'model': self.robot.model_id, 'mission': self.mission.pk}
         url = url.format(**values)
         if body:
             body = {k: v.format(**values) if isinstance(v, str) else v for k, v in body.items()}
@@ -81,7 +89,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         _, token = make_user(admin=True)
         for action in ACTIONS:
             with self.subTest(action=action):
-                self.assertIn(self.run_action(token, action).status_code, (OK, CREATED, BAD))
+                self.assertIn(self.run_action(token, action).status_code, (OK, CREATED, BAD, REJECTED))
 
     def test_the_admin_access_level_alone_changes_authority_but_grants_no_apps(self):
         user, token = make_user(functions=['SITE_ADMIN'])
@@ -101,7 +109,8 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
     def test_without_signing_in_everything_is_401(self):
         for method, url, _ in ACTIONS.values():
             with self.subTest(url=url):
-                url = url.format(site=self.site.pk, requester=1, floor=self.floor.pk, draft=self.draft.pk, robot=self.robot.pk)
+                url = url.format(site=self.site.pk, requester=1, floor=self.floor.pk, draft=self.draft.pk, robot=self.robot.pk,
+                                 mission=self.mission.pk)
                 self.assertEqual(getattr(self.client, method)(url).status_code, 401)
 
     def test_me_lists_the_apps_and_permissions_the_front_ends_show(self):
@@ -109,7 +118,8 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.as_user(token)
         me = self.client.get('/api/auth/me/').data
         self.assertEqual(me['apps'], ['operator', 'people', 'site'])
-        self.assertEqual(me['capabilities'], ['operator.robot_status', 'people.users', 'site.map_publish', 'site.maps',
-                                              'site.robot_models', 'site.robots', 'site.simulations', 'site.sites'])
+        self.assertEqual(me['capabilities'], ['operator.mission_control', 'operator.missions', 'operator.robot_status',
+                                              'people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
+                                              'site.robots', 'site.simulations', 'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
         self.assertFalse(me['is_admin'])

@@ -124,6 +124,8 @@ APPS = [
 RESOURCE_REGISTRY = {
     'operator': [
         ('robot_status', 'Putting robots into and out of maintenance'),
+        ('missions', 'Asking for missions, and cancelling your own'),
+        ('mission_control', "Cancelling anyone's missions and changing their priority"),
     ],
     'site': [
         ('sites', 'Sites, floors and stations'),
