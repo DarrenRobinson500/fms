@@ -1,0 +1,195 @@
+"""Changing maps: new drafts, publishing and rollback. Each function runs in one transaction with its audit
+record, and the views call these rather than changing versions themselves."""
+import hashlib
+import json
+
+from django.core.files.base import ContentFile
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from apps.core import audit
+from apps.site.models import Floor
+
+from . import checks, graph, grid
+from .models import MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+
+
+class MapError(ValueError):
+    """A change that cannot be made; `findings` carries check results when those are the reason."""
+
+    def __init__(self, message, findings=None):
+        super().__init__(message)
+        self.findings = findings
+
+
+def version_snapshot(version):
+    data = audit.snapshot(version)
+    data['nodes'], data['edges'], data['zones'] = version.nodes.count(), version.edges.count(), version.zones.count()
+    return data
+
+
+def touch(user, version):
+    """Marks a person as having changed a draft (FMS-SAF-10 needs to know)."""
+    if getattr(user, 'is_authenticated', False):
+        version.editors.add(user)
+
+
+def _set_grid(version, normalised, yaml_text):
+    version.grid_image.save(f'floor{version.floor_id}-{normalised["sha256"][:12]}.png',
+                            ContentFile(normalised['png']), save=False)
+    version.grid_yaml = yaml_text
+    version.grid_sha256 = normalised['sha256']
+    for field in ('resolution_m', 'origin_x_m', 'origin_y_m', 'origin_theta_rad', 'width_cells', 'height_cells'):
+        setattr(version, field, normalised[field])
+
+
+def create_from_grid(user, floor, yaml_text, image_bytes, reason=''):
+    """A new draft for the floor from an uploaded ROS map (FMS-MAP-02). If the floor already has a current
+    version, its route graph and zones are copied in, so a re-scan keeps the graph."""
+    normalised = grid.normalise(yaml_text, image_bytes)
+    with transaction.atomic():
+        current = MapCurrent.objects.filter(floor=floor).select_related('version').first()
+        version = MapVersion(floor=floor, reason=reason, created_by=user,
+                             based_on=current.version if current else None)
+        _set_grid(version, normalised, yaml_text)
+        version.save()
+        if current:
+            _copy_graph(current.version, version)
+        touch(user, version)
+        audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
+    return version
+
+
+def replace_grid(user, version, yaml_text, image_bytes, reason=''):
+    normalised = grid.normalise(yaml_text, image_bytes)
+    with transaction.atomic():
+        before = version_snapshot(version)
+        _set_grid(version, normalised, yaml_text)
+        version.save()
+        touch(user, version)
+        audit.record(user, 'replace_grid', version, *audit.changes(before, version_snapshot(version)), reason=reason)
+    return version
+
+
+def _copy_graph(source, target):
+    made = {}
+    for n in source.nodes.all():
+        made[n.pk] = MapNode.objects.create(version=target, key=n.key, x_m=n.x_m, y_m=n.y_m, kind=n.kind,
+                                            station_id=n.station_id)
+    for e in source.edges.all():
+        MapEdge.objects.create(version=target, from_node=made[e.from_node_id], to_node=made[e.to_node_id],
+                               length_m=e.length_m, max_speed_mps=e.max_speed_mps, width_m=e.width_m, one_way=e.one_way)
+    for z in source.zones.all():
+        MapZone.objects.create(version=target, name=z.name, kind=z.kind, polygon=z.polygon, parameters=z.parameters)
+
+
+def new_draft(user, source, reason=''):
+    """A draft copied from any version (usually the current one): same grid, graph and zones."""
+    with transaction.atomic():
+        version = MapVersion(floor_id=source.floor_id, based_on=source, reason=reason, created_by=user,
+                             grid_yaml=source.grid_yaml, grid_sha256=source.grid_sha256,
+                             resolution_m=source.resolution_m, origin_x_m=source.origin_x_m,
+                             origin_y_m=source.origin_y_m, origin_theta_rad=source.origin_theta_rad,
+                             width_cells=source.width_cells, height_cells=source.height_cells)
+        version.grid_image.name = source.grid_image.name  # published grids never change, so the file is shared
+        version.save()
+        _copy_graph(source, version)
+        audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
+    return version
+
+
+def import_graph(user, version, document, reason=''):
+    with transaction.atomic():
+        before = version_snapshot(version)
+        counts = graph.replace(version, document)
+        touch(user, version)
+        audit.record(user, 'import_graph', version, before, version_snapshot(version), reason=reason)
+    return counts
+
+
+def _zones_key(version):
+    return sorted(json.dumps([z.name, z.kind, z.polygon, z.parameters], sort_keys=True) for z in version.zones.all())
+
+
+def zones_changed(version):
+    """Whether the version's zones differ from those robots use now (no current version: any zone is new)."""
+    current = MapCurrent.objects.filter(floor_id=version.floor_id).select_related('version').first()
+    return _zones_key(version) != (_zones_key(current.version) if current else [])
+
+
+def content_hash(version):
+    body = json.dumps({'grid_sha256': version.grid_sha256, 'resolution_m': version.resolution_m,
+                       'origin': [version.origin_x_m, version.origin_y_m, version.origin_theta_rad],
+                       'graph': graph.export(version)}, sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def publish(user, version, *, acknowledge_warnings=False, reason=''):
+    """Publishes a draft and makes it the floor's current version (FMS-MAP-01).
+
+    Refused while the checks find errors, and while they find warnings nobody has acknowledged. A version
+    whose zones differ from the current ones must be published by someone who did not edit it (FMS-SAF-10:
+    zone changes need a second approver)."""
+    with transaction.atomic():
+        Floor.objects.select_for_update().get(pk=version.floor_id)  # one publish or rollback per floor at a time
+        version = MapVersion.objects.select_for_update().get(pk=version.pk)
+        if version.is_published:
+            raise MapError('This version is already published.')
+        findings = checks.run(version)
+        counts = checks.summary(findings)
+        if counts['error']:
+            raise MapError(f'The checks found {counts["error"]} error(s); fix them before publishing.', findings)
+        if counts['warning'] and not acknowledge_warnings:
+            raise MapError(f'The checks found {counts["warning"]} warning(s); read them and acknowledge them '
+                           f'to publish.', findings)
+        if zones_changed(version) and version.editors.filter(pk=user.pk).exists():
+            raise MapError('This version changes zones, so someone who did not edit it must publish it.')
+        current = MapCurrent.objects.filter(floor_id=version.floor_id).first()
+        previous = current.version_id if current else None
+        now = timezone.now()
+        version.number = (MapVersion.objects.filter(floor_id=version.floor_id).aggregate(n=Max('number'))['n'] or 0) + 1
+        version.status = MapVersion.Status.PUBLISHED
+        version.published_by, version.published_at = user, now
+        version.content_sha256 = content_hash(version)
+        if reason:
+            version.reason = reason
+        version.save()
+        MapCurrent.objects.update_or_create(floor_id=version.floor_id,
+                                            defaults={'version': version, 'since': now, 'set_by': user})
+        audit.record(user, 'publish', version,
+                     {'status': 'draft', 'current_version': previous},
+                     {'status': 'published', 'number': version.number, 'current_version': version.pk,
+                      'content_sha256': version.content_sha256, 'warnings_acknowledged': counts['warning']},
+                     reason=reason or version.reason)
+    return version
+
+
+def rollback(user, floor, version, reason):
+    """Makes an earlier published version the floor's current one again (FMS-MAP-04). Nothing is copied or
+    changed but the pointer, so it takes as long as one row update."""
+    if not reason or not reason.strip():
+        raise MapError('Say why the map is being rolled back.')
+    with transaction.atomic():
+        Floor.objects.select_for_update().get(pk=floor.pk)
+        if version.floor_id != floor.pk:
+            raise MapError('That version is for another floor.')
+        if not version.is_published:
+            raise MapError('Only a published version can be rolled back to.')
+        current = MapCurrent.objects.select_for_update().filter(floor=floor).first()
+        if current is None:
+            raise MapError('This floor has no current map to roll back from.')
+        if current.version_id == version.pk:
+            raise MapError('That version is already the current one.')
+        previous = current.version_id
+        current.version, current.since, current.set_by = version, timezone.now(), user
+        current.save()
+        audit.record(user, 'rollback', current, {'version': previous}, {'version': version.pk}, reason=reason)
+    return current
+
+
+def delete_draft(user, version, reason=''):
+    with transaction.atomic():
+        before = version_snapshot(version)
+        audit.record(user, 'delete', version, before, None, reason=reason)
+        version.delete()

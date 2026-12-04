@@ -173,7 +173,13 @@ Darren's rule (4 December 2026): where the build spec and blue differ, follow bl
 | 15 | Audit | One append-only `core_audit_log` (S1) | Deviation: FMS-AUD-01 asks for one immutable log of user actions, configuration, map changes and lamp events, which blue's per-domain tables can't give |
 | 16 | WebSocket sign-in | Decided at S7; the plan is a short-lived single-use ticket, so the token never goes in a URL | No blue equivalent |
 | 17 | Snowflake | Decided at S10; until then KPIs live in `telemetry_kpi_daily` | Blue has no Snowflake |
-| 18 | Ports | Postgres 5434, Django 8100, Vite 5277 (auth) and 5278 (operator) | So the FMS runs alongside blue (5432 native, 5433 blue's container, 8000, 5173 to 5188) |
+| 18 | Ports | Postgres 5434, Django 8100, Vite 5277 (auth), 5278 (operator), 5279 (coreadmin), 5280 (sitecore) | So the FMS runs alongside blue (5432 native, 5433 blue's container, 8000, 5173 to 5188) |
+| 19 | Robot models before S3 | A small `robot` app with `RobotModel` only (size, speed, payload, capabilities, the FMS-MAP-06 traversability profile), at `/api/robot/models/`. Robots themselves, their state and events stay in S3 | S2's acceptance checks edge width against each robot model, so the model has to exist first. Changed with `site.robot_models`; never deleted |
+| 20 | Which map version is live | A per-floor pointer, `map_current`, moved by publishing and by rollback. Published versions are never touched again, not even to mark them retired | FMS-MAP-01 says a published version never changes; a pointer keeps that literally true, and rollback (FMS-MAP-04) becomes one row update (47 ms measured), well under 60 s. Triggers refuse any change to a published version, its nodes, edges, zones or editors, and refuse a pointer to a draft |
+| 21 | Editing the route graph before S7 | Nodes, edges and zones each have create, change and delete endpoints, and the whole graph imports and exports as one JSON document (`fleet-route-graph/1`), which the Maps page edits as text | The graphical editor (Konva) is S7's. The JSON form is also how a graph is moved between versions and tools |
+| 22 | Second approver for zones (FMS-SAF-10) | A version whose zones differ from the current ones must be published by someone who did not edit it. Editors are recorded on the draft | FMS-SAF-10 asks for a second approver on safety-zone changes. Graph-only changes can be published by their editor |
+| 23 | Checks and publishing | Errors (no grid, no nodes, zero-length edge, node off the grid, bad zone, station on another floor) block publishing. Warnings (node or edge on an occupied cell, route through a keep-out zone, graph not strongly connected, station with no node, station a robot model cannot reach and return from) need `acknowledge_warnings`, recorded in the audit row. Notes (edges too narrow for a model) are for information | A site's first maps will have warnings that are fine; making someone say they have read them keeps them seen without blocking |
+| 24 | Grid storage | ROS map_server's trinary import, stored as a normalised 8-bit PNG (0 occupied, 254 free, 205 unknown) in `MEDIA_ROOT`. Pillow (as blue) reads it; NumPy, Shapely and NetworkX are added for the checks | One stored form, whatever was uploaded; the same values map_server writes. Up to 25 million cells. A draft copied from a published version shares its grid file, which never changes |
 
 ### Deviations from blue, in one table
 
@@ -198,3 +204,15 @@ See the README's slice log. Acceptance, checked on 4 December 2026:
 - The seeded administrator signed in through the dev proxy, got a token, and `/api/auth/me/` returned them; a wrong password got 400.
 - Pre-push checks pass: 17 Django tests, 5 front-end tests, lint clean, no missing migrations.
 - With `DEBUG=False` under daphne, `/health/`, `/auth/`, `/operator/`, the built assets and `/admin/` all answered 200.
+
+## 6. S2: map service
+
+Built: `apps/robot` (robot models) and `apps/map` (versions, nodes, edges, zones, the current pointer, grid import, checks, publishing, rollback), the sitecore Maps and Robot models pages. Decisions 19 to 24.
+
+Acceptance, checked on 4 December 2026:
+
+- A published version cannot change: the API answers 409, the models raise `MapLocked`, and Postgres triggers refuse `UPDATE`, `DELETE` and `INSERT` on the version and everything in it (`apps/map/tests/test_versions.py`, `PublishedNeverChangesTest`).
+- Rollback moves a floor back to an earlier version, audited with its reason, in 47 ms against the dev server (the test asserts under 60 s).
+- An unreachable station is flagged, per robot model: with a 0.7 m corridor to Ward 3, the 1.0 m tug is warned it cannot reach Ward 3 while the 0.6 m UV robot is not (`apps/map/tests/test_checks.py`).
+- Live, against `runserver`: upload of a PGM and YAML, graph import, checks, a publish refused until warnings were acknowledged, a 409 on changing the published version, a second version, rollback, and the audit rows.
+- Pre-push checks: 108 Django tests, 22 front-end tests, lint clean, no missing migrations.

@@ -67,13 +67,15 @@ export const signInAgain = () => {
   window.location.href = AUTH_BASE + '?next=' + encodeURIComponent(window.location.href)
 }
 
-// fetch with the token; a 401 means the sign-in has ended, so back to sign in.
+// fetch with the token; a 401 means the sign-in has ended, so back to sign in. A FormData body (a file
+// upload) is sent as multipart, so the browser sets its own Content-Type.
 export const apiFetch = async (path, options = {}) => {
   const token = getToken()
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
   const res = await fetch(path, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Token ${token}` } : {}),
       ...(options.headers || {}),
     },
@@ -85,7 +87,8 @@ export const apiFetch = async (path, options = {}) => {
   return res
 }
 
-// blue's request wrapper: always { ok, data } or { ok: false, status, error } with a readable error.
+// blue's request wrapper: always { ok, data } or { ok: false, status, error, body } with a readable error
+// (body is the server's answer, for pages that show more than the message).
 export async function request(path, options = {}) {
   const res = await apiFetch(path, options)
   if (!res) return { ok: false, error: 'Not signed in.' }
@@ -101,7 +104,7 @@ export async function request(path, options = {}) {
     if (!error && body && typeof body === 'object') {
       error = Object.entries(body).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' ') : v}`).join(' ')
     }
-    return { ok: false, status: res.status, error: error || `Request failed (${res.status}).` }
+    return { ok: false, status: res.status, error: error || `Request failed (${res.status}).`, body }
   }
   return { ok: true, data: body }
 }

@@ -12,21 +12,20 @@ from django.db import transaction
 from apps.core import audit
 from apps.core.models import Function, FunctionAppAccess, FunctionCapability, User
 
-# code, name, description, apps, capabilities ('app.resource'). Permissions for missions (S5), map edits
-# (S2), fleet stop (S7) and the rest are added to these as their slices arrive.
+# code, name, description, apps, capabilities ('app.resource'). Permissions for missions (S5), fleet stop (S7) and the rest are added to these as their slices arrive.
 FUNCTIONS = [
     ('REQUESTER', 'Requester',
      'Asks for transport and UV cleans, and follows them (ward, store and lab staff).',
      ['operator'], []),
     ('OPERATOR', 'Fleet operator',
      'Watches and directs the fleet from the live map: priorities, cancellations, map changes, fleet stop.',
-     ['operator', 'site'], []),
+     ['operator', 'site'], ['site.map_publish']),
     ('INFECTION_CONTROL', 'Infection control',
      'Sets dose policy, schedules UV and reviews dose maps and coverage.',
      ['operator'], []),
     ('SITE_ADMIN', 'Site admin',
      'Sets up the site: floors, stations, zones, chargers, integrations, and people and their functions.',
-     ['operator', 'site', 'people'], ['site.sites', 'people.users']),
+     ['operator', 'site', 'people'], ['site.sites', 'site.robot_models', 'site.maps', 'site.map_publish', 'people.users']),
     ('MAINTENANCE', 'Maintenance',
      'Looks after robot health: batteries, lamps, faults and maintenance state.',
      ['operator'], []),

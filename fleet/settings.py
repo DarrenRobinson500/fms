@@ -34,6 +34,8 @@ INSTALLED_APPS = [
     'channels',
     'apps.core',
     'apps.site',
+    'apps.robot',
+    'apps.map',
     'django_celery_beat',
     'django_celery_results',
 ]

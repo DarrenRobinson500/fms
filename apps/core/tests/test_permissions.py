@@ -6,7 +6,8 @@ from rest_framework.test import APITestCase
 
 from apps.core.models import Function, StaffProfile
 from apps.core.tests.helpers import ApiMixin, make_user
-from apps.site.models import Site
+from apps.map.models import MapVersion
+from apps.site.models import Floor, Site
 
 # action -> (method, url, body)
 ACTIONS = {
@@ -18,18 +19,26 @@ ACTIONS = {
     'read_functions':  ('get', '/api/core/functions/', None),
     'change_authority': ('patch', '/api/core/functions/{requester}/', {'app_access': ['operator', 'site']}),
     'read_audit':      ('get', '/api/core/audit/', None),
+    'create_robot_model': ('post', '/api/robot/models/', {'name': 'Tug {n}', 'footprint_length_m': 1,
+                                                          'footprint_width_m': 0.6, 'max_speed_mps': 1,
+                                                          'min_run_width_m': 0.9}),
+    'read_maps':       ('get', '/api/map/versions/', None),
+    'edit_map_draft':  ('post', '/api/map/versions/{draft}/nodes/', {'key': 'N{n}', 'x_m': 1, 'y_m': 1}),
+    # Allowed, then refused for want of a reason (400): shows the permission without moving the map.
+    'roll_back_map':   ('post', '/api/map/floors/{floor}/rollback/', {'version': '{draft}'}),
 }
 
-OK, CREATED, FORBIDDEN = 200, 201, 403
+OK, CREATED, BAD, FORBIDDEN = 200, 201, 400, 403
+F = FORBIDDEN
 
 MATRIX = {
-    #                     stations  create   update  people  person   functions authority audit
-    'REQUESTER':         (OK, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN),
-    'OPERATOR':          (OK, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN),
-    'INFECTION_CONTROL': (OK, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN),
-    'MAINTENANCE':       (OK, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN),
-    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, FORBIDDEN, FORBIDDEN),
-    None:                (OK, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN),
+    #                    stations site site people person funcs authority audit robot  maps draft rollback
+    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F),
+    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD),
+    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F),
+    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F),
+    'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD),
+    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F),
 }
 
 
@@ -37,12 +46,20 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
 
     def setUp(self):
         self.site = Site.objects.create(name='Hospital')
+        self.floor = Floor.objects.create(site=self.site, name='Ground', level=0)
+        self.draft = MapVersion.objects.create(floor=self.floor)
+        self.calls = 0
 
     def run_action(self, token, action):
         from apps.core.management.commands.seed_core import seed_functions
         seed_functions()
         method, url, body = ACTIONS[action]
-        url = url.format(site=self.site.pk, requester=Function.objects.get(code='REQUESTER').pk)
+        self.calls += 1
+        values = {'site': self.site.pk, 'requester': Function.objects.get(code='REQUESTER').pk,
+                  'floor': self.floor.pk, 'draft': self.draft.pk, 'n': self.calls}
+        url = url.format(**values)
+        if body:
+            body = {k: v.format(**values) if isinstance(v, str) else v for k, v in body.items()}
         self.as_user(token)
         return getattr(self.client, method)(url, body, format='json') if body else getattr(self.client, method)(url)
 
@@ -58,7 +75,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         _, token = make_user(admin=True)
         for action in ACTIONS:
             with self.subTest(action=action):
-                self.assertIn(self.run_action(token, action).status_code, (OK, CREATED))
+                self.assertIn(self.run_action(token, action).status_code, (OK, CREATED, BAD))
 
     def test_the_admin_access_level_alone_changes_authority_but_grants_no_apps(self):
         user, token = make_user(functions=['SITE_ADMIN'])
@@ -78,7 +95,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
     def test_without_signing_in_everything_is_401(self):
         for method, url, _ in ACTIONS.values():
             with self.subTest(url=url):
-                url = url.format(site=self.site.pk, requester=1)
+                url = url.format(site=self.site.pk, requester=1, floor=self.floor.pk, draft=self.draft.pk)
                 self.assertEqual(getattr(self.client, method)(url).status_code, 401)
 
     def test_me_lists_the_apps_and_permissions_the_front_ends_show(self):
@@ -86,6 +103,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         self.as_user(token)
         me = self.client.get('/api/auth/me/').data
         self.assertEqual(me['apps'], ['operator', 'people', 'site'])
-        self.assertEqual(me['capabilities'], ['people.users', 'site.sites'])
+        self.assertEqual(me['capabilities'], ['people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
+                                              'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
         self.assertFalse(me['is_admin'])

@@ -8,7 +8,7 @@ as the change, so a change and its record are saved together or not at all:
         ... change station ...
         record(request.user, 'update', station, before, snapshot(station))
 """
-from django.db.models import Model
+from django.db.models import FileField, Model
 
 from .models import AuditLog
 
@@ -18,13 +18,14 @@ SECRET_FIELDS = {'password'}
 
 def snapshot(obj, *, m2m=()):
     """The record's own fields as a dict (foreign keys as their ids), plus the named many-to-many fields
-    as sorted id lists. Timestamps that change on every save are left out, so before and after show only
+    as sorted id lists. A file is recorded by its stored name. Timestamps that change on every save are left out, so before and after show only
     what the person changed."""
     data = {}
     for field in obj._meta.concrete_fields:
         if field.name in SECRET_FIELDS or field.name in ('created_at', 'updated_at', 'last_login'):
             continue
-        data[field.attname] = getattr(obj, field.attname)
+        value = getattr(obj, field.attname)
+        data[field.attname] = (value.name or '') if isinstance(field, FileField) else value
     for name in m2m:
         data[name] = sorted(getattr(obj, name).values_list('pk', flat=True))
     return data
