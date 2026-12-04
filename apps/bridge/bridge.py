@@ -16,19 +16,19 @@ than none."""
 import asyncio
 import json
 import logging
-import time
 from datetime import datetime, timezone
 
 from django.conf import settings
 from pydantic import ValidationError
 
+from apps.core import clock as fleet_clock
 from apps.core import fleetlog
 from apps.robot import events
 from apps.robot.live import OUTBOUND, LiveStore, robot_key
 from apps.robot.models import RobotEvent
 
 from .messages import InvalidMessage, decode, encode
-from .vda5050 import ConnectionState, State, Visualization, vda_time
+from .vda5050 import INFO_LAMP, INFO_UV_SENSOR, ConnectionState, State, Visualization, vda_time
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ REGISTRY_REFRESH_S = 10.0
 
 # A change in any of these is worth a snapshot in robot_event.
 SIGNIFICANT = ('operating_mode', 'driving', 'paused', 'charging', 'e_stop', 'field_violation', 'errors',
-               'order_id', 'last_node_id', 'position_initialized', 'map_id', 'connection')
+               'order_id', 'last_node_id', 'position_initialized', 'map_id', 'connection', 'lamp_on')
 
 
 def _pose(position, velocity):
@@ -64,6 +64,15 @@ def live_fields(message):
                     for e in message.errors],
             order_id=message.orderId, order_update_id=message.orderUpdateId, last_node_id=message.lastNodeId,
             connection='ONLINE')
+        for info in message.information:
+            refs = {r.referenceKey: r.referenceValue for r in info.infoReferences}
+            if info.infoType == INFO_LAMP:
+                fields['lamp_on'] = refs.get('lamp') == 'ON'
+            elif info.infoType == INFO_UV_SENSOR:
+                try:
+                    fields['uv_irradiance_w_m2'] = float(refs.get('irradiance_w_m2', ''))
+                except ValueError:
+                    pass
         fields.update(_pose(message.agvPosition, message.velocity))
     elif isinstance(message, Visualization):
         fields.update(_pose(message.agvPosition, message.velocity))
@@ -73,7 +82,7 @@ def live_fields(message):
 class Bridge:
     """The inbound and outbound logic, apart from the MQTT connection (so tests can drive it)."""
 
-    def __init__(self, store: LiveStore, db, clock=time.time):
+    def __init__(self, store: LiveStore, db, clock=fleet_clock.now):
         self.store = store
         self.db = db
         self.clock = clock
@@ -85,19 +94,19 @@ class Bridge:
 
     async def refresh_registry(self, force=False):
         now = self.clock()
-        if force or now - self._registry_at >= REGISTRY_REFRESH_S:
+        if force or not 0 <= now - self._registry_at < REGISTRY_REFRESH_S:
             self.robots = await self.db.run(events.registry)
             self._registry_at = now
 
     async def _robot(self, key):
         robot = self.robots.get(key)
-        if robot is None and self.clock() - self._registry_at >= 1.0:  # just registered? look again, not too often
+        if robot is None and not 0 <= self.clock() - self._registry_at < 1.0:  # just registered? look again, not too often
             await self.refresh_registry(force=True)
             robot = self.robots.get(key)
         return robot
 
     async def _event(self, robot, kind, payload):
-        await self.db.run(events.record, robot['id'], kind, payload)
+        await self.db.run(events.record, robot['id'], kind, payload, datetime.fromtimestamp(self.clock(), timezone.utc))
 
     # Inbound.
 
@@ -158,7 +167,7 @@ class Bridge:
         if robot is None:
             return
         last, since = self._invalid.get(key, (0.0, 0))
-        if self.clock() - last < INVALID_EVENT_EVERY_S:
+        if 0 <= self.clock() - last < INVALID_EVENT_EVERY_S:
             self._invalid[key] = (last, since + 1)
             return
         self._invalid[key] = (self.clock(), 0)

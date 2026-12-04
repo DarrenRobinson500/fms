@@ -110,6 +110,6 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         me = self.client.get('/api/auth/me/').data
         self.assertEqual(me['apps'], ['operator', 'people', 'site'])
         self.assertEqual(me['capabilities'], ['operator.robot_status', 'people.users', 'site.map_publish', 'site.maps',
-                                              'site.robot_models', 'site.robots', 'site.sites'])
+                                              'site.robot_models', 'site.robots', 'site.simulations', 'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
         self.assertFalse(me['is_admin'])

@@ -232,7 +232,28 @@ class Factsheet(Inbound):
     physicalParameters: dict[str, Any]
 
 
+class Candidate(Model):
+    """One thing a robot saw that is not on its map (FMS spec 5.1). geometry is GeoJSON in the map frame."""
+    candidateId: str
+    observedAt: datetime
+    mapId: str
+    geometry: dict[str, Any]
+    kind: Literal['obstacle', 'free_space', 'localisation'] = 'obstacle'
+    confidence: Annotated[float, Field(ge=0, le=1)]
+
+
+class MapChanges(Inbound):
+    """Custom topic mapChanges (ICD): change candidates from robots. Read by the map service from S9."""
+    candidates: list[Candidate] = Field(min_length=1)
+
+
 INBOUND = {'state': State, 'visualization': Visualization, 'connection': Connection, 'factsheet': Factsheet}
+# Custom inbound topics agreed in the ICD, checked when they are read (mapChanges from S9).
+CUSTOM_INBOUND = {'mapChanges': MapChanges}
+
+# ICD conventions inside state.information: the UV lamp and its sensor (FMS-SAF-01 telemetry).
+INFO_LAMP = 'lampState'          # infoReferences: lamp = ON | OFF
+INFO_UV_SENSOR = 'uvIrradiance'  # infoReferences: irradiance_w_m2 = <number>
 
 
 # Outbound messages.

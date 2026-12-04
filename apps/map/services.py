@@ -143,7 +143,7 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
         if counts['warning'] and not acknowledge_warnings:
             raise MapError(f'The checks found {counts["warning"]} warning(s); read them and acknowledge them '
                            f'to publish.', findings)
-        if zones_changed(version) and version.editors.filter(pk=user.pk).exists():
+        if zones_changed(version) and version.editors.filter(pk=getattr(user, 'pk', None)).exists():
             raise MapError('This version changes zones, so someone who did not edit it must publish it.')
         current = MapCurrent.objects.filter(floor_id=version.floor_id).first()
         previous = current.version_id if current else None

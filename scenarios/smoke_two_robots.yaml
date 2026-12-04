@@ -1,0 +1,31 @@
+name: smoke_two_robots
+description: Two tugs drive loops of a small floor; one drops a load, one docks and charges.
+seed: 1
+duration_s: 120
+speed: 10
+site: Sim smoke
+floor:
+  name: Ground
+  level: 0
+  map: {width_m: 20, height_m: 10, resolution_m: 0.1, walls: [[10, 3, 10, 7]]}
+  nodes: {A: [2, 2], B: [18, 2], C: [2, 8], D: [18, 8], CH: [10, 0.7]}
+  edges: [[A, B, 1.5], [A, C, 1.5], [C, D, 1.5, {max_speed: 0.8}], [D, B, 1.5], [A, CH, 1.2], [CH, B, 1.2]]
+  stations:
+    - {name: Pharmacy, node: A, kind: pickup}
+    - {name: Ward 3, node: D, kind: dropoff}
+    - {name: Charger 1, node: CH, kind: charger}
+robot_models:
+  - name: Sim tug
+    footprint_length_m: 1.0
+    footprint_width_m: 0.6
+    max_speed_mps: 1.2
+    min_run_width_m: 0.9
+    docking_precision_m: 0.01
+    battery: {capacity_wh: 1200, idle_w: 25, drive_w: 180, charge_w: 600}
+robots:
+  - {serial: SIM01, model: Sim tug, node: A, battery_pct: 90}
+  - {serial: SIM02, model: Sim tug, node: B, battery_pct: 30}
+script:
+  - {at: 2, robot: SIM01, order: [A, C, D], actions: {D: [{type: drop}]}}
+  - {at: 2, robot: SIM02, order: [B, CH], actions: {CH: [{type: finePositioning}, {type: startCharging}]}}
+  - {at: 60, robot: SIM01, order: [D, B, A]}

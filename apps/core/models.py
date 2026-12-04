@@ -131,6 +131,7 @@ RESOURCE_REGISTRY = {
         ('maps', 'Map drafts: grid, route graph and zones'),
         ('map_publish', 'Publishing and rolling back maps'),
         ('robots', 'Robots: registering them and their details'),
+        ('simulations', 'Simulator runs: starting and stopping them (FMS-DEV-05)'),
     ],
     'people': [
         ('users', 'Users and their functions'),

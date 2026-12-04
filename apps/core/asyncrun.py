@@ -4,11 +4,15 @@ import signal
 import sys
 
 
-def run_service(main):
-    """main(stop) is a coroutine function that returns once stop is set."""
+def selector_policy():
     if sys.platform == 'win32':
         # aiomqtt (paho) needs the selector event loop; Windows defaults to the proactor loop.
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
+def run_service(main):
+    """main(stop) is a coroutine function that returns once stop is set."""
+    selector_policy()
 
     async def wrapper():
         stop = asyncio.Event()

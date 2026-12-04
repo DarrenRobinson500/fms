@@ -101,9 +101,10 @@ class LiveStore:
     async def unknown_robot(self, key, topic, reason=''):
         await self.r.hset(UNKNOWN, key, json.dumps({'last_seen': time.time(), 'topic': topic, 'reason': reason}))
 
-    async def send(self, key, kind, body):
-        """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5)."""
-        await self.r.xadd(OUTBOUND, {'robot': key, 'kind': kind, 'body': json.dumps(body), 'created': time.time()},
+    async def send(self, key, kind, body, created):
+        """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5). created
+        is the FMS clock's time (apps.core.clock), the clock the bridge judges the message's age by."""
+        await self.r.xadd(OUTBOUND, {'robot': key, 'kind': kind, 'body': json.dumps(body), 'created': created},
                           maxlen=10000, approximate=True)
 
 
@@ -114,8 +115,9 @@ def read_live(keys):
     keys = list(keys)
     if not keys:
         return {}
+    from apps.core import clock
     r = sync_client()
-    now = time.time()
+    now = clock.now()
     with r.pipeline() as pipe:
         pipe.mget([state_key(k) for k in keys])
         pipe.smismember(ONLINE, keys)

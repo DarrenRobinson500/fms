@@ -27,7 +27,7 @@ FUNCTIONS = [
     ('SITE_ADMIN', 'Site admin',
      'Sets up the site: floors, stations, zones, chargers, integrations, and people and their functions.',
      ['operator', 'site', 'people'], ['site.sites', 'site.robot_models', 'site.robots', 'site.maps', 'site.map_publish',
-                                   'operator.robot_status', 'people.users']),
+                                   'site.simulations', 'operator.robot_status', 'people.users']),
     ('MAINTENANCE', 'Maintenance',
      'Looks after robot health: batteries, lamps, faults and maintenance state.',
      ['operator'], ['operator.robot_status']),

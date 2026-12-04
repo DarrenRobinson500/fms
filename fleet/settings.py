@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     'apps.map',
     'apps.bridge',
     'apps.fleetcore',
+    'apps.sim',
     'django_celery_beat',
     'django_celery_results',
 ]
@@ -134,6 +135,9 @@ VDA_MAJOR_VERSION = 'v2'
 # Rule 3 says after 3 s; 2.5 s, checked ten times a second, keeps "offline within 3 s of losing its
 # connection" true for a robot reporting at 2 Hz (FMS spec 14.1).
 FLEET_OFFLINE_AFTER_S = config('FLEET_OFFLINE_AFTER_S', default=2.5, cast=float)
+# 'wall' on site. 'shared' lets a simulator run faster than real time with the FMS following its clock
+# (apps.core.clock); without a run it is wall time.
+FLEET_CLOCK = config('FLEET_CLOCK', default='wall')
 FLEET_HEARTBEAT_EVERY_S = 1.0   # fmsHeartbeat to each online robot; robots stop after a 3 s gap
 FLEET_SNAPSHOT_EVERY_S = 10.0   # a state snapshot to robot_event, besides one on every change
 FLEET_ADVISORY_LOCK_KEY = 5050  # one active fleetcore (rule 5)
