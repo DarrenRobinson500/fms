@@ -61,3 +61,9 @@ export const setMaintenance = (id, maintenance, reason) =>
   request(`/api/robot/robots/${id}/maintenance/`, { method: 'POST', body: JSON.stringify({ maintenance, reason }) })
 export const getUnregistered = () => request('/api/robot/robots/unregistered/')
 export const getRobotEvents = (id) => request(`/api/robot/robots/${id}/events/?page_size=20`)
+
+// Simulator (S4).
+export const getScenarios = () => request('/api/sim/scenarios/')
+export const getRuns = () => request('/api/sim/runs/')
+export const startRun = (payload) => request('/api/sim/runs/', { method: 'POST', body: JSON.stringify(payload) })
+export const stopRun = (id) => request(`/api/sim/runs/${id}/stop/`, { method: 'POST', body: '{}' })

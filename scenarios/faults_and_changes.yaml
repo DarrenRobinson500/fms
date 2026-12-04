@@ -1,0 +1,40 @@
+name: faults_and_changes
+description: A UV robot irradiates, then a person walks in; a tug meets a trolley in the corridor, bumps, and loses its link.
+seed: 7
+duration_s: 150
+speed: 10
+site: Sim faults
+floor:
+  name: Ward
+  level: 1
+  map: {width_m: 24, height_m: 8, resolution_m: 0.1, walls: [[0, 4, 9, 4], [15, 4, 24, 4]]}
+  nodes: {W1: [2, 2], W2: [12, 2], W3: [22, 2], R1: [4, 6], R2: [20, 6], G: [12, 6]}
+  edges: [[W1, W2, 1.5], [W2, W3, 1.5], [W2, G, 1.5], [G, R1, 1.2], [G, R2, 1.2]]
+  stations:
+    - {name: Room 1, node: R1, kind: dropoff}
+    - {name: Room 2, node: R2, kind: dropoff}
+robot_models:
+  - name: Sim tug
+    footprint_length_m: 1.0
+    footprint_width_m: 0.6
+    max_speed_mps: 1.2
+    min_run_width_m: 0.9
+  - name: Sim UV
+    footprint_length_m: 0.7
+    footprint_width_m: 0.6
+    max_speed_mps: 0.8
+    min_run_width_m: 0.8
+    capabilities: [uv_surface]
+    lamp_irradiance_w_m2: 1.2
+    battery: {capacity_wh: 800, idle_w: 20, drive_w: 120, lamp_w: 400, charge_w: 400}
+robots:
+  - {serial: UV01, model: Sim UV, node: R1}
+  - {serial: TUG01, model: Sim tug, node: W1}
+script:
+  - {at: 2, robot: UV01, instant: startIrradiation, params: {duration_s: 60}}
+  - {at: 20, robot: UV01, fault: person, duration_s: 10}
+  - {at: 5, obstacle: {name: trolley, x: 8, y: 2, radius: 0.4}, until: 40}
+  - {at: 6, robot: TUG01, order: [W1, W2, W3]}
+  - {at: 70, robot: TUG01, fault: bumper, duration_s: 5}
+  - {at: 90, robot: TUG01, fault: comms_loss, duration_s: 8}
+  - {at: 110, robot: TUG01, fault: battery, params: {pct: 3}}

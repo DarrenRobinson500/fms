@@ -6,7 +6,7 @@ and runs the watchdog; dispatch (S5) and traffic (S6) join it.
   that connection fails, the lock is gone, so the instance stops acting at once and goes back to trying.
 - Heartbeat (rule 3). fmsHeartbeat, an instant action, to every registered robot at least once a second.
   Robots treat a 3 s gap as stop and lamp off (ICD), so a dead fleetcore stops the fleet.
-- Watchdog (rule 3, FMS-TRF-07). Ten times a second: a robot online but silent for FLEET_OFFLINE_AFTER_S is
+- Watchdog (rule 3, FMS-TRF-07). Ten times a (clock) second: a robot online but silent for FLEET_OFFLINE_AFTER_S is
   marked offline, with a robot_event. Its reservations are held (traffic, S6).
 - Fail to stop (rule 2). An unhandled error in a tick halts the release of new work (there is none to
   release until S5) and is shown on /health/; heartbeat and watchdog go on, so robots finish what they
@@ -16,12 +16,13 @@ import logging
 import os
 import socket
 import time
+from datetime import datetime, timezone
 
 import psycopg
 from django.conf import settings
 from django.db import connection as django_connection
 
-from apps.core import fleetlog
+from apps.core import clock, fleetlog
 from apps.robot import events
 from apps.robot.live import FLEETCORE, LiveStore
 from apps.robot.models import RobotEvent
@@ -75,7 +76,7 @@ class AdvisoryLock:
 
 class Fleetcore:
 
-    def __init__(self, store: LiveStore, db, clock=time.time, instance=None):
+    def __init__(self, store: LiveStore, db, clock=clock.now, instance=None):
         self.store = store
         self.db = db
         self.clock = clock
@@ -86,7 +87,7 @@ class Fleetcore:
         self.halted = None
 
     async def refresh_registry(self, force=False):
-        if force or self.clock() - self._registry_at >= REGISTRY_REFRESH_S:
+        if force or not 0 <= self.clock() - self._registry_at < REGISTRY_REFRESH_S:
             self.robots = await self.db.run(events.registry)
             self._registry_at = self.clock()
 
@@ -102,19 +103,21 @@ class Fleetcore:
                 robot = self.robots.get(key)
                 if robot:
                     await self.db.run(events.record, robot['id'], RobotEvent.Kind.OFFLINE,
-                                      {'reason': 'watchdog', 'silent_for_s': silent})
+                                      {'reason': 'watchdog', 'silent_for_s': silent},
+                                      datetime.fromtimestamp(self.clock(), timezone.utc))
                 fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason='watchdog', silent_for_s=silent)
         return marked
 
     async def heartbeat(self):
         """fmsHeartbeat to every registered robot, once a second."""
         now = self.clock()
-        if now - self._heartbeat_at < settings.FLEET_HEARTBEAT_EVERY_S:
+        # A clock that went back (a simulator run ending) makes it due at once rather than silent for minutes.
+        if 0 <= now - self._heartbeat_at < settings.FLEET_HEARTBEAT_EVERY_S:
             return 0
         self._heartbeat_at = now
         for key in self.robots:
             await self.store.send(key, 'instantActions', {'actions': [{
-                'actionType': 'fmsHeartbeat', 'actionId': f'hb-{int(now * 1000)}', 'blockingType': 'NONE'}]})
+                'actionType': 'fmsHeartbeat', 'actionId': f'hb-{int(now * 1000)}', 'blockingType': 'NONE'}]}, created=now)
         return len(self.robots)
 
     async def tick(self):
@@ -128,7 +131,7 @@ class Fleetcore:
                 self.halted = f'{type(exc).__name__}: {exc}'
                 logger.exception('halted: no new work will be released')
                 await self.store.r.hset(FLEETCORE, 'halted', self.halted)
-        await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': self.clock()})
+        await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})  # wall: for /health/
 
     async def release_work(self):
         """Dispatch and traffic (S5, S6) release order segments here, unless halted."""
@@ -171,7 +174,9 @@ async def run(stop=None, on_active=None):
                         await lock.release()
                         break
                 await core.tick()
-                await asyncio.sleep(max(0.0, TICK_S - (time.monotonic() - started)))
+                # Ten ticks a clock second: faster in wall time when a simulator runs faster (apps.core.clock).
+                period = max(0.01, TICK_S / clock.speed())
+                await asyncio.sleep(max(0.0, period - (time.monotonic() - started)))
     finally:
         await lock.release()
         await redis_client.aclose()
