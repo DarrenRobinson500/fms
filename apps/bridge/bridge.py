@@ -63,6 +63,7 @@ def live_fields(message):
             errors=[{'type': e.errorType, 'level': e.errorLevel.value, 'description': e.errorDescription}
                     for e in message.errors],
             order_id=message.orderId, order_update_id=message.orderUpdateId, last_node_id=message.lastNodeId,
+            last_node_seq=message.lastNodeSequenceId,
             # What the dispatcher follows an order by (S5): nodes still to reach, and each action's status.
             nodes_left=len(message.nodeStates),
             actions={a.actionId: a.actionStatus.value for a in message.actionStates
@@ -233,7 +234,9 @@ async def run(stop=None, ready=None):
     try:
         while not stop.is_set():
             try:
-                async with aiomqtt.Client(settings.MQTT_HOST, settings.MQTT_PORT, identifier='fms-vdabridge',
+                # One client ID per interface: a test's bridge must not knock a development bridge off the broker.
+                async with aiomqtt.Client(settings.MQTT_HOST, settings.MQTT_PORT,
+                                          identifier=f'fms-vdabridge-{settings.VDA_INTERFACE}',
                                           username=settings.MQTT_USERNAME or None,
                                           password=settings.MQTT_PASSWORD or None, tls_params=tls) as client:
                     for topic in subscriptions():

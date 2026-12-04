@@ -14,6 +14,7 @@ import networkx as nx
 from shapely.geometry import Point, shape
 
 EDGE_OVERHEAD_S = 1.5
+AVOID_PENALTY_S = 60.0
 
 
 class Routes:
@@ -58,9 +59,15 @@ class Routes:
     def seconds(self, a, b):
         return self.times_from(a).get(b, math.inf)
 
-    def path(self, a, b):
+    def path(self, a, b, avoid=()):
+        """Quickest path, going round the nodes in avoid (robots standing idle) where that costs less than
+        AVOID_PENALTY_S each."""
+        weight = 'seconds'
+        if avoid:
+            def weight(u, v, data):
+                return data['seconds'] + (AVOID_PENALTY_S if v in avoid and v != b else 0.0)
         try:
-            return nx.dijkstra_path(self.graph, a, b, weight='seconds')
+            return nx.dijkstra_path(self.graph, a, b, weight=weight)
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return None
 

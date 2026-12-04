@@ -2,7 +2,7 @@
 Redis, so a whole day of missions runs in seconds and repeats exactly.
 
 Each simulated second the harness plays fleetcore: it sends every robot fmsHeartbeat and runs the real
-dispatcher on live state built, as the bridge builds it, from the robots' own messages (decoded and checked
+dispatcher, and five times a second real traffic management, on live state built, as the bridge builds it, from the robots' own messages (decoded and checked
 by the bridge's code). The scenario's missions go through the real intake at their times."""
 import hashlib
 import json
@@ -18,6 +18,8 @@ from apps.mission.models import Mission
 from apps.robot.live import robot_key
 from apps.sim.engine import DT, EPOCH, MANUFACTURER, Simulation
 from apps.sim.setup import prepare
+from apps.traffic import graph
+from apps.traffic.manager import TRAFFIC_EVERY_S
 from apps.site.models import Station
 
 OFFLINE_AFTER_S = 2.5
@@ -28,9 +30,11 @@ class FleetHarness:
 
     def __init__(self, scenario, seed=None):
         routing.forget()
+        graph.forget()
         self.version, self.robots = prepare(scenario)
         self.sim = Simulation(scenario, seed, map_id=self.version.vda_map_id, t0=EPOCH)
         self.dispatcher = Dispatcher()
+        self.traffic = self.dispatcher.traffic
         self.live, self.seen = {}, {}
         self.stations = {s.name: s for s in Station.objects.filter(floor=self.version.floor)}
         self.workload = scenario.mission_list(seed)
@@ -42,6 +46,7 @@ class FleetHarness:
         # A bridge that has fallen behind: robots still count as heard from (online), but their live state
         # stops changing, as when the bridge's backlog grows.
         self.bridge_behind = False
+        self.stopped = set()   # robot keys under a fleet stop, as fleetcore keeps them
 
     @property
     def now(self):
@@ -75,12 +80,11 @@ class FleetHarness:
                 for serial in self.sim.robots:
                     self.sim.deliver(serial, 'instantActions', self.sim.instant(serial, 'fmsHeartbeat'))
                 if self.sim.tick % round(DISPATCH_EVERY_S / DT) == 0:
-                    for key, kind, body in self.dispatcher.step(self.now, self.live_view()):
-                        self.sent.append((self.sim.elapsed, key, kind, body))
-                        self._trace(f'fms>{key}/{kind}', body)
-                        self.sim.deliver(key.split('/', 1)[1], kind, json.loads(json.dumps(body)))
+                    self._send(self.dispatcher.step(self.now, self.live_view()))
                 if until and until(self):
                     return True
+            if self.sim.tick % round(TRAFFIC_EVERY_S / DT) == 0:
+                self._send(self.traffic.step(self.now, self.live_view()))
             for serial, kind, body in self.sim.step():
                 self._trace(f'{serial}/{kind}', body)
                 if kind not in ('state', 'visualization'):
@@ -91,6 +95,29 @@ class FleetHarness:
                 if not self.bridge_behind:
                     self.live.setdefault(key, {}).update(live_fields(message))
         return False
+
+    def fleet_stop(self):
+        """A fleet stop, as the API sends it (apps.fleet.stop) and fleetcore then holds it."""
+        from apps.fleet.stop import stop_messages
+        for serial in self.sim.robots:
+            key = robot_key(MANUFACTURER, serial)
+            self._send([(key, 'instantActions', stop_messages(key, self.live.get(key, {}), self.now))])
+            self.stopped.add(key)
+        self.dispatcher.stopped = self.traffic.stopped = self.stopped
+
+    def resume(self, *serials):
+        """Resuming robots, as fleetcore does when an operator asks."""
+        for serial in serials or list(self.sim.robots):
+            key = robot_key(MANUFACTURER, serial)
+            self.stopped.discard(key)
+            self._send([(key, 'instantActions', {'actions': [{'actionType': 'stopPause', 'actionId': f'resume-{serial}',
+                                                               'blockingType': 'NONE', 'actionParameters': []}]})])
+
+    def _send(self, messages):
+        for key, kind, body in messages:
+            self.sent.append((self.sim.elapsed, key, kind, body))
+            self._trace(f'fms>{key}/{kind}', body)
+            self.sim.deliver(key.split('/', 1)[1], kind, json.loads(json.dumps(body)))
 
     def _trace(self, where, body):
         index = {pk: i for i, pk in enumerate(self.missions)}

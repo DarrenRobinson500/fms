@@ -126,6 +126,9 @@ RESOURCE_REGISTRY = {
         ('robot_status', 'Putting robots into and out of maintenance'),
         ('missions', 'Asking for missions, and cancelling your own'),
         ('mission_control', "Cancelling anyone's missions and changing their priority"),
+        ('traffic', "Releasing an offline robot's reservations"),
+        ('fleet_stop', 'Stopping the fleet'),
+        ('fleet_resume', 'Resuming robots after a fleet stop'),
     ],
     'site': [
         ('sites', 'Sites, floors and stations'),

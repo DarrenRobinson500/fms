@@ -27,6 +27,10 @@ ONLINE = PREFIX + 'online'
 UNKNOWN = PREFIX + 'unknown'
 OUTBOUND = PREFIX + 'outbound'
 FLEETCORE = PREFIX + 'fleetcore'
+TRAFFIC = PREFIX + 'traffic'                    # fleetcore's reservations, mirrored (apps.traffic.manager)
+TRAFFIC_RELEASE = PREFIX + 'traffic:release'    # robots an operator asked to release (set of keys)
+STOPPED = PREFIX + 'stopped'                    # robots under a fleet stop: key -> JSON {since, command}
+RESUME = PREFIX + 'resume'                      # stopped robots an operator asked to resume (set of keys)
 
 
 def robot_key(manufacturer, serial):
@@ -106,6 +110,21 @@ class LiveStore:
         is the FMS clock's time (apps.core.clock), the clock the bridge judges the message's age by."""
         await self.r.xadd(OUTBOUND, {'robot': key, 'kind': kind, 'body': json.dumps(body), 'created': created},
                           maxlen=10000, approximate=True)
+
+
+LIVE_STALE_S = 5.0   # live state older than this (by the robot's own timestamp) is not acted on
+
+
+def reported_at(state):
+    """The robot's own timestamp on its newest message, as clock seconds (None if it has none)."""
+    from datetime import datetime
+    text = (state or {}).get('robot_time')
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
 
 
 def read_live(keys):

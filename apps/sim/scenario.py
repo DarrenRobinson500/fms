@@ -115,6 +115,7 @@ class FloorSpec(Strict):
     edges: list[list[Any]]
     stations: list[StationSpec] = []
     zones: list[ZoneSpec] = []
+    passing: list[str] = []           # nodes that are passing places, where traffic sends a robot to let others by
 
     def edge_list(self):
         """[(from, to, width, {max_speed, one_way})]."""
@@ -265,6 +266,9 @@ class Scenario(Strict):
                 problems.append(f'Edge {a}-{b} joins a node that is not in nodes.')
             if width <= 0:
                 problems.append(f'Edge {a}-{b} needs a width above zero.')
+        for key in self.floor.passing:
+            if key not in nodes:
+                problems.append(f'Passing place {key} is not a node.')
         for s in self.floor.stations:
             if s.node not in nodes:
                 problems.append(f'Station {s.name} is at node {s.node}, which is not in nodes.')
