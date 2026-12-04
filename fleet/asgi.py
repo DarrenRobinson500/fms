@@ -1,5 +1,5 @@
 """ASGI entry point, served by daphne: HTTP goes to Django, WebSockets to Channels (fleet.routing).
-The live map's consumer arrives in S7."""
+The live map's feed is apps.fleet.consumers."""
 import os
 
 from django.core.asgi import get_asgi_application

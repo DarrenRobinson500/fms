@@ -6,6 +6,7 @@ import json
 from django.conf import settings
 from django.test import TransactionTestCase
 
+from apps.core.asyncrun import selector_policy
 from apps.core.dbworker import DbWorker
 from apps.fleetcore.service import AdvisoryLock, Fleetcore
 from apps.robot.live import FLEETCORE, OUTBOUND, LiveStore, async_client, read_live
@@ -114,6 +115,14 @@ class FleetcoreTest(RedisMixin, TransactionTestCase):
 
 class OneActiveInstanceTest(TransactionTestCase):
     """Rule 5: only the instance holding the advisory lock acts; a standby takes over when it is free."""
+
+    def setUp(self):
+        # psycopg's async connections need the selector loop on Windows; do not rely on an earlier test.
+        self.policy = asyncio.get_event_loop_policy()
+        selector_policy()
+
+    def tearDown(self):
+        asyncio.set_event_loop_policy(self.policy)
 
     def test_only_one_instance_holds_the_lock(self):
         async def go():

@@ -1,13 +1,18 @@
 import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { useFakeSockets } from './testing'
 
 describe('operator shell', () => {
   beforeEach(() => {
     localStorage.clear()
+    useFakeSockets()
     window.history.replaceState({}, '', '/operator/')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('shows who is signed in, as the server says', async () => {
     localStorage.setItem('fleet_token', 'tok')

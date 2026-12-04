@@ -46,6 +46,7 @@ class FleetHarness:
         # A bridge that has fallen behind: robots still count as heard from (online), but their live state
         # stops changing, as when the bridge's backlog grows.
         self.bridge_behind = False
+        self.stopped = set()   # robot keys under a fleet stop, as fleetcore keeps them
 
     @property
     def now(self):
@@ -94,6 +95,23 @@ class FleetHarness:
                 if not self.bridge_behind:
                     self.live.setdefault(key, {}).update(live_fields(message))
         return False
+
+    def fleet_stop(self):
+        """A fleet stop, as the API sends it (apps.fleet.stop) and fleetcore then holds it."""
+        from apps.fleet.stop import stop_messages
+        for serial in self.sim.robots:
+            key = robot_key(MANUFACTURER, serial)
+            self._send([(key, 'instantActions', stop_messages(key, self.live.get(key, {}), self.now))])
+            self.stopped.add(key)
+        self.dispatcher.stopped = self.traffic.stopped = self.stopped
+
+    def resume(self, *serials):
+        """Resuming robots, as fleetcore does when an operator asks."""
+        for serial in serials or list(self.sim.robots):
+            key = robot_key(MANUFACTURER, serial)
+            self.stopped.discard(key)
+            self._send([(key, 'instantActions', {'actions': [{'actionType': 'stopPause', 'actionId': f'resume-{serial}',
+                                                               'blockingType': 'NONE', 'actionParameters': []}]})])
 
     def _send(self, messages):
         for key, kind, body in messages:

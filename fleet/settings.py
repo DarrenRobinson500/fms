@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     'apps.fleetcore',
     'apps.mission',
     'apps.traffic',
+    'apps.fleet',
     'apps.sim',
     'django_celery_beat',
     'django_celery_results',
