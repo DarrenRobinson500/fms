@@ -67,7 +67,7 @@ class VirtualRobot:
         self.order_id = ''
         self.order_update_id = 0
         self.nodes = []      # the order's nodes in sequence; self.next_i is the next to reach
-        self.edges = {}      # (startNodeId, endNodeId) -> edge
+        self.edges = {}      # sequenceId -> edge (a route may use the same edge twice, released or not)
         self.next_i = 0
         self.pending = []    # node actions still to run at the current node, in order
         self.running = None  # (action, ends_at)
@@ -102,7 +102,7 @@ class VirtualRobot:
 
     def _order(self, body, now):
         nodes = sorted(body['nodes'], key=lambda n: n['sequenceId'])
-        edges = {(e['startNodeId'], e['endNodeId']): e for e in body.get('edges', [])}
+        edges = {e['sequenceId']: e for e in body.get('edges', [])}
         if body['orderId'] == self.order_id:
             if body['orderUpdateId'] <= self.order_update_id:
                 return  # a repeat: ignore (VDA 5050)
@@ -276,8 +276,7 @@ class VirtualRobot:
         if self.pending or self.running or not self.nodes or self.next_i >= len(self.nodes):
             return None
         node = self.nodes[self.next_i]
-        prev = self.nodes[self.next_i - 1]
-        edge = self.edges.get((prev['nodeId'], node['nodeId']))
+        edge = self.edges.get(node['sequenceId'] - 1)
         if not node['released'] or (edge is not None and not edge['released']) or node.get('nodePosition') is None:
             return None
         return node, edge
@@ -432,8 +431,8 @@ class VirtualRobot:
     def state(self, now):
         remaining = self.nodes[self.next_i:] if self.nodes else []
         edges = []
-        for prev, node in zip(self.nodes[max(self.next_i - 1, 0):], remaining):
-            edge = self.edges.get((prev['nodeId'], node['nodeId']))
+        for node in remaining:
+            edge = self.edges.get(node['sequenceId'] - 1)
             if edge:
                 edges.append({'edgeId': edge['edgeId'], 'sequenceId': edge['sequenceId'], 'released': edge['released']})
         info = [{'infoType': 'lampState', 'infoLevel': 'INFO',

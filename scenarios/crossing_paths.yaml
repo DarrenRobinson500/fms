@@ -1,0 +1,95 @@
+name: crossing_paths
+description: S6 acceptance. Six tugs on a 3 x 3 grid of two-way aisles take transport missions between eight stations round the edge, so their paths cross at every junction and meet head-on in the aisles. Stations, parking and two passing places are on narrow spurs.
+seed: 6
+duration_s: 28800
+speed: 10   # live: the bridge keeps up with ten robots at 10x (CONVENTIONS 47)
+site: Sim crossing
+floor:
+  name: Grid hall
+  level: 0
+  map: {width_m: 28, height_m: 24, resolution_m: 0.2}
+  nodes:
+    G00: [6, 4]
+    G10: [14, 4]
+    G20: [22, 4]
+    G01: [6, 12]
+    G11: [14, 12]
+    G21: [22, 12]
+    G02: [6, 20]
+    G12: [14, 20]
+    G22: [22, 20]
+    S_W0: [2, 4]
+    S_W1: [2, 12]
+    S_W2: [2, 20]
+    S_E0: [26, 4]
+    S_E1: [26, 12]
+    S_E2: [26, 20]
+    S_S: [14, 1]
+    S_N: [14, 23]
+    P1: [6, 1]
+    P2: [22, 1]
+    P3: [6, 23]
+    P4: [22, 23]
+    P5: [2, 8.5]
+    P6: [26, 8.5]
+    X1: [11, 9]
+    X2: [17, 15]
+  passing: [X1, X2]
+  edges:
+    # Aisles: wide enough for two tugs to pass.
+    - [G00, G10, 2.0]
+    - [G10, G20, 2.0]
+    - [G01, G11, 2.0]
+    - [G11, G21, 2.0]
+    - [G02, G12, 2.0]
+    - [G12, G22, 2.0]
+    - [G00, G01, 2.0]
+    - [G01, G02, 2.0]
+    - [G10, G11, 2.0]
+    - [G11, G12, 2.0]
+    - [G20, G21, 2.0]
+    - [G21, G22, 2.0]
+    # Spurs: one tug at a time.
+    - [G00, S_W0, 1.2]
+    - [G01, S_W1, 1.2]
+    - [G02, S_W2, 1.2]
+    - [G20, S_E0, 1.2]
+    - [G21, S_E1, 1.2]
+    - [G22, S_E2, 1.2]
+    - [G10, S_S, 1.2]
+    - [G12, S_N, 1.2]
+    - [G00, P1, 1.2]
+    - [G20, P2, 1.2]
+    - [G02, P3, 1.2]
+    - [G22, P4, 1.2]
+    - [G01, P5, 1.2]
+    - [G21, P6, 1.2]
+    - [G11, X1, 1.2]
+    - [G11, X2, 1.2]
+  stations:
+    - {name: West 1, node: S_W0, kind: pickup}
+    - {name: West 2, node: S_W1, kind: pickup}
+    - {name: West 3, node: S_W2, kind: pickup}
+    - {name: South, node: S_S, kind: pickup}
+    - {name: East 1, node: S_E0, kind: dropoff}
+    - {name: East 2, node: S_E1, kind: dropoff}
+    - {name: East 3, node: S_E2, kind: dropoff}
+    - {name: North, node: S_N, kind: dropoff}
+    - {name: Park 1, node: P1, kind: parking}
+    - {name: Park 2, node: P2, kind: parking}
+    - {name: Park 3, node: P3, kind: parking}
+    - {name: Park 4, node: P4, kind: parking}
+    - {name: Park 5, node: P5, kind: parking}
+    - {name: Park 6, node: P6, kind: parking}
+robot_models:
+  - name: Sim tug
+    footprint_length_m: 1.0
+    footprint_width_m: 0.6
+    max_speed_mps: 1.2
+    min_run_width_m: 0.9
+    payload_kg: 100
+    battery: {capacity_wh: 20000, idle_w: 25, drive_w: 180, charge_w: 600}
+robots:
+  - {count: 6, serial: 'XT{:02d}', model: Sim tug, nodes: [P1, P2, P3, P4, P5, P6]}
+missions:
+  - {generate: 960, every_s: 30, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}

@@ -54,6 +54,12 @@ pnpm lint                         # front ends (ESLint)
 
 The pre-push hook runs all three, plus a check for missing migrations, and blocks the push if any fail.
 
+The traffic acceptance runs (8 simulated hours each of `crossing_paths` and `narrow_corridor`, about 15 minutes) are skipped unless asked for. Give them their own test database so they can run beside the normal suite:
+
+```bash
+DB_NAME=fleet_soak FLEET_SOAK=1 python manage.py test apps.traffic.tests.test_scenarios --noinput
+```
+
 ## Layout
 
 | Folder | What |
@@ -94,9 +100,17 @@ A mission asks for a transport (a payload from a source station to a destination
 
 Intake (FMS-TRN-01) records every request, then queues it (201) or rejects it with a code and a reason (422): an unknown, inactive or wrong-kind station, the same station twice, different floors, nothing on the map, no robot able to do it or carry it, unreachable, a UV station in a UV-prohibited zone, or a time window that is wrong or cannot be met. `apps/mission/intake.py` lists the codes.
 
-fleetcore's dispatcher then, once a second: allocates queued missions to free robots (travel time, priority-weighted lateness and battery; greedy, then optimised within 2 s), sends each robot its VDA 5050 order, follows the mission through its lifecycle from what the robot reports, puts a mission back in the queue if its robot faults before loading, and parks robots left idle on a station. Every status change is in the append-only `mission_status_log`.
+fleetcore's dispatcher then, once a second: allocates queued missions to free robots (travel time, priority-weighted lateness and battery; greedy, then optimised within 2 s), hands each robot its route through traffic management, follows the mission through its lifecycle from what the robot reports, puts a mission back in the queue if its robot faults before loading, and parks robots left idle on a station. Every status change is in the append-only `mission_status_log`.
 
-You may cancel your own missions (`POST .../missions/<id>/cancel/` with a reason); with `operator.mission_control` (Fleet operator, Site admin) anyone's, and change priority (`.../priority/`). Cancelling a mission under way stops its robot. Until traffic management (S6) an order releases its whole path at once (CONVENTIONS decision 44).
+You may cancel your own missions (`POST .../missions/<id>/cancel/` with a reason); with `operator.mission_control` (Fleet operator, Site admin) anyone's, and change priority (`.../priority/`). Cancelling a mission under way stops its robot.
+
+## Traffic
+
+fleetcore keeps robots apart (`apps/traffic`, FMS spec 9). Five times a second each robot with a route reserves what is ahead of it: nodes (one robot each), edge directions (one robot each), and corridors, runs of edges too narrow to pass on (one robot, whichever way it goes). It holds at least 10 s of travel and ends where it may stop: never inside a corridor, on its mouth, or in a no-stopping zone. A robot's order releases only what it has reserved, the rest is sent as horizon, and VDA 5050 order updates release more as it is reserved. Corridors go by priority, then first come, first served.
+
+A robot that cannot reserve waits for whoever holds what it needs. When robots wait on each other in a loop for 2 s, that is a deadlock: the lowest-priority robot that can move goes to the nearest place out of the others' way (a passing place, the end of a spur, or back along its path), waits there for them to pass, and carries on. Each is recorded in `traffic_deadlock`; one unresolved for 60 s, or a robot kept waiting 10 minutes for any reason, is logged as an error for an operator. An idle robot in the way is asked to move aside. A robot whose link is lost keeps all it holds (FMS-TRF-07) until it is back or an operator releases it: `POST /api/traffic/robots/<id>/release/` with a reason, needing `operator.traffic` (Fleet operator, Site admin), only for an offline robot. `GET /api/traffic/reservations/` shows who holds what, the time windows and who waits for whom, mirrored by fleetcore to Redis. Corridor grants are kept in `traffic_lock`.
+
+Not yet: room exclusion round an irradiating UV robot (FMS-TRF-08), doors and lifts, and congestion-based routing (CONVENTIONS decision 55).
 
 ## Simulator
 
@@ -107,7 +121,11 @@ python manage.py run_sim --scenario twenty_robots --headless             # alone
 python manage.py run_sim --scenario twenty_robots --speed 20             # live, with pnpm dev running
 python manage.py run_sim --scenario faults_and_changes --seed 3 --duration 60
 python manage.py run_sim --scenario hundred_missions --duration 1800      # 100 transport missions, with pnpm dev running
+python manage.py run_sim --scenario crossing_paths --duration 1800        # traffic: crossings on a grid
+python manage.py run_sim --scenario narrow_corridor --duration 1800       # traffic: one corridor, both ways
 ```
+
+The simulator referees: every step it checks each pair of robots for outlines that overlap, and the result gives `collisions` (with a log of where and when) and `longest_hold_s`, the longest any robot was held up by another's body. A scenario can mark passing places with `passing:` on its floor.
 
 A scenario's `missions:` are asked of the FMS through intake during a live run, as an API client would; headless runs skip them. Live runs with the FMS in the loop are limited by the bridge: ten robots keep up at 10x, not at 20x. If live state falls more than 5 s behind, the dispatcher leaves those robots alone and logs a warning.
 
@@ -127,3 +145,4 @@ A live run first makes the scenario's site, floor, published map and robots (man
 | S3 Robots and bridge | Robots with maintenance and an append-only event log; VDA 5050 2.x messages checked with pydantic; `vdabridge` (MQTT to and from Redis); live state in Redis; `fleetcore` with the one-instance lock, heartbeat and watchdog (offline within 3 s); recorded sample messages; Robots page with live state |
 | S4 Simulator | Virtual VDA 5050 robots (kinematics, battery, docking, lamp and its interlocks, faults, change candidates); YAML scenarios; seeded, repeatable headless runs; live runs over MQTT faster than real time on a shared clock; `run_sim`, `/api/sim/` and the Simulator page |
 | S5 Missions and dispatch | Missions, tasks and an append-only status log; intake with 12 rejection reasons (FMS-TRN-01); the allocator (greedy, then optimised within 2 s); VDA 5050 orders; fleetcore's dispatcher (lifecycle, faults, cancelling, parking, simple UV); `/api/mission/`; mission workloads in scenarios; 100 missions on 10 virtual robots, in tests and live |
+| S6 Traffic | Reservations of nodes, edge directions and corridors with time windows; FIFO-with-priority corridor locks; release by horizon with VDA 5050 order updates; wait-for graph deadlock detection and resolution by passing place or backing off; nudging idle robots; lost-link holds and operator release (`operator.traffic`); Redis mirror and failover; `/api/traffic/`; simulator collision refereeing; crossing and corridor scenarios, 8 simulated hours each with no collisions |

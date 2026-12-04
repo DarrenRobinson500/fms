@@ -7,7 +7,8 @@ it
    maintenance loses a mission it has not loaded yet, which goes back to the queue (FMS-SCH-02); a loaded
    mission stays with it and goes on when it recovers;
 3. carries out cancellations asked for through the API (only fleetcore talks to robots);
-4. allocates queued missions to free robots (allocator.py) and sends each its order;
+4. allocates queued missions to free robots (allocator.py) and gives each its route, as a plan, to traffic
+   (apps.traffic.manager), which reserves the way ahead and releases the order to the robot a piece at a time;
 5. sends a robot that has stood idle on a station for IDLE_BEFORE_PARK_S to a free parking station, so it
    does not block the station (the minimum of FMS-SCH-06; S8 adds charging and demand-weighted parking).
 
@@ -18,8 +19,8 @@ reports arrive: fail to stop, not to continue (rule 2). Offline is not stale: an
 mission it has not loaded, as above. In the same spirit an order counts as not taken only when the robot
 has reported, more than ORDER_ACCEPT_TIMEOUT_S after it was sent, that it is running something else.
 
-It returns the messages to send, as (robot key, 'order' or 'instantActions', body); fleetcore queues them
-for the bridge. It works on plain live state, so tests can drive it from the simulator in-process.
+It returns the instant actions to send (lamp), as (robot key, 'instantActions', body); orders and their
+cancelling go through traffic. fleetcore queues both for the bridge. It works on plain live state, so tests can drive it from the simulator in-process.
 
 Simple UV (until dose planning): the robot drives to the station; there, with the robot online (so its
 heartbeat is current) and the station outside any UV-prohibited zone, the FMS asks for the lamp for the
@@ -27,15 +28,16 @@ mission's time (rule 1). The robot's own interlocks still decide; if its lamp go
 fails, recording the time it got (resuming the shortfall comes with dose maps)."""
 import logging
 from dataclasses import dataclass
-from datetime import datetime
 
 from django.db import transaction
 
 from apps.core import fleetlog
 from apps.map.models import MapCurrent
-from apps.robot.live import read_live, robot_key
+from apps.robot.live import LIVE_STALE_S, read_live, reported_at, robot_key
 from apps.robot.models import Robot
 from apps.site.models import Station
+
+from apps.traffic.manager import Plan, Traffic
 
 from . import allocator, orders, routing
 from .intake import HANDLING_S, needed_capabilities, transition
@@ -45,7 +47,6 @@ logger = logging.getLogger('fleet.dispatch')
 
 DISPATCH_EVERY_S = 1.0
 ORDER_ACCEPT_TIMEOUT_S = 15.0
-LIVE_STALE_S = 5.0             # live state older than this (by the robot's own timestamp) is not acted on
 LAMP_START_TIMEOUT_S = 10.0
 IDLE_BEFORE_PARK_S = 10.0
 EARLY_DISPATCH_S = 60.0        # a mission with an earliest pickup is dispatched this long before it
@@ -79,7 +80,8 @@ def emergency_reserve(in_service):
 
 class Dispatcher:
 
-    def __init__(self):
+    def __init__(self, traffic=None):
+        self.traffic = traffic if traffic is not None else Traffic()
         self.parking = {}      # robot id -> (node, order id)
         self.idle_since = {}   # robot id -> clock time it became free
         self.lamp = {}         # mission id -> (lamp asked for at, last sample time, lamp was on)
@@ -107,6 +109,8 @@ class Dispatcher:
                 self._follow(mission, view, now, out)
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
+        # A robot with a mission under way (unloading, irradiating) is not asked to move aside by traffic.
+        self.traffic.pinned = {views[pk].key for pk in busy if pk in views}
         self._cancel_queued_requests(now)
         self._allocate(views, busy, now, out)
         self._park(views, busy, now, out)
@@ -115,7 +119,7 @@ class Dispatcher:
     def _view(self, robot, live, current, now):
         key = robot_key(robot.manufacturer, robot.serial)
         state = live.get(key) or {}
-        view = RobotView(robot, key, state, reported_at=_timestamp(state.get('robot_time')))
+        view = RobotView(robot, key, state, reported_at=reported_at(state))
         if robot.status != Robot.Status.ACTIVE:
             view.problem = 'in maintenance'
         elif not state.get('online'):
@@ -179,22 +183,21 @@ class Dispatcher:
             at = _dt(now)
             ours = view.live.get('order_id') == mission.order_id and bool(mission.order_id)
             if mission.cancel_requested:
-                if ours and view.live.get('online'):
-                    out.append((view.key, 'instantActions', orders.instant(
-                        orders.action('cancelOrder', f'm{mission.pk}-cancel', 'NONE'))))
+                self.traffic.cancel(view.key, now, mission.order_id)
                 if mission.status == Status.IRRADIATING and view.live.get('online'):
                     out.append((view.key, 'instantActions', orders.instant(
                         orders.action('stopIrradiation', f'm{mission.pk}-uv-stop', 'NONE'))))
                 self._end(mission, Status.CANCELLED, at, 'cancelled at the operator\'s request')
                 return
             if view.problem:
-                self._robot_trouble(mission, view, at, ours, out)
+                self._robot_trouble(mission, view, now, at)
                 return
             if not ours:
                 # Judged on what the robot said after the order had time to arrive, not on time since sending.
                 reported = view.reported_at if view.reported_at is not None else now
                 if mission.order_sent_at and reported - mission.order_sent_at.timestamp() > ORDER_ACCEPT_TIMEOUT_S:
                     errors = ', '.join(e.get('description') or e['type'] for e in view.live.get('errors') or [])
+                    self.traffic.cancel(view.key, now, mission.order_id)
                     self._requeue(mission, at, f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else ''))
                 return
             if mission.kind == Mission.Kind.TRANSPORT:
@@ -269,15 +272,13 @@ class Dispatcher:
                     return self._end(mission, Status.FAILED, at, f'{view.robot.name} did not turn its lamp on')
             mission.save()
 
-    def _robot_trouble(self, mission, view, at, ours, out):
+    def _robot_trouble(self, mission, view, now, at):
         if mission.status in LOADED_OR_LATER or mission.status == Status.IRRADIATING:
             if view.robot.status != Robot.Status.ACTIVE:
                 self._end(mission, Status.FAILED, at, f'{view.robot.name} was taken out of service with the '
                                                       f'mission under way')
             return   # it stays with its robot, which goes on when it recovers
-        if ours and view.live.get('online'):
-            out.append((view.key, 'instantActions', orders.instant(
-                orders.action('cancelOrder', f'm{mission.pk}-cancel', 'NONE'))))
+        self.traffic.cancel(view.key, now, mission.order_id)   # sent when the robot can hear it
         self._requeue(mission, at, f'{view.robot.name}: {view.problem}')
 
     def _requeue(self, mission, at, reason):
@@ -319,7 +320,7 @@ class Dispatcher:
 
     def _allocate(self, views, busy, now, out):
         free = [v for v in views.values() if not v.problem and not v.stale and v.robot.pk not in busy
-                and v.order_done]
+                and v.order_done and not self.traffic.busy(v.key)]
         if not free:
             self.last_allocation = None
             return
@@ -368,16 +369,17 @@ class Dispatcher:
             if mission.status != Status.QUEUED or mission.cancel_requested:
                 return
             order_id = f'm{mission.pk}-{int(now * 1000)}'
+            avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node}
             if mission.kind == Mission.Kind.TRANSPORT:
                 src, dst = r.station_node[mission.source_id], r.station_node[mission.destination_id]
-                first, second = r.path(view.node, src), r.path(src, dst)
+                first, second = r.path(view.node, src, avoid), r.path(src, dst, avoid)
                 path = first + second[1:]
-                body = orders.order(r, path, order_id, {
-                    len(first) - 1: [orders.action('pick', orders.pick_id(mission))],
-                    len(path) - 1: [orders.action('drop', orders.drop_id(mission))]})
+                plan = Plan(order_id, path, {len(first) - 1: [orders.action('pick', orders.pick_id(mission))],
+                                             len(path) - 1: [orders.action('drop', orders.drop_id(mission))]},
+                            priority=mission.priority)
             else:
-                path = r.path(view.node, r.station_node[mission.destination_id])
-                body = orders.order(r, path, order_id)
+                path = r.path(view.node, r.station_node[mission.destination_id], avoid)
+                plan = Plan(order_id, path, priority=mission.priority)
             at = _dt(now)
             mission.robot = view.robot
             transition(mission, Status.ASSIGNED, at=at, reason=f'{view.robot.name}, done in about {eta_s:.0f} s ({method})')
@@ -389,7 +391,7 @@ class Dispatcher:
             self._tasks(mission, 1, None, at)
         self.parking.pop(view.robot.pk, None)
         self.idle_since.pop(view.robot.pk, None)
-        out.append((view.key, 'order', body))
+        self.traffic.start(view.key, plan, now)
         fleetlog.log(logger, logging.INFO, 'mission assigned', robot=view.key, mission=mission.pk,
                      eta_s=round(eta_s, 1), method=method)
 
@@ -398,7 +400,7 @@ class Dispatcher:
     def _park(self, views, busy, now, out):
         for view in views.values():
             pk = view.robot.pk
-            if view.problem or view.stale or pk in busy or not view.order_done:
+            if view.problem or view.stale or pk in busy or not view.order_done or self.traffic.busy(view.key):
                 self.idle_since.pop(pk, None)
                 continue
             trip = self.parking.get(pk)
@@ -419,7 +421,9 @@ class Dispatcher:
                 continue
             node = options[0][1]
             order_id = f'park-{pk}-{int(now * 1000)}'
-            out.append((view.key, 'order', orders.order(view.routes, view.routes.path(view.node, node), order_id)))
+            avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node, node}
+            self.traffic.start(view.key, Plan(order_id, view.routes.path(view.node, node, avoid), priority='park',
+                                              kind='park'), now)
             self.parking[pk] = (node, order_id)
             self.idle_since.pop(pk, None)
             fleetlog.log(logger, logging.INFO, 'sent to park', robot=view.key, node=node)
@@ -432,16 +436,6 @@ class Dispatcher:
                                      is_active=True).values_list('pk', flat=True)
         self._spaces[floor] = {view.routes.station_node[i] for i in ids if i in view.routes.station_node}
         return self._spaces[floor]
-
-
-def _timestamp(text):
-    """A VDA 5050 timestamp ('2026-12-04T02:52:29.111Z') as clock seconds, or None."""
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp()
-    except ValueError:
-        return None
 
 
 def _dt(ts):

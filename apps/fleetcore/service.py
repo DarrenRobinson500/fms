@@ -8,11 +8,16 @@ and runs the watchdog; S5 adds dispatch (apps.mission.dispatcher), and traffic (
   Robots treat a 3 s gap as stop and lamp off (ICD), so a dead fleetcore stops the fleet.
 - Watchdog (rule 3, FMS-TRF-07). Ten times a (clock) second: a robot online but silent for FLEET_OFFLINE_AFTER_S is
   marked offline, with a robot_event. Its reservations are held (traffic, S6).
-- Dispatch (S5). Once a clock second the dispatcher follows missions, allocates queued ones to free robots
-  and queues their orders for the bridge.
+- Dispatch (S5). Once a clock second the dispatcher follows missions and allocates queued ones to free
+  robots, giving each its route as a plan to traffic.
+- Traffic (S6). Five times a clock second traffic reserves the way ahead of each robot and releases its order
+  a piece at a time (apps.traffic.manager). Its reservations are mirrored to Redis (fleet:traffic) for the
+  screens, and taken over from there by the next active instance; operators' requests to release an offline
+  robot's reservations arrive through Redis too (fleet:traffic:release).
 - Fail to stop (rule 2). An unhandled error in a tick halts dispatch (no new orders) and is shown on
   /health/; heartbeat and watchdog go on, so robots finish what they were released and stop."""
 import asyncio
+import json
 import logging
 import os
 import socket
@@ -25,7 +30,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import FLEETCORE, LiveStore
+from apps.robot.live import FLEETCORE, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -86,9 +91,20 @@ class Fleetcore:
         self._registry_at = 0.0
         self._heartbeat_at = 0.0
         self._dispatch_at = 0.0
-        from apps.mission.dispatcher import Dispatcher
-        self.dispatcher = Dispatcher()
+        self._traffic_at = 0.0
+        self.traffic = self.dispatcher = None
         self.halted = None
+
+    async def activate(self):
+        """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
+        instance mirrored (rule 5: they were its, and are now this one's)."""
+        from apps.mission.dispatcher import Dispatcher
+        from apps.traffic.manager import Traffic
+        self.traffic = Traffic()
+        self.dispatcher = Dispatcher(self.traffic)
+        raw = await self.store.r.get(TRAFFIC)
+        if raw:
+            await self.db.run(self.traffic.restore, json.loads(raw))
 
     async def refresh_registry(self, force=False):
         if force or not 0 <= self.clock() - self._registry_at < REGISTRY_REFRESH_S:
@@ -138,15 +154,26 @@ class Fleetcore:
         await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})  # wall: for /health/
 
     async def release_work(self):
-        """Dispatch (S5), and traffic (S6), release orders here, unless halted."""
+        """Dispatch (S5) and traffic (S6) release orders here, unless halted."""
         from apps.mission.dispatcher import DISPATCH_EVERY_S
-        if self.halted:
+        from apps.traffic.manager import TRAFFIC_EVERY_S
+        if self.halted or self.traffic is None:
             return
         now = self.clock()
-        if 0 <= now - self._dispatch_at < DISPATCH_EVERY_S:
-            return
-        self._dispatch_at = now
-        for key, kind, body in await self.db.run(self.dispatcher.step, now):
+        messages = []
+        if not 0 <= now - self._dispatch_at < DISPATCH_EVERY_S:
+            self._dispatch_at = now
+            messages += await self.db.run(self.dispatcher.step, now)
+        if not 0 <= now - self._traffic_at < TRAFFIC_EVERY_S:
+            self._traffic_at = now
+            for key in await self.store.r.spop(TRAFFIC_RELEASE, 100) or []:
+                await self.db.run(self.traffic.release, key, now)
+            messages += await self.db.run(self.traffic.step, now)
+            if self.traffic.changed:
+                self.traffic.changed = False
+                snapshot = await self.db.run(self.traffic.snapshot, now)
+                await self.store.r.set(TRAFFIC, json.dumps(snapshot))
+        for key, kind, body in messages:
             await self.store.send(key, kind, body, created=now)
 
 
@@ -173,6 +200,7 @@ async def run(stop=None, on_active=None):
                                                         'tick_at': time.time()})
             await redis_client.hdel(FLEETCORE, 'halted')
             await core.refresh_registry(force=True)
+            await core.activate()
             if on_active:
                 on_active()
             checked = time.time()

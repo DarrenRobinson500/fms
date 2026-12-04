@@ -63,6 +63,7 @@ def live_fields(message):
             errors=[{'type': e.errorType, 'level': e.errorLevel.value, 'description': e.errorDescription}
                     for e in message.errors],
             order_id=message.orderId, order_update_id=message.orderUpdateId, last_node_id=message.lastNodeId,
+            last_node_seq=message.lastNodeSequenceId,
             # What the dispatcher follows an order by (S5): nodes still to reach, and each action's status.
             nodes_left=len(message.nodeStates),
             actions={a.actionId: a.actionStatus.value for a in message.actionStates

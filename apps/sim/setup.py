@@ -62,7 +62,9 @@ def render_grid(spec):
 
 def _graph_document(spec, top_speed):
     stations = {s.node: s for s in spec.stations}
-    nodes = [{'key': key, 'x_m': x, 'y_m': y, 'kind': 'station' if key in stations else 'waypoint',
+    passing = set(spec.passing)
+    nodes = [{'key': key, 'x_m': x, 'y_m': y,
+              'kind': 'station' if key in stations else 'passing' if key in passing else 'waypoint',
               'station': stations[key].name if key in stations else None}
              for key, (x, y) in sorted(spec.nodes.items())]
     edges = []

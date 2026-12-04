@@ -8,14 +8,22 @@ for byte; trace_sha256 hashes every message the robots send, which is how a test
 The engine does no I/O. runner.py carries its messages: straight back into it (headless, where the runner
 also plays the FMS's heartbeat) or over MQTT to the real bridge (live).
 
+The engine is also the referee: each step it checks every pair of robots for outlines that overlap (a
+collision, which traffic management must prevent, S6), and it keeps how long any robot was held up behind
+another by its own obstacle sensing.
+
 Scripted orders, faults and obstacles are the scenario's director acting on the world, not the FMS: they go
 straight to the robot, as a person standing by it would. The FMS sends its own orders from S5.
 """
 import hashlib
 import json
+import math
 import random
 from collections import Counter
 from datetime import datetime, timezone
+
+from shapely.affinity import rotate, translate
+from shapely.geometry import box
 
 from apps.bridge.vda5050 import vda_time
 
@@ -70,6 +78,10 @@ class Simulation:
         self.trace = hashlib.sha256()
         self.counts = Counter()
         self.orders_sent = 0
+        self.collisions = []          # {at, robots, x, y}: each time two robots' outlines come to overlap
+        self._touching = set()
+        self._held_since = {}         # serial -> when another robot began to hold it up
+        self.longest_hold = (0.0, None)
 
     @property
     def now(self):
@@ -150,6 +162,7 @@ class Simulation:
                     robot.receive(kind, body, now)
         for robot in robots:
             robot.step(DT, now, robots)
+        self._referee(robots, now)
         out = []
         for serial, robot in self.robots.items():
             for kind, body in robot.outbound(now):
@@ -159,9 +172,40 @@ class Simulation:
                 out.append((serial, kind, body))
         return out
 
+    def _referee(self, robots, now):
+        for i, a in enumerate(robots):
+            for b in robots[i + 1:]:
+                pair = (a.serial, b.serial)
+                reach = (math.hypot(a.model.footprint_length_m, a.model.footprint_width_m)
+                         + math.hypot(b.model.footprint_length_m, b.model.footprint_width_m)) / 2
+                touching = (abs(a.x - b.x) <= reach and abs(a.y - b.y) <= reach
+                            and _outline(a).intersection(_outline(b)).area > 1e-4)
+                if touching and pair not in self._touching:
+                    self.collisions.append({'at_s': round(self.elapsed, 2), 'robots': list(pair),
+                                            'x': round((a.x + b.x) / 2, 2), 'y': round((a.y + b.y) / 2, 2)})
+                    self._touching.add(pair)
+                elif not touching:
+                    self._touching.discard(pair)
+        for robot in robots:
+            if (robot.blocked_by or '').startswith('robot '):
+                since = self._held_since.setdefault(robot.serial, now)
+                if now - since > self.longest_hold[0]:
+                    self.longest_hold = (now - since, robot.serial)
+            else:
+                self._held_since.pop(robot.serial, None)
+
     def stats(self):
         return {'sim_seconds': round(self.elapsed, 3), 'robots': len(self.robots),
-                'messages': dict(sorted(self.counts.items())), 'trace_sha256': self.trace.hexdigest()}
+                'messages': dict(sorted(self.counts.items())), 'trace_sha256': self.trace.hexdigest(),
+                'collisions': len(self.collisions), 'collision_log': self.collisions[:20],
+                'longest_hold_s': round(self.longest_hold[0], 1), 'longest_hold_robot': self.longest_hold[1]}
+
+
+def _outline(robot):
+    """The robot's footprint where it stands: a rectangle on its heading."""
+    half_l, half_w = robot.model.footprint_length_m / 2, robot.model.footprint_width_m / 2
+    shape = rotate(box(-half_l, -half_w, half_l, half_w), robot.theta, origin=(0, 0), use_radians=True)
+    return translate(shape, robot.x, robot.y)
 
 
 def run_headless(scenario, seed=None, duration_s=None, on_messages=None):
