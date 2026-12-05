@@ -139,9 +139,9 @@ Blue logs plain text. The FMS keeps `logging.getLogger(__name__)` and adds one J
 - Builds into `staticfiles/<name>/`. Django serves the SPA's `index.html` and WhiteNoise serves the assets, as blue.
 - New in S7: `react-konva` (and its peer `konva`) for the live map only.
 
-### Git and merge requests
+### Git
 
-- GitLab, `main` protected, one branch per slice named `<who>/s<n>-<what>` (for example `darren/s2-map-service`), merged by squash through a merge request.
+- GitHub. Work is committed straight to `main` (decision 101); slices S1 to S9 were branches named `<who>/s<n>-<what>`, merged through pull requests.
 - Migrations: one set per slice, committed with it, never edited once on `main`.
 - `.githooks/pre-push` as blue: Django tests, front-end tests, lint. Activated with `git config core.hooksPath .githooks`.
 - Commit messages say what the change does for a person, as blue's do.
@@ -256,6 +256,7 @@ Darren's rule (4 December 2026): where the build spec and blue differ, follow bl
 | 98 | Site files | A site (floors, stations, each floor's current route graph) exports as one YAML file. An import is a plan (the whole import done and rolled back, so the plan is exactly what applying would do) then an apply that makes those changes only if the result still matches the plan (a token), all or nothing, audited with the reason `site file`. It adds and updates matched by name; it never deletes (what the file leaves out is listed as kept), never publishes a map (a changed route graph becomes a draft from the current version, to check and publish on the Maps page) and never touches robots. Simulator sites are refused (they change through their scenario). Importing needs `site.sites`, the whole of the site, and `site.maps` for a route graph that changes; a new site only for someone who works everywhere | Step 4 of the agreed plan, within its limits: no map publishing, no deletions, no robots |
 | 99 | Draft and published versions of scenarios, floors and robot models | Site-made scenarios, floors and robot models have numbered versions (`ScenarioVersion.status`): at most one draft, which carries the next number, can be edited and can be used (run, and named by draft scenarios), and published versions, which never change (the model refuses, and a Postgres trigger). Typing into a published version starts the next draft; a draft can be discarded (audited) and its number goes to the next. Saves carry the draft's sha256 as last loaded, so one over someone else's is refused (409). A draft scenario uses the drafts of the parts it names, where they have one; publishing a scenario stores the whole world with its parts' latest published versions (`ScenarioVersion.world`, `.parts`) and is refused while a part it names is only a draft, so a published scenario always runs the same. A run asks for `version` (a number or `draft`; by default the latest published, else the draft), stores its world as before, and is marked `on_draft` if anything in it was a draft. The library counts as published. Supersedes the parts of 90 and 93 that said only what is published is used and that runs follow the latest published parts. Real floors' maps keep their own versions (`MapVersion`); the FMS's robot models are not versioned | Darren asked for draft (edit and use) and published (no edit, use), and chose that a published scenario keep the parts it was published with |
 | 100 | Everyone sees the simulator's floors | Scope (decision 87) limits real sites only: the floors of a site the simulator made (`Site.is_simulated`) are in everyone's scope, and new floors on it too (`apps/site/scope.py`). Each scenario's first run makes a new simulator site, which no one's scope would otherwise include, so the Scenarios page's Run opened the operator map on another floor | Darren chose this over adding the new site to the scope of whoever ran it |
+| 101 | Commit to main | Work is committed and pushed straight to `main`: no branch per slice, no merge request. The pre-push hook (Django tests, front-end tests, lint, missing migrations) is the gate, and only work that passes is committed. A slice's commit is titled `S10: telemetry`. The slice branches up to S9 were merged and deleted (S9 was PR #11, 6 December 2026). Go back to blue's branches when `main` deploys (blue: merging is deploying) or a second person works on the FMS | Darren decided: one developer, and branches added steps and left `main` behind |
 
 ### Deviations from blue, in one table
 
@@ -273,6 +274,7 @@ Darren's rule (4 December 2026): where the build spec and blue differ, follow bl
 | Geometry (S2) | None | GeoJSON in JSONB, Shapely, NetworkX, NumPy |
 | Hosting | AWS only | On-site server pair for the live fleet; AWS for simulation, backups and analytics |
 | Users | Staff, advisers, customers, APRA; MFA | Staff only; MFA can be copied later |
+| Source control | Branch per piece of work, merge request into `main`, squash merge | Commit straight to `main`, the pre-push hook as the gate (decision 101) |
 
 ## 5. S0: what was built
 
