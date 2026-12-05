@@ -96,6 +96,11 @@ class VirtualRobot:
         self.dirty = True
         self.errors_extra = []
         self.candidates_reported = {}
+        # Ground truth (S10): what really happened, from the simulator's own physics rather than from what the
+        # FMS was told, so the FMS's KPIs can be checked against it. drops: [(sim time, actionId)] as each
+        # drop action finished; faults: how many times a FATAL error began.
+        self.truth = {'distance_m': 0.0, 'charging_s': 0.0, 'fatal_s': 0.0, 'faults': 0, 'drops': []}
+        self._was_fatal = False
 
     # Inbound.
 
@@ -273,8 +278,19 @@ class VirtualRobot:
             self.lamp_requested, self.lamp_until = False, None
         self._update_lamp(now)
         self._run_actions(now)
+        x, y = self.x, self.y   # after docking's small correction, which is not driving
         self._move(dt, now, others)
         self._battery(dt)
+        truth = self.truth
+        truth['distance_m'] += math.hypot(self.x - x, self.y - y)
+        if self.charging:
+            truth['charging_s'] += dt
+        fatal = bool(self.fatal_errors())
+        if fatal:
+            truth['fatal_s'] += dt
+            if not self._was_fatal:
+                truth['faults'] += 1
+        self._was_fatal = fatal
 
     def _update_lamp(self, now):
         safe = (self.heartbeat_ok(now) and 'person' not in self.faults and 'lamp_failure' not in self.faults
@@ -297,6 +313,8 @@ class VirtualRobot:
                     error = self.rng.gauss(0, self.model.docking_precision_m / 2)
                     self.x += error * math.cos(self.theta)
                     self.y += error * math.sin(self.theta)
+                if action['actionType'] == 'drop':
+                    self.truth['drops'].append((ends, action['actionId']))
                 self._action_state(action['actionId'], action['actionType'], 'FINISHED')
             return
         while self.pending and not self.must_stop_now():

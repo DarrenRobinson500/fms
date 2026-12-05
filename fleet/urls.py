@@ -62,6 +62,7 @@ urlpatterns = [
     path('api/traffic/', include('apps.traffic.urls')),
     path('api/fleet/', include('apps.fleet.urls')),
     path('api/sim/', include('apps.sim.urls')),
+    path('api/telemetry/', include('apps.telemetry.urls')),
     re_path(r'^auth/.*$', _spa_view('auth')),
     re_path(r'^operator/.*$', _spa_view('operator')),
     re_path(r'^coreadmin/.*$', _spa_view('coreadmin')),

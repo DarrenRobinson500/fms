@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote_plus as _qp
 
+from celery.schedules import crontab
 from decouple import config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -42,6 +43,7 @@ INSTALLED_APPS = [
     'apps.traffic',
     'apps.fleet',
     'apps.sim',
+    'apps.telemetry',
     'django_celery_beat',
     'django_celery_results',
 ]
@@ -106,8 +108,14 @@ CELERY_BROKER_URL = 'sqla+postgresql+psycopg://{u}:{p}@{h}:{port}/{n}'.format(
 )
 CELERY_RESULT_BACKEND = 'django-db'
 CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
-# Each entry says why it runs when it does (blue's convention). Filled in from S2.
-CELERY_BEAT_SCHEDULE = {}
+# Each entry says why it runs when it does (blue's convention). Times are the server's (TIME_ZONE).
+CELERY_TIMEZONE = 'Australia/Sydney'
+CELERY_BEAT_SCHEDULE = {
+    # Just after midnight, so yesterday is complete; the map staleness KPIs are measured as the day ends.
+    'telemetry-kpis-nightly': {'task': 'telemetry.kpis_nightly', 'schedule': crontab(hour=0, minute=15)},
+    # After the KPIs, so the export carries yesterday's; well before the morning, when people read Snowflake.
+    'telemetry-export-nightly': {'task': 'telemetry.export_nightly', 'schedule': crontab(hour=0, minute=45)},
+}
 
 if 'test' in sys.argv:
     # The test runner only redirects Django's connection to test_<name>; the broker would still enqueue
@@ -177,6 +185,16 @@ STORAGES = {
 }
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Snowflake (S10): where the nightly export is loaded. Without an account the export's files are written and
+# nothing is loaded (apps.telemetry.snowflake). Secrets from the environment only.
+SNOWFLAKE_ACCOUNT = config('SNOWFLAKE_ACCOUNT', default='')
+SNOWFLAKE_USER = config('SNOWFLAKE_USER', default='')
+SNOWFLAKE_PASSWORD = config('SNOWFLAKE_PASSWORD', default='')
+SNOWFLAKE_WAREHOUSE = config('SNOWFLAKE_WAREHOUSE', default='')
+SNOWFLAKE_DATABASE = config('SNOWFLAKE_DATABASE', default='')
+SNOWFLAKE_SCHEMA = config('SNOWFLAKE_SCHEMA', default='')
+SNOWFLAKE_ROLE = config('SNOWFLAKE_ROLE', default='')
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

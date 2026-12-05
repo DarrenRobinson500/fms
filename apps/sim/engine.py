@@ -204,6 +204,12 @@ class Simulation:
                 'collisions': len(self.collisions), 'collision_log': self.collisions[:20],
                 'longest_hold_s': round(self.longest_hold[0], 1), 'longest_hold_robot': self.longest_hold[1]}
 
+    def truth(self):
+        """Each robot's ground truth (apps.sim.agent): {serial: {distance_m, charging_s, fatal_s, faults, drops}},
+        with the time simulated, to check the FMS's KPIs against (S10)."""
+        return {'sim_seconds': round(self.elapsed, 3),
+                'robots': {serial: {**r.truth, 'drops': list(r.truth['drops'])} for serial, r in self.robots.items()}}
+
 
 def _outline(robot):
     """The robot's footprint where it stands: a rectangle on its heading."""

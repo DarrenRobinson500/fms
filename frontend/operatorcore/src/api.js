@@ -2,6 +2,12 @@ import { apiFetch, getToken, request } from '../../shared/auth'
 
 const post = (path, payload) => request(path, { method: 'POST', body: JSON.stringify(payload ?? {}) })
 
+// Telemetry (S10): daily KPIs per floor, the event log, the nightly exports.
+export const getKpis = (floor, from, to) => request(`/api/telemetry/kpis/?floor=${floor}&from=${from}&to=${to}`)
+export const computeKpis = (floor, date) => post('/api/telemetry/kpis/compute/', { floor, date })
+export const getEvents = (query = '') => request(`/api/telemetry/events/${query}`)
+export const getExports = () => request('/api/telemetry/exports/')
+
 // Floors and their maps (read from the site and map APIs).
 export const getFloors = () => request('/api/site/floors/')
 export const getCurrentMap = (floorId) => request(`/api/map/floors/${floorId}/current/`)

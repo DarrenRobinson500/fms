@@ -3,11 +3,14 @@ Redis, so a whole day of missions runs in seconds and repeats exactly.
 
 Each simulated second the harness plays fleetcore: it sends every robot fmsHeartbeat and runs the real
 dispatcher, and five times a second real traffic management, on live state built, as the bridge builds it, from the robots' own messages (decoded and checked
-by the bridge's code). The scenario's missions go through the real intake at their times."""
+by the bridge's code). The scenario's missions go through the real intake at their times. With record_events,
+robot_event is written as the bridge writes it (apps.robot.events.after_state), for the KPIs (S10)."""
 import hashlib
 import json
 import re
 from datetime import datetime, timezone
+
+from django.conf import settings
 
 from apps.bridge.bridge import live_fields
 from apps.bridge.messages import decode, topic_for
@@ -15,7 +18,9 @@ from apps.mission import routing
 from apps.mission.dispatcher import DISPATCH_EVERY_S, Dispatcher
 from apps.mission.intake import Request, submit
 from apps.mission.models import Mission
+from apps.robot import events
 from apps.robot.live import robot_key
+from apps.robot.models import RobotEvent
 from apps.sim.engine import DT, EPOCH, MANUFACTURER, Simulation
 from apps.sim.setup import prepare
 from apps.traffic import graph
@@ -28,7 +33,7 @@ MISSION_ID = re.compile(r'\bm(\d+)-')
 
 class FleetHarness:
 
-    def __init__(self, scenario, seed=None):
+    def __init__(self, scenario, seed=None, record_events=False):
         routing.forget()
         graph.forget()
         self.version, self.robots = prepare(scenario)
@@ -52,6 +57,9 @@ class FleetHarness:
         self.stopped = set()   # robot keys under a fleet stop, as fleetcore keeps them
         # Each robot's lowest battery (%), from the simulator's own energy, not from what the FMS was told.
         self.lowest = {serial: 100.0 for serial in self.sim.robots}
+        self.record_events = record_events
+        self._last_snapshot = {}
+        self._offline = set()
 
     @property
     def now(self):
@@ -87,6 +95,8 @@ class FleetHarness:
                     pct = 100 * robot.energy_wh / robot.model.battery.capacity_wh
                     if pct < self.lowest[serial]:
                         self.lowest[serial] = pct
+                if self.record_events:
+                    self._watchdog()
                 if self.sim.tick % round(DISPATCH_EVERY_S / DT) == 0:
                     reports, self.reports = self.reports, []
                     self._send(self.dispatcher.step(self.now, self.live_view(), reports))
@@ -103,10 +113,40 @@ class FleetHarness:
                 if kind == 'mapChanges':   # as the bridge queues them for fleetcore
                     self.reports.extend((key, c.model_dump(mode='json')) for c in message.candidates)
                     continue
+                came_online = self.now - self.seen.get(key, -1e9) > OFFLINE_AFTER_S
                 self.seen[key] = self.now
                 if not self.bridge_behind:
+                    previous = dict(self.live.get(key, {}))
                     self.live.setdefault(key, {}).update(live_fields(message))
+                    if self.record_events:
+                        self._record(serial, key, kind, came_online, previous)
         return False
+
+    def _watchdog(self):
+        """fleetcore's watchdog: a robot silent for longer than OFFLINE_AFTER_S goes offline, once."""
+        for serial in self.sim.robots:
+            key = robot_key(MANUFACTURER, serial)
+            heard = self.seen.get(key)
+            if heard is not None and key not in self._offline and self.now - heard > OFFLINE_AFTER_S:
+                self._offline.add(key)
+                events.record(self.robots[serial].pk, RobotEvent.Kind.OFFLINE,
+                              {'reason': 'watchdog', 'silent_for_s': round(self.now - heard, 2)},
+                              datetime.fromtimestamp(self.now, timezone.utc))
+
+    def _record(self, serial, key, kind, came_online, previous):
+        robot_id = self.robots[serial].pk
+        at = datetime.fromtimestamp(self.now, timezone.utc)
+        if came_online or key in self._offline:
+            self._offline.discard(key)
+            events.record(robot_id, RobotEvent.Kind.ONLINE, {'by': kind}, at)
+        if kind != 'state':
+            return
+        current = self.live[key]
+        for event_kind, payload in events.after_state(previous, current, self._last_snapshot.get(key, -1e9),
+                                                      self.now, settings.FLEET_SNAPSHOT_EVERY_S):
+            if event_kind == RobotEvent.Kind.STATE:
+                self._last_snapshot[key] = self.now
+            events.record(robot_id, event_kind, payload, at)
 
     def fleet_stop(self):
         """A fleet stop, as the API sends it (apps.fleet.stop) and fleetcore then holds it."""

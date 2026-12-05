@@ -19,3 +19,4 @@ pydantic>=2.9,<3
 aiomqtt>=2.3,<3
 redis>=5.2,<7
 cryptography>=44,<52
+snowflake-connector-python>=5.2,<6

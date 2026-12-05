@@ -38,11 +38,6 @@ OUTBOUND_MAX_AGE_S = 2.0
 REGISTRY_REFRESH_S = 10.0
 ALIVE_EVERY_S = 2.0          # wall seconds: how often the bridge tells the overview page it is up
 
-# A change in any of these is worth a snapshot in robot_event.
-SIGNIFICANT = ('operating_mode', 'driving', 'paused', 'charging', 'e_stop', 'field_violation', 'errors',
-               'order_id', 'last_node_id', 'position_initialized', 'map_id', 'connection', 'lamp_on')
-
-
 def _pose(position, velocity):
     fields = {}
     if position is not None:
@@ -158,18 +153,16 @@ class Bridge:
         return 'ok'
 
     async def _after_state(self, robot, key, previous, current):
-        new_errors = [e for e in current['errors'] if e not in (previous.get('errors') or [])]
-        if new_errors:
-            await self._event(robot, RobotEvent.Kind.ERROR, {'errors': new_errors})
-            for e in new_errors:
-                fleetlog.log(logger, logging.WARNING, 'robot reported an error', robot=key, error=e['type'], level=e['level'])
-        changed = [f for f in SIGNIFICANT if previous.get(f) != current.get(f)]
-        due = self.clock() - self._last_snapshot.get(key, 0) >= settings.FLEET_SNAPSHOT_EVERY_S
-        if changed or due:
-            self._last_snapshot[key] = self.clock()
-            snapshot = {k: v for k, v in current.items() if k != 'received_at'}
-            snapshot['changed'] = changed if previous else []
-            await self._event(robot, RobotEvent.Kind.STATE, snapshot)
+        now = self.clock()
+        for kind, payload in events.after_state(previous, current, self._last_snapshot.get(key, 0), now,
+                                                settings.FLEET_SNAPSHOT_EVERY_S):
+            if kind == RobotEvent.Kind.STATE:
+                self._last_snapshot[key] = now
+            else:
+                for e in payload['errors']:
+                    fleetlog.log(logger, logging.WARNING, 'robot reported an error', robot=key, error=e['type'],
+                                 level=e['level'])
+            await self._event(robot, kind, payload)
 
     async def _refused(self, exc):
         key = robot_key(exc.manufacturer, exc.serial) if exc.manufacturer and exc.serial else None

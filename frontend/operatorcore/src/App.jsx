@@ -6,11 +6,14 @@ import { getFloors } from './api'
 import { StopBanner, StopButton, useFleetStatus } from './components/FleetStop'
 import { PauseBanner, PauseButton, usePause } from './components/TestPause'
 import AlertsPage from './pages/AlertsPage'
+import EventsPage from './pages/EventsPage'
+import KpisPage from './pages/KpisPage'
 import MapPage, { FLOOR_KEY } from './pages/MapPage'
 import MissionsPage from './pages/MissionsPage'
 import RobotsPage from './pages/RobotsPage'
 
-// The operator screen (S7): the live map, missions, robots and alerts; the fleet stop on every page.
+// The operator screen (S7): the live map, missions, robots and alerts; the fleet stop on every page. S10 adds
+// the daily KPIs and the event log.
 const navCls = ({ isActive }) => `text-sm ${isActive ? 'text-primary font-medium' : 'text-muted hover:text-primary'}`
 
 function Operator({ user }) {
@@ -49,6 +52,8 @@ function Operator({ user }) {
       <NavLink to="/alerts" className={navCls}>
         <span className={status.alerts_critical ? 'text-danger font-medium' : ''}>{alertsLabel}</span>
       </NavLink>
+      <NavLink to="/events" className={navCls}>Events</NavLink>
+      <NavLink to="/kpis" className={navCls}>KPIs</NavLink>
       {can(user, 'site.simulations') && <PauseButton pause={pause} onChange={setPause} />}
       {canStop && <StopButton onStopped={reloadStatus} />}
     </nav>
@@ -65,6 +70,8 @@ function Operator({ user }) {
           canCancelAll={can(user, 'operator.mission_control')} />} />
         <Route path="/robots" element={<RobotsPage status={status} canResume={canResume} onChange={reloadStatus} />} />
         <Route path="/alerts" element={<AlertsPage onChange={reloadStatus} />} />
+        <Route path="/events" element={<EventsPage floors={floors} floorId={floorId} onFloor={chooseFloor} />} />
+        <Route path="/kpis" element={<KpisPage floors={floors} floorId={floorId} onFloor={chooseFloor} />} />
         <Route path="*" element={<Navigate to="/map" replace />} />
       </Routes>
     </AppShell>

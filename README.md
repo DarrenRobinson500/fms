@@ -133,16 +133,29 @@ Not yet: battery health, swap stations and quick charging (CONVENTIONS decision 
 
 ## Operator screen
 
-The operator app (`frontend/operatorcore`, `/operator/`) has four pages, with a red **Stop fleet** button on every one:
+The operator app (`frontend/operatorcore`, `/operator/`) has six pages, with a red **Stop fleet** button on every one:
 
 - **Map**: one floor at a time (the Simulator page says which floor each run is on), live over the WebSocket `/ws/fleet/<floor_id>/?token=<token>`. The grid, zones, route graph and stations; each robot drawn to size on its heading, in its own colour (shown beside its name in the list; hover for the name); its route ahead (solid where released, dashed for the horizon) and what it has reserved. Beside it the floor's robots (state, battery, mission and where it goes, whom each is waiting for), its active missions (where each goes, status, robot, or waiting for one) and the open alerts.
 - **Missions**: active or ended missions on the floor; ask for a transport or a UV clean; cancel with a reason.
 - **Robots**: every robot's live state; resume one after a fleet stop.
 - **Alerts**: open or all; acknowledge. An alert about a condition (a robot offline or faulted, kept waiting 10 minutes, a deadlock unresolved for 60 s, fleetcore halted, a fleet stop) clears itself when the condition ends; one about an event (a mission failed) clears when acknowledged.
+- **Events** and **KPIs**: the event log and the daily KPIs (see Telemetry).
 
 **Fleet stop** (FMS-SAF-08). `POST /api/fleet/stop/` sends `startPause` to every robot at once (and `stopIrradiation` to any with its lamp on), with no question asked; in tests all 20 robots report paused within a quarter of a second. fleetcore keeps them stopped: it repeats the stop each second, sends no new orders and leaves their missions and reservations where they are. While any robot is stopped a banner shows on every page. Resuming is deliberate, with a reason: per robot (`POST /api/fleet/robots/<id>/resume/`, the Robots page) or per floor (`.../floors/<id>/resume/`, the banner); work then carries on where it stopped. Fleet operators, site admins, infection control and maintenance may stop the fleet (`operator.fleet_stop`); fleet operators and site admins may resume (`operator.fleet_resume`). `GET /api/fleet/status/` shows who is stopped; every stop and resume is in `fleet_command` and the audit log.
 
 The stop on screen is not a safety system: each robot's own emergency stop and lamp interlocks are what keep people safe (FMS spec 11.1).
+
+## Telemetry
+
+**Event log** (FMS spec 14.1). One timeline, newest first, read from the records the FMS already keeps: each mission status change, robots coming online and going offline, their errors and maintenance, the state changes worth reading (emergency stop, protective field, lamp, charging, pause, mode), exclusive locks and deadlocks, map changes and published versions, and what people did (the audit log, for those who work everywhere). The 10-second state snapshots in which nothing of that changed are left out. `GET /api/telemetry/events/?floor=&source=mission,robot,traffic,map,audit&robot=&mission=&before=&limit=`; the operator app's Events page.
+
+**Daily KPIs** (FMS spec 14.2), per floor and per day of the site's own calendar, in `telemetry_kpi_daily`: deliveries, on-time %, median and 95th percentile time to deliver, deliveries per robot-hour and failed %; UV rooms completed, time per room and lamp-on time; robot-hours, availability, utilisation, charging time, distance, faults, faults per 100 km and time to recover; operator interventions; hazards raised, changes approved, proposals waiting and staleness; time waiting for locks, deadlocks resolved and the resources waited for longest. Each is worked out from the records (`apps/telemetry/kpis.py` says how) at 00:15 each night for the day before, or again on request (`POST /api/telemetry/kpis/compute/`, the KPIs page's Work out again). `GET /api/telemetry/kpis/?floor=&from=&to=`.
+
+**Nightly export** (00:45). The day's KPIs, missions, status log, robot events, locks, deadlocks, map changes and audit log, one gzipped CSV each, with a manifest of row counts and SHA-256s, in `media/exports/<date>/`. With `SNOWFLAKE_*` set in `.env` they are loaded into Snowflake, replacing that day's rows; without, the files are still written and the export says Snowflake is not set up. Every export, and any failure with its error, is listed on the KPIs page (`GET /api/telemetry/exports/`; an administrator may run one: `POST` with a date).
+
+The simulator keeps its own ground truth (distance, charging and fault time, every drop), so a seeded run checks the KPIs against what really happened (`apps/telemetry/tests/test_ground_truth.py`; `FLEET_SHOW_KPIS=1` prints both).
+
+Not yet: deleting raw telemetry after 30 days, and the replay tool (FMS-AUD-02) (CONVENTIONS decision 109).
 
 ## Simulator
 
@@ -191,3 +204,4 @@ A live run first makes the scenario's site, floor, published map and robots (man
 | S7 Operator screen | Live map over a WebSocket feed (robots, routes, reservations, zones); missions (list, ask, cancel); robots; alerts raised by fleetcore, dispatch and traffic; fleet stop to every robot within 1 s (measured at 0.22 s for 20 robots), resume per robot or floor (`operator.fleet_stop`, `operator.fleet_resume`); `/api/fleet/` |
 | S8 Charging and idle | Battery, draw and charge levels per robot model; energy prediction; charge missions reserving chargers; opportunistic, must-charge and critical levels; the assignment reserve check; staggered charging and making way; demand-weighted parking; battery alerts; an 8-hour `charging_day` with no robot below critical; run locations on the Simulator page and missions on the operator map |
 | S9 Map changes | Change candidates from robots; clustering, passes and persistence classes; the dynamic layer narrowing and closing edges per model; approval into a new version with queued missions re-checked; signed maps sent to robots when idle; observed edges and patrols; the Map changes page and changes on the operator map; the `moved_shelf` scenario |
+| S10 Telemetry | The event log from the FMS's own records; daily KPIs per floor (transport, UV, fleet, map, traffic) in `telemetry_kpi_daily`, worked out nightly or on request; the nightly export with its manifest, loaded into Snowflake when configured; Events and KPIs pages; simulator ground truth, against which a seeded run's KPIs match |
