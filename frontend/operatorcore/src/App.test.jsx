@@ -33,6 +33,7 @@ describe('operator shell', () => {
     render(<App />)
     expect(await screen.findByText('Site setup')).toBeTruthy()
     expect(screen.queryByText('People')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Home' }).getAttribute('href')).toMatch(/\/auth\//)
   })
 
   it('tells someone without the operator app that their functions do not include it', async () => {

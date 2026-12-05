@@ -34,6 +34,12 @@ export default function AppShell({ app, user, nav, children }) {
           {nav}
         </div>
         <div className="flex items-center gap-4 text-sm">
+          <a href={withHandoff(AUTH_BASE)} className="flex items-center gap-1 text-muted hover:text-primary"
+            title="The overview of the whole system">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              strokeWidth="1.6" strokeLinejoin="round"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h3.5v-4h2v4h3.5V6.5" /></svg>
+            Home
+          </a>
           {others.map(a => (
             <a key={a.key} href={withHandoff(a.href)} className="text-muted hover:text-primary">{a.label}</a>
           ))}
