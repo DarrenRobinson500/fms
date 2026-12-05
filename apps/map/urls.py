@@ -5,11 +5,16 @@ from . import views
 
 urlpatterns = [
     path('versions/', views.VersionListView.as_view()),
+    path('graph-schema/', views.GraphSchemaView.as_view()),
     path('versions/<int:pk>/', views.VersionDetailView.as_view()),
     path('versions/<int:pk>/draft/', views.NewDraftView.as_view()),
     path('versions/<int:pk>/grid/', views.GridView.as_view()),
     path('versions/<int:pk>/graph/', views.GraphView.as_view()),
+    path('versions/<int:pk>/graph/yaml/', views.GraphYamlView.as_view()),
+    path('versions/<int:pk>/graph/yaml/check/', views.GraphYamlCheckView.as_view()),
     path('versions/<int:pk>/checks/', views.ChecksView.as_view()),
+    path('versions/<int:pk>/simulate/', views.SimulateView.as_view()),
+    path('versions/<int:pk>/from-sim-floor/', views.FromSimFloorView.as_view()),
     path('versions/<int:pk>/publish/', views.PublishView.as_view()),
     path('versions/<int:pk>/nodes/', views.NodeListView.as_view()),
     path('versions/<int:pk>/nodes/<int:part>/', views.NodeDetailView.as_view()),

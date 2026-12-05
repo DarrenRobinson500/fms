@@ -17,8 +17,8 @@ def patrols():
 class PatrolTest(TestCase):
 
     def test_an_idle_robot_patrols_the_edges_gone_unobserved(self):
-        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug', 'node': 'P1'},
-                                {'serial': 'MS02', 'model': 'Sim tug', 'node': 'P4'}])
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'},
+                                {'serial': 'MS02', 'model': 'Sim tug 20 kWh', 'node': 'P4'}])
         h.run(850)
         self.assertFalse(patrols().exists(), 'nothing due yet')
         h.run(120, until=lambda h: patrols().exists())
@@ -34,7 +34,7 @@ class PatrolTest(TestCase):
         self.assertLess(len(due), h.version.edges.count(), 'patrols brought edges back into view')
 
     def test_a_waiting_mission_ends_a_patrol(self):
-        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug', 'node': 'P1'}])
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'}])
         h.run(1000, until=lambda h: patrols().filter(status=Status.PATROLLING).exists())
         patrol = patrols().get()
         trip = ask(h.stations, source='West 1', destination='East 1', now=at(h.now))

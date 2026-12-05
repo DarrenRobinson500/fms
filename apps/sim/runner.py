@@ -3,7 +3,9 @@ an MQTT client of the real broker, talking VDA 5050 to the real bridge and fleet
 
 Live, the run paces itself to `speed` times real time and publishes its clock (apps/core/clock.py), so the
 FMS's heartbeat and watchdog count simulated seconds too. A run faster than real time therefore needs
-FLEET_CLOCK=shared; on a site it is 'wall', and a run there can only be real time.
+FLEET_CLOCK=shared; on a site it is 'wall', and a run there can only be real time. While it runs it follows
+the clock as published, so a test pause stops it and a change of speed (POST runs/<id>/speed/,
+clock.set_speed) takes effect at once.
 
 What the robots send in a live run depends on when the FMS's messages arrive, which the operating system
 decides; so only headless runs repeat byte for byte. A run in step with the FMS (lockstep) comes with
@@ -27,6 +29,7 @@ logger = logging.getLogger('fleet.sim')
 
 STOP_CHECK_EVERY_S = 1.0
 CLOCK_KEEP_EVERY_S = 5.0
+PAUSE_CHECK_EVERY_S = 0.1   # a test pause (apps.core.clock) stops the robots within this, in wall time
 LAG_WARN_S = 0.5
 
 
@@ -35,7 +38,7 @@ class RunError(RuntimeError):
 
 
 def check_speed(speed):
-    if speed <= 0 or speed > 50:
+    if not 0 < speed <= 50:   # also refuses NaN
         raise RunError('Speed must be more than 0 and at most 50 times real time.')
     if speed != 1 and settings.FLEET_CLOCK != 'shared':
         raise RunError('A live run faster or slower than real time needs FLEET_CLOCK=shared, so the FMS keeps '
@@ -50,11 +53,11 @@ def headless(scenario, seed=None, duration_s=None):
     stats.update(wall_seconds=round(wall, 3), speed_achieved=round(sim.elapsed / wall, 1) if wall else None,
                  max_lag_s=0.0)
     if scenario.missions:
-        stats['missions_skipped'] = len(scenario.mission_list(seed))   # nothing to ask without an FMS
+        stats['missions_skipped'] = len(scenario.mission_list(seed, duration_s))   # nothing to ask without an FMS
     return stats
 
 
-def workload_submitter(floor):
+def workload_submitter(floor, run_id=None):
     """For live runs: asks the FMS for a scenario mission through intake, as an API client would (it runs
     on a worker thread, so it closes its connection each time)."""
     from datetime import datetime, timedelta, timezone as tz
@@ -64,6 +67,8 @@ def workload_submitter(floor):
     from apps.mission.intake import Request, submit
     from apps.mission.models import Mission
     from apps.site.models import Station
+
+    from .models import SimRun
 
     stations = {s.name: s for s in Station.objects.filter(floor=floor)}
 
@@ -75,6 +80,8 @@ def workload_submitter(floor):
                 priority=spec.priority, mass_kg=spec.mass_kg, handling=spec.handling,
                 latest_delivery=when + timedelta(seconds=spec.window_s) if spec.window_s else None,
                 window_hard=spec.window_hard, duration_s=spec.duration_s), via=Mission.Via.SIMULATOR, now=when)
+            if run_id is not None:   # for the run's report
+                SimRun.missions.through.objects.create(simrun_id=run_id, mission_id=mission.pk)
             return mission.pk
         finally:
             connection.close()
@@ -100,7 +107,7 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
                                               run=run_label, wall0=wall0):
         other = await asyncio.to_thread(clock.holder, redis_client)
         raise RunError(f'Another simulator run ({other}) is using the shared clock; stop it first.')
-    lag = {'max': 0.0}
+    lag = {'max': 0.0, 'paused_s': 0.0}
     clients = {}
     submitted = []
     try:
@@ -123,7 +130,7 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
             fleetlog.log(logger, logging.INFO, 'simulator run started', run=run_label, robots=len(clients),
                          speed=speed, seed=sim.seed)
             try:
-                workload = scenario.mission_list(seed) if submit_mission else []
+                workload = scenario.mission_list(seed, end) if submit_mission else []
                 await _pace(sim, clients, speed, wall0, end, should_stop, redis_client if shared else None, lag,
                             workload, submit_mission, submitted)
             finally:
@@ -138,9 +145,9 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
             await asyncio.to_thread(clock.withdraw, redis_client)
         redis_client.close()
     stats = sim.stats()
-    wall = time.time() - wall0
+    wall = time.time() - wall0 - lag['paused_s']
     stats.update(wall_seconds=round(wall, 3), speed_achieved=round(sim.elapsed / wall, 2) if wall else None,
-                 max_lag_s=round(lag['max'], 3),
+                 max_lag_s=round(lag['max'], 3), paused_s=round(lag['paused_s'], 3),
                  # Robots still hearing the FMS's heartbeat at the end: all of them, if the FMS kept up.
                  heartbeat_ok=sum(r.heartbeat_ok(sim.now) for r in sim.robots.values()))
     if submit_mission:
@@ -170,12 +177,23 @@ async def _inbound(serial, client, sim):
 
 async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag, workload=(), submit_mission=None,
                 submitted=None):
-    next_stop_check = next_keep = time.time()
+    next_stop_check = next_keep = next_pause_check = time.time()
+    sim0 = sim.t0   # as published at the start: sim time = sim0 + speed * (wall - wall0)
     workload = list(workload)
     while sim.elapsed < end - 1e-9:
+        if redis_client and time.time() >= next_pause_check:
+            next_pause_check = time.time() + PAUSE_CHECK_EVERY_S
+            if await asyncio.to_thread(clock.pause_state, redis_client):
+                if await _paused(redis_client, should_stop, lag):
+                    return
+            # Follow the published clock: moved on by a pause, or re-anchored by a change of speed.
+            published = await asyncio.to_thread(clock.run_clock, redis_client)
+            if published:
+                wall0, sim0, speed = published['wall0'], published['sim0'], published['speed']
         while workload and workload[0].at <= sim.elapsed + 1e-9:
             submitted.append(await asyncio.to_thread(submit_mission, workload.pop(0), sim.now))
-        target = wall0 + (sim.elapsed + DT) / speed
+        # Simulated time is sim0 + speed * (wall - wall0); the engine's is t0 + elapsed.
+        target = wall0 + (sim.elapsed + DT - (sim0 - sim.t0)) / speed
         delay = target - time.time()
         if delay > 0:
             await asyncio.sleep(delay)
@@ -197,6 +215,29 @@ async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag,
         if redis_client and now >= next_keep:
             next_keep = now + CLOCK_KEEP_EVERY_S
             await asyncio.to_thread(clock.keep, redis_client)
+
+
+async def _paused(redis_client, should_stop, lag):
+    """Waits out a test pause: the robots do nothing, but the run keeps its clock and can still be stopped.
+    Returns True if the run is to stop."""
+    started = time.time()
+    fleetlog.log(logger, logging.INFO, 'simulator paused')
+    next_stop_check = next_keep = started
+    try:
+        while await asyncio.to_thread(clock.pause_state, redis_client):
+            now = time.time()
+            if should_stop and now >= next_stop_check:
+                next_stop_check = now + STOP_CHECK_EVERY_S
+                if await asyncio.to_thread(should_stop):
+                    return True
+            if now >= next_keep:
+                next_keep = now + CLOCK_KEEP_EVERY_S
+                await asyncio.to_thread(clock.keep, redis_client)
+            await asyncio.sleep(PAUSE_CHECK_EVERY_S)
+    finally:
+        lag['paused_s'] += time.time() - started
+    fleetlog.log(logger, logging.INFO, 'simulator resumed', paused_s=round(time.time() - started, 1))
+    return False
 
 
 ALIVE_EVERY_S = 5.0
@@ -263,7 +304,51 @@ def close_orphans(now=None):
         if updated:
             closed += 1
             logger.warning('simulator run %s closed: its process has gone', run.pk)
+            cancel_leftovers(run)
     return closed
+
+
+def cancel_leftovers(run):
+    """Cancels the missions a live run asked for that no robot has started, once the run has ended (finished,
+    stopped or failed). Left queued, they would wait for robots that have gone and then be handed to the next
+    run on the floor. Missions under way are left to finish or fail as usual. Returns how many it cancelled."""
+    from django.db import transaction
+
+    from apps.core import audit
+    from apps.mission.intake import transition
+    from apps.mission.models import Mission, Status
+
+    from .models import SimRun
+    from .serializers import run_location
+
+    where = run_location(run)
+    if where is None or run.started_at is None:
+        return 0
+    floor = where['floor_id']
+    missions = Mission.objects.filter(floor_id=floor, requested_via=Mission.Via.SIMULATOR, status=Status.QUEUED,
+                                      requested_at__gte=run.started_at)
+    # Not those of a later run on the same floor, already going.
+    later = [r.started_at for r in SimRun.objects.filter(status=SimRun.Status.RUNNING, started_at__gt=run.started_at)
+             .exclude(pk=run.pk).select_related('scenario')
+             if (run_location(r) or {}).get('floor_id') == floor]
+    if later:
+        missions = missions.filter(requested_at__lt=min(later))
+    reason = f'simulation ended: run {run.pk}'
+    cancelled = 0
+    for pk in list(missions.values_list('pk', flat=True)):
+        with transaction.atomic():
+            mission = Mission.objects.select_for_update().filter(pk=pk, status=Status.QUEUED).first()
+            if mission is None:   # fleetcore gave it to a robot meanwhile
+                continue
+            before = audit.snapshot(mission)
+            transition(mission, Status.CANCELLED, reason=reason)
+            mission.ended_at = timezone.now()
+            mission.save()
+            audit.record(None, 'cancel', mission, before, audit.snapshot(mission), reason=reason)
+            cancelled += 1
+    if cancelled:
+        logger.info('simulator run %s ended: cancelled %s mission(s) no robot had started', run.pk, cancelled)
+    return cancelled
 
 
 def execute(run_id):
@@ -282,12 +367,14 @@ def execute(run_id):
 def _execute(run, run_id):
     from apps.core.asyncrun import selector_policy
 
-    from . import scenario as scenarios
     from .models import SimRun
+    from .scenario_services import run_scenario
     from .setup import map_id, prepare
 
     try:
-        scenario = scenarios.parse(run.scenario.yaml, run.scenario.name)
+        # The world stored when the run was asked for, even if the scenario or its floor or models have been
+        # published again since.
+        scenario = run_scenario(run)
         if run.mode == SimRun.Mode.HEADLESS:
             stats = headless(scenario, run.seed, run.duration_s)
         else:
@@ -303,7 +390,7 @@ def _execute(run, run_id):
             selector_policy()
             stats = asyncio.run(live(scenario, seed=run.seed, speed=run.speed, duration_s=run.duration_s,
                                      map_id=map_id(version), run_label=f'run {run_id}', should_stop=should_stop,
-                                     submit_mission=workload_submitter(version.floor)))
+                                     submit_mission=workload_submitter(version.floor, run_id)))
         run.refresh_from_db(fields=['stop_requested'])
         run.status = SimRun.Status.STOPPED if run.stop_requested else SimRun.Status.FINISHED
         run.result = stats
@@ -313,4 +400,9 @@ def _execute(run, run_id):
         run.result = {**run.result, 'failure': str(exc)}
     run.ended_at = timezone.now()
     run.save(update_fields=['status', 'result', 'ended_at'])
+    if run.mode == SimRun.Mode.LIVE:
+        try:
+            cancel_leftovers(run)
+        except Exception:  # the run's own record is saved; leftovers can be cancelled by hand
+            logger.exception('simulator run %s: could not cancel the missions it left', run_id)
     return run

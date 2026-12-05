@@ -34,6 +34,8 @@ CANDIDATE_EVERY_S = 1.0
 ARRIVE_M = 0.005
 ACTION_SECONDS = {'pick': 5.0, 'drop': 5.0, 'finePositioning': 8.0}
 ROBOT_CLEARANCE_M = 0.3
+STEER_RAD = 0.27   # about 15 degrees: a bend it steers through on the move (moving into its lane, keeping left);
+                   # at a sharper one it stops and turns on the spot
 
 
 def wrap(angle):
@@ -335,7 +337,7 @@ class VirtualRobot:
         if here is None or after is None:
             return True
         onward = math.atan2(after['y'] - here['y'], after['x'] - here['x'])
-        return abs(wrap(onward - self.theta)) > 0.02
+        return abs(wrap(onward - self.theta)) > STEER_RAD
 
     def _move(self, dt, now, others):
         a = self.model.accel_mps2
@@ -352,7 +354,7 @@ class VirtualRobot:
         if dist > ARRIVE_M:
             want = math.atan2(ty - self.y, tx - self.x)
             turn = wrap(want - self.theta)
-            if abs(turn) > 0.02:
+            if abs(turn) > STEER_RAD or (abs(turn) > 0.02 and self.v == 0):
                 self.v = 0.0                          # it arrives stopped where it must turn
                 self.omega = math.copysign(self.model.turn_rate_rps, turn)
                 step = min(abs(turn), self.model.turn_rate_rps * dt)

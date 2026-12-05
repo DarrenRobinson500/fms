@@ -46,7 +46,7 @@ class HundredMissionsTest(TestCase):
     def test_the_same_seed_gives_the_same_dispatch(self):
         def run():
             h = FleetHarness(scenario(robots=3, missions=[
-                {'generate': 6, 'every_s': 4, 'stations': ['Pharmacy', 'Kitchen', 'Ward 1', 'Ward 3']}]))
+                {'every_s': 4, 'until': 24, 'stations': ['Pharmacy', 'Kitchen', 'Ward 1', 'Ward 3']}]))
             h.run(400, until=all_ended)
             assignments = list(Mission.objects.filter(pk__in=h.missions).order_by('pk')
                                .values_list('robot__serial', 'status'))

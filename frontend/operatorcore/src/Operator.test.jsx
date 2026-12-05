@@ -7,7 +7,8 @@ import { RECONNECT_MS } from './useFleetFeed'
 const OPERATOR = { id: 1, display_name: 'Olive', apps: ['operator'],
   capabilities: ['operator.fleet_resume', 'operator.fleet_stop', 'operator.mission_control', 'operator.missions'] }
 const REQUESTER = { id: 2, display_name: 'Rae', apps: ['operator'], capabilities: [] }
-const FLOORS = [{ id: 7, name: 'Ground', site: 1, level: 0 }, { id: 8, name: 'First', site: 1, level: 1 }]
+const FLOORS = [{ id: 7, name: 'Ground', site: 1, site_name: 'North', level: 0 },
+  { id: 8, name: 'First', site: 1, site_name: 'North', level: 1 }]
 const VERSION = { id: 30, floor: 7, width_cells: 0, height_cells: 0, resolution_m: 0.05, origin_x_m: 0, origin_y_m: 0 }
 const GRAPH = {
   nodes: [{ key: 'A', x_m: 0, y_m: 0 }, { key: 'B', x_m: 5, y_m: 0 }, { key: 'C', x_m: 10, y_m: 0, station: 'Pharmacy' }],
@@ -194,6 +195,26 @@ describe('operator screen', () => {
     })
   })
 
+  describe('floor picker', () => {
+    it('groups floors by site when they span more than one', async () => {
+      api({ extra: { 'GET /api/site/floors/': [...FLOORS, { id: 9, name: 'Ground', site: 2, site_name: 'South', level: 0 }] } })
+      at('/map')
+      render(<App />)
+      const picker = await screen.findByRole('combobox', { name: 'Floor' })
+      await waitFor(() => expect(picker.querySelectorAll('optgroup').length).toBe(2))
+      expect([...picker.querySelectorAll('optgroup')].map(g => g.label)).toEqual(['North', 'South'])
+    })
+
+    it('lists floors plainly when they are all on one site', async () => {
+      api()
+      at('/map')
+      render(<App />)
+      const picker = await screen.findByRole('combobox', { name: 'Floor' })
+      await waitFor(() => expect(picker.querySelectorAll('option').length).toBe(2))
+      expect(picker.querySelectorAll('optgroup').length).toBe(0)
+    })
+  })
+
   describe('missions', () => {
     const MISSIONS = { results: [{ id: 41, kind: 'transport', priority: 'normal', status: 'in_transit', source_name: 'Pharmacy',
       destination_name: 'Ward 3', robot_name: 'Tug 1', cancel_requested: false }] }
@@ -243,6 +264,26 @@ describe('operator screen', () => {
       fireEvent.change(screen.getByRole('textbox', { name: 'Reason for cancelling mission 41' }), { target: { value: 'ward closed' } })
       fireEvent.click(screen.getByRole('button', { name: 'Cancel mission' }))
       await waitFor(() => expect(posts(fetchMock)).toEqual([['/api/mission/missions/41/cancel/', { reason: 'ward closed' }]]))
+    })
+
+    it('cancels every active mission on the floor with a reason', async () => {
+      const fetchMock = api({ extra: { 'GET /api/mission/missions/': MISSIONS,
+        'POST /api/mission/missions/cancel-all/': { cancelled: 2, stopping: 1 } } })
+      at('/missions')
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel all' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'Reason for cancelling all missions' }), { target: { value: 'drill' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel all missions' }))
+      expect(await screen.findByText('2 cancelled, 1 robot stopping.')).toBeTruthy()
+      expect(posts(fetchMock)).toEqual([['/api/mission/missions/cancel-all/', { floor: 7, reason: 'drill' }]])
+    })
+
+    it('offers cancelling all only with mission control', async () => {
+      api({ me: { ...OPERATOR, capabilities: ['operator.missions'] }, extra: { 'GET /api/mission/missions/': MISSIONS } })
+      at('/missions')
+      render(<App />)
+      await screen.findByText('Pharmacy → Ward 3')
+      expect(screen.queryByRole('button', { name: 'Cancel all' })).toBeNull()
     })
   })
 

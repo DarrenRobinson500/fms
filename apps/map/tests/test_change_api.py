@@ -47,7 +47,7 @@ class ChangeApiTest(ApiMixin, APITestCase):
     def test_approving_publishes_a_version_with_the_change_made(self):
         store_trip = ask(self.stations, source='Store', destination='West 2')
         self.assertEqual(store_trip.status, 'queued')
-        c = self.proposed(edges=(('G01', 'ST', 0.1), ('G01', 'G11', 1.0)))
+        c = self.proposed(edges=(('G01', 'ST', 0.1), ('G01', 'G01_11', 1.0)))
         self.as_user(self.requester)
         self.assertEqual(self.post(f'/api/map/changes/{c.pk}/approve/', {}).status_code, 403)
         self.as_user(self.operator)
@@ -65,7 +65,7 @@ class ChangeApiTest(ApiMixin, APITestCase):
         edges = {(e.from_node.key, e.to_node.key): e.width_m for e in
                  MapEdge.objects.filter(version=v2).select_related('from_node', 'to_node')}
         self.assertNotIn(('G01', 'ST'), edges, 'too narrow for any model: removed')
-        self.assertEqual(edges[('G01', 'G11')], 1.0, 'narrowed: the tug still fits')
+        self.assertEqual(edges[('G01', 'G01_11')], 1.0, 'narrowed: the tug still fits')
         g = grids.Grid.of(v2)
         self.assertEqual(g.value(4.0, 10.25), grids.OCCUPIED, 'the shelf is in the grid')
         self.assertNotEqual(grids.Grid.of(self.version).value(4.0, 10.25), grids.OCCUPIED)

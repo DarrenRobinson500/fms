@@ -63,6 +63,71 @@ class NudgeTest(TestCase):
         self.assertEqual(collisions(h), 0)
 
 
+# A 2 m aisle with points along it and a dead end at each end: wide enough for two tugs to pass, keeping left.
+LANES = {'nodes': {'A': [2, 5], 'P': [6, 5], 'Q': [10, 5], 'R': [14, 5], 'B': [18, 5]},
+         'edges': [['A', 'P', 2.0], ['P', 'Q', 2.0], ['Q', 'R', 2.0], ['R', 'B', 2.0]]}
+
+
+class LanesTest(TestCase):
+
+    def test_robots_going_opposite_ways_pass_in_an_aisle_keeping_left(self):
+        h = world(LANES, {'T1': 'A', 'T2': 'B'})
+        go(h, 'T1', ['A', 'P', 'Q', 'R', 'B'])
+        go(h, 'T2', ['B', 'R', 'Q', 'P', 'A'])
+        seen = []   # (T1's x, T2's x, T1's y, T2's y) while both are inside the aisle
+
+        def watch(h):
+            (x1, y1), (x2, y2) = ((h.live.get(key(s), {}).get('x'), h.live.get(key(s), {}).get('y')) for s in ('T1', 'T2'))
+            if None not in (x1, x2) and 6 <= x1 <= 14 and 6 <= x2 <= 14:   # between P and R
+                seen.append((x1, x2, y1, y2))
+            return arrived(h, ('T1', 'B'), ('T2', 'A'))
+        self.assertTrue(h.run(120, until=watch), h.traffic.snapshot(h.now)['robots'])
+        self.assertEqual(collisions(h), 0)
+        self.assertEqual(h.traffic.stats['deadlocks'], 0, 'no one had to wait for the other to get out of the way')
+        self.assertTrue(seen, 'both were in the aisle at once')
+        # Each on its left, half a metre out: T1 going east (+x) on the +y side, T2 going west on the -y side.
+        for _, _, y1, y2 in seen:
+            self.assertAlmostEqual(y1, 5.5, delta=0.05)
+            self.assertAlmostEqual(y2, 4.5, delta=0.05)
+
+    def test_robots_going_the_same_way_follow_one_another_in_the_lane(self):
+        h = world(LANES, {'T1': 'A', 'T2': 'P'})
+        go(h, 'T2', ['P', 'Q', 'R', 'B'])
+        go(h, 'T1', ['A', 'P', 'Q', 'R'])
+        self.assertTrue(h.run(120, until=lambda h: arrived(h, ('T1', 'R'), ('T2', 'B'))))
+        self.assertEqual(collisions(h), 0)
+
+    def test_the_lanes_of_an_aisle_point_and_where_a_robot_is_sent(self):
+        h = world(LANES, {'T1': 'A'})
+        h.run(1)
+        tmap = h.traffic.robots[key('T1')].tmap
+        self.assertEqual(sorted(tmap.lanes), ['P', 'Q', 'R'], 'A and B are ends: one robot at a time')
+        self.assertEqual(tmap.node_resources('P', 'Q'), ['n:Q<P'])
+        self.assertEqual(tmap.node_resources('R', 'Q'), ['n:Q<R'])
+        self.assertEqual(tmap.node_resources(None, 'Q'), ['n:Q<P', 'n:Q<R'])
+        self.assertEqual(tmap.node_resources('P', 'A'), ['n:A'])
+        self.assertEqual(tmap.occupy('Q', 10, 5.5), ['n:Q<P'])    # left of going P -> Q -> R
+        self.assertEqual(tmap.occupy('Q', 10, 4.5), ['n:Q<R'])
+        self.assertEqual(tmap.occupy('Q', 10, 5.0), ['n:Q<P', 'n:Q<R'])
+        self.assertEqual(tmap.position('P', 'Q', 'R'), (10, 5.5))
+        self.assertEqual(tmap.position('R', 'Q', 'P'), (10, 4.5))
+        self.assertEqual(tmap.position(None, 'A', 'P'), (2, 5.5))
+
+
+class OffTheFloorTest(TestCase):
+
+    def test_a_robot_taken_off_the_floor_lets_go_of_what_it_held(self):
+        from apps.robot.models import Robot
+        h = world(LANES, {'T1': 'A', 'T2': 'B'})
+        go(h, 'T2', ['B', 'R', 'Q'])
+        h.run(1)
+        self.assertTrue(h.traffic.held[key('T2')])
+        Robot.objects.filter(serial='T2').update(current_map_version=None)   # as a run without it sets up
+        h.run(3)
+        self.assertFalse(h.traffic.held.get(key('T2')))
+        self.assertFalse(h.traffic.busy(key('T2')))
+
+
 class LostLinkTest(TestCase):
 
     def test_an_offline_robot_keeps_its_reservations_until_an_operator_releases_them(self):
@@ -79,8 +144,11 @@ class LostLinkTest(TestCase):
         self.assertEqual(h.traffic.held[t1], held)          # T1 keeps all it held
         self.assertEqual(h.traffic.waits[key('T2')][0], t1)  # and T2 waits for it
         h.traffic.release(t1, h.now)
-        floor = h.version.floor_id
-        self.assertEqual(h.traffic.held[t1], {f'{floor}|n:{n}' for n in h.traffic.last_occupied[t1]})
+        # Only where it was last seen standing (at an aisle point, the lane it is in).
+        kept = h.traffic.held[t1]
+        self.assertTrue(kept)
+        self.assertEqual(kept, h.traffic._occupied(t1))
+        self.assertTrue(all(r.split('|n:')[1].split('<')[0] in h.traffic.last_occupied[t1] for r in kept), kept)
         self.assertIsNotNone(h.traffic.plans[t1].cancelled_at)
 
 
@@ -97,10 +165,17 @@ class ReleaseRuleTest(TestCase):
             for robot, kind, body in out:
                 if kind != 'order':
                     continue
+                tmap = h.traffic.robots[robot].tmap
+                prev = None
                 for node in body['nodes']:
                     if node['released']:
-                        self.assertEqual(h.traffic.holder.get(f'{floor}|n:{node["nodeId"]}'), robot, body)
+                        # Its lane at an aisle point; the first node, where it is (or was last released to), by
+                        # whichever lane it is in.
+                        held = [h.traffic.holder.get(f'{floor}|{r}') == robot
+                                for r in tmap.node_resources(prev, node['nodeId'])]
+                        self.assertTrue(all(held) if prev else any(held), body)
                         checked.append(node['nodeId'])
+                    prev = node['nodeId']
             return out
         h.traffic.step = checked_step
         go(h, 'T1', ['L', 'M', 'R', 'B'], priority='low')

@@ -1,0 +1,7 @@
+name: Sim tug 1.2 kWh
+footprint_length_m: 1.0
+footprint_width_m: 0.6
+max_speed_mps: 1.2
+min_run_width_m: 0.9
+docking_precision_m: 0.01
+battery: {capacity_wh: 1200, idle_w: 25, drive_w: 180, charge_w: 600}

@@ -1,65 +1,11 @@
 name: narrow_corridor
 description: S6 acceptance. Two rooms joined by a 12 m corridor too narrow for two tugs to pass. Four tugs take transport missions between stations in both rooms, so they meet at the corridor from both ends.
 seed: 6
-duration_s: 28800
+duration_min: 480
 speed: 10   # live: the bridge keeps up with ten robots at 10x (CONVENTIONS 47)
 site: Sim corridor
-floor:
-  name: Two rooms
-  level: 0
-  map: {width_m: 36, height_m: 20, resolution_m: 0.2}
-  nodes:
-    WJ: [8, 10]
-    WC: [12, 10]
-    K1: [16, 10]
-    K2: [20, 10]
-    EC: [24, 10]
-    EJ: [28, 10]
-    W_PH: [4, 14]
-    W_ST: [4, 6]
-    W_P1: [8, 15]
-    W_P2: [8, 5]
-    W_X: [3, 10]
-    E_WA: [32, 14]
-    E_WB: [32, 6]
-    E_P1: [28, 15]
-    E_P2: [28, 5]
-    E_X: [33, 10]
-  passing: [W_X, E_X]
-  edges:
-    - [WJ, WC, 2.0]
-    - [WC, K1, 1.0]
-    - [K1, K2, 1.0]
-    - [K2, EC, 1.0]
-    - [EC, EJ, 2.0]
-    - [WJ, W_PH, 1.2]
-    - [WJ, W_ST, 1.2]
-    - [WJ, W_P1, 1.2]
-    - [WJ, W_P2, 1.2]
-    - [WJ, W_X, 1.2]
-    - [EJ, E_WA, 1.2]
-    - [EJ, E_WB, 1.2]
-    - [EJ, E_P1, 1.2]
-    - [EJ, E_P2, 1.2]
-    - [EJ, E_X, 1.2]
-  stations:
-    - {name: Pharmacy, node: W_PH, kind: pickup}
-    - {name: Stores, node: W_ST, kind: pickup}
-    - {name: Ward A, node: E_WA, kind: dropoff}
-    - {name: Ward B, node: E_WB, kind: dropoff}
-    - {name: West park 1, node: W_P1, kind: parking}
-    - {name: West park 2, node: W_P2, kind: parking}
-    - {name: East park 1, node: E_P1, kind: parking}
-    - {name: East park 2, node: E_P2, kind: parking}
-robot_models:
-  - name: Sim tug
-    footprint_length_m: 1.0
-    footprint_width_m: 0.6
-    max_speed_mps: 1.2
-    min_run_width_m: 0.9
-    payload_kg: 100
-    battery: {capacity_wh: 20000, idle_w: 25, drive_w: 180, charge_w: 600}
+floor: two_rooms
 robots:
-  - {count: 4, serial: 'NC{:02d}', model: Sim tug, nodes: [W_P1, W_P2, E_P1, E_P2]}
+  - {count: 4, serial: 'NC{:02d}', model: tug_20kwh, nodes: [W_P1, W_P2, E_P1, E_P2]}
 missions:
-  - {generate: 480, every_s: 60, stations: [Pharmacy, Stores, Ward A, Ward B], priorities: {normal: 7, high: 2, low: 1}}
+  - {every_s: 60, stations: [Pharmacy, Stores, Ward A, Ward B], priorities: {normal: 7, high: 2, low: 1}}

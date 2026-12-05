@@ -72,9 +72,18 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def replace(version, document):
-    """Replaces the draft's nodes, edges and zones with the document's. Checks everything first and raises
-    GraphError listing every problem; nothing is changed unless all of it can be imported."""
+def problems(version, document):
+    """Every reason the document cannot be imported into the version, as text ('node 3: ...', 'edge 2: ...',
+    'zone 1: ...' say which entry, counting from 1); empty if it can. Changes nothing."""
+    try:
+        _validate(version, document)
+    except GraphError as exc:
+        return exc.problems
+    return []
+
+
+def _validate(version, document):
+    """The document's (nodes, edges, zones, stations by name), or raises GraphError listing every problem."""
     problems = []
     if not isinstance(document, dict) or document.get('format') != FORMAT:
         raise GraphError([f'The document must have "format": "{FORMAT}".'])
@@ -155,7 +164,13 @@ def replace(version, document):
 
     if problems:
         raise GraphError(problems)
+    return nodes, edges, zones, stations
 
+
+def replace(version, document):
+    """Replaces the draft's nodes, edges and zones with the document's. Checks everything first and raises
+    GraphError listing every problem; nothing is changed unless all of it can be imported."""
+    nodes, edges, zones, stations = _validate(version, document)
     version.edges.all().delete()
     version.nodes.all().delete()
     version.zones.all().delete()

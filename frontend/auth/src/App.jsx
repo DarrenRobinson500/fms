@@ -1,10 +1,14 @@
 import { useState } from 'react'
-import { OPERATOR_BASE, appsFor, clearAuth, getToken, getUser, setAuth, withHandoff } from '../../shared/auth'
+import { clearAuth, getToken, getUser, setAuth, takeHandoff, withHandoff } from '../../shared/auth'
+import Overview from './Overview'
 
-// Where a signed-in person goes: back to the page that sent them here (?next=), else the first app they
-// may open. Only addresses on this site, or the local dev servers, are followed, so a link can't send a
-// token away.
-function destination(user) {
+// Coming back from another app (development: each has its own port), the sign-in arrives in the address.
+takeHandoff()
+
+// Where a signed-in person goes: back to the page that sent them here (?next=), else nowhere: they stay
+// here, on the overview of the whole system. Only addresses on this site, or the local dev servers, are
+// followed, so a link can't send a token away.
+function destination() {
   const next = new URLSearchParams(window.location.search).get('next')
   if (next) {
     try {
@@ -13,7 +17,7 @@ function destination(user) {
       if (url.origin === window.location.origin || (import.meta.env.DEV && local)) return url.toString()
     } catch { /* not a URL: ignore it */ }
   }
-  return appsFor(user)[0]?.href || OPERATOR_BASE
+  return null
 }
 
 const inputCls = 'w-full border border-border rounded px-3 py-2 text-sm text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent'
@@ -93,13 +97,25 @@ export default function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [mustChange, setMustChange] = useState(false)
+  // Who is signed in and shown the overview; null shows the sign-in form.
+  const [home, setHome] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('logout') || params.get('next')) return null
+    const user = getUser()
+    return getToken() && user && !user.must_change_password ? user : null
+  })
 
   // Sent here to sign out (?logout=true), or because a sign-in ended: forget the old token.
   if (new URLSearchParams(window.location.search).get('logout') && getToken()) clearAuth()
 
   const carryOn = (user) => {
     setAuth(getToken(), user)
-    window.location.assign(withHandoff(destination(user)))
+    const next = destination()
+    if (next) window.location.assign(withHandoff(next))
+    else {
+      setMustChange(false)
+      setHome(user)
+    }
   }
 
   const submit = async (e) => {
@@ -127,6 +143,7 @@ export default function App() {
     }
   }
 
+  if (home) return <Overview user={home} onSignedOut={() => setHome(null)} />
   if (mustChange) return <ChoosePassword onDone={user => carryOn(user || getUser())} />
 
   return (

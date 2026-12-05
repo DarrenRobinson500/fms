@@ -127,6 +127,7 @@ class View:
     live: dict
     fresh: bool                 # online, with a report no more than LIVE_STALE_S old
     occupied: set               # nodes its body is on
+    occupied_res: set = field(default_factory=set)   # ... as resources: at an aisle point, the lane it is in
 
 
 def _dt(ts):
@@ -146,6 +147,7 @@ class Traffic:
         self.nudged = {}                    # robot key -> when last asked to move aside
         self.locks = {}                     # corridor resource -> (TrafficLock id)
         self.last_occupied = {}             # robot key -> nodes, as last seen
+        self.occupied_res = {}              # robot key -> those nodes as resources (graph.occupy), unprefixed
         self.pinned = set()                 # robots with work under way (the dispatcher's): never asked to move
         self.stopped = set()                # robots under a fleet stop (fleetcore's): reserve nothing more
         self.stuck = set()                  # robots alerted as kept waiting STUCK_ALERT_S
@@ -188,7 +190,7 @@ class Traffic:
     def release(self, key, now):
         """An operator releases an offline robot's reservations (FMS-TRF-07). It keeps only the node it was
         last seen on, and its order is cancelled when it comes back."""
-        keep = {self._res(key, 'n:' + n) for n in self.last_occupied.get(key, ())}
+        keep = self._occupied(key)
         for resource in list(self.held.get(key, ())):
             if resource not in keep:
                 self._free(key, resource, now)
@@ -213,6 +215,10 @@ class Traffic:
         for key in list(self.plans):
             if key not in self.robots:
                 self._drop(key, now)
+        for key in [k for k, held in self.held.items() if held and k not in self.robots]:
+            self._drop(key, now)   # off its floor (no map, or another floor's robot): it holds nothing here
+            self.last_occupied.pop(key, None)
+            self.occupied_res.pop(key, None)
         for key, view in views.items():
             self._progress(view, now, out)
         self._avoid_closed()
@@ -271,9 +277,10 @@ class Traffic:
     def _view(self, entry, state, now):
         when = reported_at(state)
         fresh = bool(state.get('online')) and when is not None and now - when <= LIVE_STALE_S
-        occupied = set()
+        occupied, occupied_res = set(), set()
         x, y = state.get('x'), state.get('y')
-        positions = entry.tmap.positions
+        tmap = entry.tmap
+        positions = tmap.positions
         last = state.get('last_node_id')
         if x is not None and positions:
             # Nearest of the node it last passed and those next to it: not some node that happens to be near
@@ -283,14 +290,34 @@ class Traffic:
             near = [k for k in near if k in positions] or list(positions)
             nearest = min(near, key=lambda k: math.hypot(positions[k][0] - x, positions[k][1] - y))
             occupied.add(nearest)
-            if math.hypot(positions[nearest][0] - x, positions[nearest][1] - y) > AT_NODE_M \
+            occupied_res.update(tmap.occupy(nearest, x, y))
+            # Kept left, a robot at a node can be a lane's offset from it, or a little more at a corner.
+            if math.hypot(positions[nearest][0] - x, positions[nearest][1] - y) > AT_NODE_M + 1.5 * self._offset(tmap) \
                     and state.get('last_node_id') in positions:
                 occupied.add(state['last_node_id'])   # between nodes: both ends are under it
+                occupied_res.update(tmap.occupy(state['last_node_id'], x, y))
         elif state.get('last_node_id') in positions:
             occupied.add(state['last_node_id'])
+            occupied_res.update(tmap.occupy(state['last_node_id']))
         if fresh:
             self.last_occupied[entry.key] = occupied
-        return View(entry, state, fresh, occupied)
+            self.occupied_res[entry.key] = occupied_res
+        return View(entry, state, fresh, occupied, occupied_res)
+
+    @staticmethod
+    def _offset(tmap):
+        return max(tmap.lane_offset.values(), default=0.0)
+
+    def _occupied(self, key):
+        """The resources under the robot as last seen. Taken over from another fleetcore (restore), only its
+        nodes are known: then all of each."""
+        if key in self.occupied_res:
+            return {self._res(key, r) for r in self.occupied_res[key]}
+        if key not in self.robots:
+            return set()
+        tmap = self.robots[key].tmap
+        return {self._res(key, r) for n in self.last_occupied.get(key, ()) if n in tmap.positions
+                for r in tmap.occupy(n)}
 
     # Resources.
 
@@ -333,7 +360,7 @@ class Traffic:
     def _step_resources(self, key, plan, i):
         """What going from node i to node i + 1 of the plan needs."""
         tmap, a, b = self.robots[key].tmap, plan.nodes[i], plan.nodes[i + 1]
-        return [self._res(key, tmap.step_resource(a, b)), self._res(key, 'n:' + b)]
+        return [self._res(key, tmap.step_resource(a, b)), *(self._res(key, r) for r in tmap.node_resources(a, b))]
 
     def _drop(self, key, now):
         self.plans.pop(key, None)
@@ -347,8 +374,7 @@ class Traffic:
         plan = self.plans.get(key)
         if not view.fresh:
             return   # FMS-TRF-07: hold everything, decide nothing
-        for node in view.occupied:   # whatever else: the nodes under it are its
-            resource = self._res(key, 'n:' + node)
+        for resource in self._occupied(key):   # whatever else: the nodes under it are its
             if self._free_for(key, resource):
                 self._take(key, resource, now)
         ours = plan is not None and live.get('order_id') == plan.order_id
@@ -382,7 +408,7 @@ class Traffic:
                 return
             if plan is not None:
                 return
-        keep = {self._res(key, 'n:' + n) for n in view.occupied}
+        keep = self._occupied(key)
         for resource in keep:
             if self._free_for(key, resource):
                 self._take(key, resource, now)
@@ -394,7 +420,9 @@ class Traffic:
             if seq // 2 != plan.progress:
                 plan.progress = seq // 2
                 self.changed = True
-        keep = {self._res(key, 'n:' + n) for n in [plan.nodes[plan.progress], *self.last_occupied.get(key, ())]}
+        tmap, p = self.robots[key].tmap, plan.progress
+        keep = self._occupied(key) | {self._res(key, r) for r in tmap.node_resources(
+            plan.nodes[p - 1] if p > 0 else None, plan.nodes[p])}
         for i in range(plan.progress, plan.released):
             keep.update(self._step_resources(key, plan, i))
         self._keep_only(key, keep, now)
@@ -528,8 +556,12 @@ class Traffic:
         tmap = entry.tmap
         map_id = plan.map_id or tmap.version.vda_map_id
         nodes = []
+        last = len(plan.nodes) - 1
         for i in range(start, len(plan.nodes)):
-            x, y = tmap.positions[plan.nodes[i]]
+            # Kept left on wide paths (graph.position): where it comes from and goes next decide which side.
+            x, y = tmap.position(plan.nodes[i - 1] if i > 0 else None, plan.nodes[i],
+                                 plan.nodes[i + 1] if i < last else None)
+            x, y = round(x, 3), round(y, 3)
             nodes.append({'nodeId': plan.nodes[i], 'sequenceId': 2 * i, 'released': i <= plan.released,
                           'nodePosition': {'x': x, 'y': y, 'mapId': map_id}, 'actions': plan.actions.get(i, [])})
         edges = []
@@ -683,7 +715,7 @@ class Traffic:
                 if v in came and dist.get(v, math.inf) <= d:
                     continue
                 if not (self._free_for(key, self._res(key, tmap.step_resource(u, v)))
-                        and self._free_for(key, self._res(key, 'n:' + v))):
+                        and all(self._free_for(key, self._res(key, r)) for r in tmap.node_resources(u, v))):
                     continue
                 nd = d + graph[u][v]['seconds']
                 if nd < dist.get(v, math.inf):

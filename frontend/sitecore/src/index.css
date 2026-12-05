@@ -4,3 +4,6 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Inter, system-ui, sans-serif; }
+
+/* A part named in a YAML editor (YamlEditor links): a click opens it. */
+.monaco-editor .fms-part-link { text-decoration: underline; cursor: pointer; }

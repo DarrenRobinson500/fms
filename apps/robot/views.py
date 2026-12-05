@@ -12,11 +12,18 @@ from rest_framework.views import APIView
 
 from apps.core import audit
 from apps.core.permissions import HasCapability
+from apps.site import scope
 
 from . import events
 from .live import read_live, read_unknown, robot_key
 from .models import Robot, RobotEvent, RobotModel
 from .serializers import RobotEventSerializer, RobotModelSerializer, RobotSerializer
+
+
+def _robot(request, pk, *related):
+    """The robot, if the person's scope covers it (a robot on no floor yet is anyone's to see)."""
+    robot = Robot.objects.select_related('current_map_version', *related).filter(pk=pk).first()
+    return robot if robot is not None and scope.allows_robot(request.user, robot) else None
 
 PERMS = [IsAuthenticated, HasCapability('site', 'robot_models')]
 
@@ -77,7 +84,8 @@ class RobotListView(APIView):
     permission_classes = ROBOT_PERMS
 
     def get(self, request):
-        return Response(_with_live(Robot.objects.select_related('model')))
+        robots = Robot.objects.select_related('model', 'current_map_version')
+        return Response(_with_live(r for r in robots if scope.allows_robot(request.user, r)))
 
     def post(self, request):
         serializer = RobotSerializer(data=request.data)
@@ -92,13 +100,13 @@ class RobotDetailView(APIView):
     permission_classes = ROBOT_PERMS
 
     def get(self, request, pk):
-        robot = Robot.objects.select_related('model').filter(pk=pk).first()
+        robot = _robot(request, pk, 'model')
         if robot is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(_with_live([robot])[0])
 
     def patch(self, request, pk):
-        robot = Robot.objects.filter(pk=pk).first()
+        robot = _robot(request, pk)
         if robot is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         serializer = RobotSerializer(robot, data=request.data, partial=True)
@@ -116,7 +124,7 @@ class MaintenanceView(APIView):
     permission_classes = [IsAuthenticated, HasCapability('operator', 'robot_status')]
 
     def post(self, request, pk):
-        robot = Robot.objects.filter(pk=pk).first()
+        robot = _robot(request, pk)
         if robot is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         if not isinstance(request.data.get('maintenance'), bool):
@@ -146,6 +154,8 @@ class RobotEventListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
+        if _robot(request, pk) is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
         qs = RobotEvent.objects.filter(robot_id=pk)
         if request.query_params.get('kind'):
             qs = qs.filter(kind=request.query_params['kind'])

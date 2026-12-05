@@ -192,8 +192,8 @@ class NarrowingTest(TestCase):
         routing.forget()
         version, robots = prepare(load('moved_shelf')[0])
         model = next(iter(robots.values())).model
-        layer = frozenset({('G01', 'G11', 1.0), ('G01', 'ST', 0.5)})
+        layer = frozenset({('G01', 'G01_11', 1.0), ('G01', 'ST', 0.5)})
         r = routing.routes(version, model, layer)
-        self.assertTrue(r.graph.has_edge('G01', 'G11'), '1.0 m left: the tug fits (0.9 m)')
+        self.assertTrue(r.graph.has_edge('G01', 'G01_11'), '1.0 m left: the tug fits (0.9 m)')
         self.assertFalse(r.graph.has_edge('G01', 'ST') or r.graph.has_edge('ST', 'G01'))
         self.assertTrue(routing.routes(version, model).graph.has_edge('G01', 'ST'), 'the version is unchanged')

@@ -47,12 +47,21 @@ const CHANGE_LABEL = { hazard: 'Hazard', semi_static: 'Obstacle', static: 'Propo
 // The key to the map: one row per kind of mark, each drawn with the same stroke as on the map. Robot-coloured
 // marks are shown in blue; on the map each takes its robot's colour from the list.
 const KEY_ROBOT = '#2563eb'
+// A point offset to the left of going from `from` to `at`, by `by` metres.
+function keptLeft(from, at, by) {
+  const dx = at.x_m - from.x_m
+  const dy = at.y_m - from.y_m
+  const length = Math.hypot(dx, dy) || 1
+  return [at.x_m - (dy / length) * by, at.y_m + (dx / length) * by]
+}
+
 const Swatch = ({ children }) => (
   <svg aria-hidden="true" width="36" height="14" viewBox="0 0 36 14" className="shrink-0">{children}</svg>
 )
 const KEY_ROWS = [
   ['Path, two-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" />],
   ['Path, one-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" strokeDasharray="6 3" />],
+  ['Width of a path (to scale)', <line x1="2" y1="7" x2="34" y2="7" stroke="#94a3b8" strokeOpacity="0.18" strokeWidth="12" />],
   ['Route a robot is cleared to drive', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="3" />],
   ['Route planned, not yet cleared', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="2"
     strokeDasharray="4 4" strokeOpacity="0.6" />],
@@ -112,6 +121,7 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
   const r = Math.max((maxX - minX) / 200, 0.05)
   const colourOf = Object.fromEntries(robots.map((rb, i) => [rb.key, robotColour(rb, i)]))
   const point = (key) => byKey[key] && `${byKey[key].x_m},${-byKey[key].y_m}`
+  const widthOf = (a, b) => (graph?.edges || []).find(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))?.width_m || 0
   return (
     <svg role="img" aria-label="Live map" className="w-full h-full bg-background border border-border rounded"
       viewBox={`${minX} ${-maxY} ${maxX - minX} ${maxY - minY}`}>
@@ -123,6 +133,13 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
           <title>{`${z.name} (${z.kind.replace('_', ' ')})`}</title>
         </polygon>
       ))}
+      {(graph?.edges || []).map(e => {   // each path drawn as wide as it is, under its centre line
+        const a = byKey[e.from]
+        const b = byKey[e.to]
+        if (!a || !b || !(e.width_m > 0)) return null
+        return <line key={`w${e.from}-${e.to}`} x1={a.x_m} y1={-a.y_m} x2={b.x_m} y2={-b.y_m} stroke="#94a3b8"
+          strokeOpacity="0.18" strokeWidth={e.width_m} strokeLinecap="round" />
+      })}
       {(graph?.edges || []).map(e => {
         const a = byKey[e.from]
         const b = byKey[e.to]
@@ -150,8 +167,13 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
         const colour = colourOf[key] || '#64748b'
         const held = (t.held || []).map(res => {
           const [kind, name] = res.split(':')
-          if (kind === 'n' && byKey[name]) {
-            return <circle key={res} cx={byKey[name].x_m} cy={-byKey[name].y_m} r={r * 4} fill={colour} fillOpacity="0.2" />
+          if (kind === 'n') {
+            // n:<node>, or n:<node><<from>: one lane of an aisle point, drawn on its side (robots keep left).
+            const [node, from] = name.split('<')
+            const at = byKey[node]
+            if (!at) return null
+            const [x, y] = from && byKey[from] ? keptLeft(byKey[from], at, widthOf(from, node) / 4) : [at.x_m, at.y_m]
+            return <circle key={res} cx={x} cy={-y} r={r * 4} fill={colour} fillOpacity="0.2" />
           }
           if (kind === 'e') {
             const [a, b] = name.split('>')

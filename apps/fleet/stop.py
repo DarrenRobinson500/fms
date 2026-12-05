@@ -36,10 +36,13 @@ def _floor_of(robot):
     return robot.current_map_version.floor_id if robot.current_map_version_id else None
 
 
-def stop_fleet(user, reason=''):
-    """Stops every registered robot. Returns the FleetCommand."""
+def stop_fleet(user, reason='', floors=None):
+    """Stops every registered robot, or with `floors` (a person's scope) those on these floors and those on no
+    floor yet: stopping one too many is safe. Returns the FleetCommand."""
     now = clock.now()
     robots = list(Robot.objects.select_related('current_map_version'))
+    if floors is not None:
+        robots = [r for r in robots if _floor_of(r) is None or _floor_of(r) in floors]
     keys = [robot_key(r.manufacturer, r.serial) for r in robots]
     live = read_live(keys)
     r = sync_client()
@@ -54,7 +57,8 @@ def stop_fleet(user, reason=''):
         r.hset(STOPPED, mapping={k: json.dumps({'since': now, 'command': command.pk}) for k in keys})
     audit.record(user, 'fleet_stop', command, after={'robots': len(keys)}, reason=reason)
     raise_alert(FLEET_STOP_ALERT, Alert.Kind.FLEET_STOP, Alert.Severity.CRITICAL,
-                f'Fleet stopped by {getattr(user, "email", None) or "the system"}'
+                ('Fleet stopped' if floors is None else f'{len(keys)} robot(s) stopped')
+                + f' by {getattr(user, "email", None) or "the system"}'
                 + (f': {reason}' if reason else ''), detail={'command': command.pk}, at=now)
     return command
 

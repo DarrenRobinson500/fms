@@ -6,7 +6,10 @@
 - Cancelling needs operator.missions for your own missions, or operator.mission_control for anyone's.
   Changing priority needs operator.mission_control. Only fleetcore talks to robots, so cancelling a
   mission a robot is doing marks it, and the dispatcher stops the robot within a second.
-- Every change is audited."""
+- Cancelling every active mission at once (on one floor, or everywhere) needs operator.mission_control.
+- Every change is audited.
+- A person sees and acts on only the missions on floors in their scope (apps.site.scope); others are not
+  found, and asking for a mission between stations outside it is refused."""
 from django.db import transaction
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
@@ -16,6 +19,7 @@ from rest_framework.views import APIView
 
 from apps.core import audit, clock
 from apps.core.permissions import HasCapability, user_has_capability
+from apps.site import scope
 from apps.site.models import Station
 
 from .intake import Request, submit, transition
@@ -36,7 +40,8 @@ class MissionListView(APIView):
     permission_classes = [IsAuthenticated, HasCapability('operator', 'missions')]
 
     def get(self, request):
-        missions = Mission.objects.select_related('source', 'destination', 'robot', 'requested_by')
+        missions = scope.limit(Mission.objects.select_related('source', 'destination', 'robot', 'requested_by'),
+                               request.user)
         which = request.query_params.get('status')
         if which == 'active':
             missions = missions.filter(status__in=ACTIVE)
@@ -56,6 +61,10 @@ class MissionListView(APIView):
         data = dict(serializer.validated_data)
         data['source'] = serializer.station(data.get('source'))
         data['destination'] = serializer.station(data.get('destination'))
+        if any(st is not None and not scope.allows(request.user, st.floor_id)
+               for st in (data['source'], data['destination'])):
+            return Response({'detail': 'That station is outside the sites and floors you work on.'},
+                            status=status.HTTP_403_FORBIDDEN)
         mission = submit(request.user, Request(**data), via=Mission.Via.UI if request.query_params.get('via') == 'ui'
                          else Mission.Via.API)
         body = MissionDetailSerializer(mission).data
@@ -69,7 +78,7 @@ class MissionDetailView(APIView):
 
     def get(self, request, pk):
         mission = Mission.objects.select_related('source', 'destination', 'robot').filter(pk=pk).first()
-        if mission is None:
+        if mission is None or not scope.allows(request.user, mission.floor_id):
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(MissionDetailSerializer(mission).data)
 
@@ -83,7 +92,7 @@ class CancelView(APIView):
         reason = serializer.validated_data['reason']
         with transaction.atomic():
             mission = Mission.objects.select_for_update().filter(pk=pk).first()
-            if mission is None:
+            if mission is None or not scope.allows(request.user, mission.floor_id):
                 return Response(status=status.HTTP_404_NOT_FOUND)
             if not (user_has_capability(request.user, 'operator', 'mission_control')
                     or mission.requested_by_id == request.user.pk):
@@ -92,17 +101,50 @@ class CancelView(APIView):
             if mission.is_final:
                 return Response({'detail': f'This mission is already {mission.get_status_display().lower()}.'},
                                 status=status.HTTP_409_CONFLICT)
-            before = audit.snapshot(mission)
-            if mission.status == Status.QUEUED:
-                transition(mission, Status.CANCELLED, by=request.user, reason=reason)
-                mission.ended_at = clock.utcnow()
-                mission.save()
-            else:
-                # A robot has it: only fleetcore talks to robots. The dispatcher sees this within a second.
-                Mission.objects.filter(pk=pk).update(cancel_requested=True)
-                mission.refresh_from_db()
-            audit.record(request.user, 'cancel', mission, before, audit.snapshot(mission), reason=reason)
+            _cancel(mission, request.user, reason)
         return Response(MissionDetailSerializer(mission).data)
+
+
+def _cancel(mission, user, reason):
+    """Cancel one mission, locked and not yet ended: a queued one ends now; one a robot has is marked, and
+    the dispatcher stops the robot within a second (only fleetcore talks to robots). Audited."""
+    before = audit.snapshot(mission)
+    if mission.status == Status.QUEUED:
+        transition(mission, Status.CANCELLED, by=user, reason=reason)
+        mission.ended_at = clock.utcnow()
+        mission.save()
+    else:
+        Mission.objects.filter(pk=mission.pk).update(cancel_requested=True)
+        mission.refresh_from_db()
+    audit.record(user, 'cancel', mission, before, audit.snapshot(mission), reason=reason)
+
+
+class CancelAllView(APIView):
+    """Cancel every active mission, on one floor (?floor= or 'floor' in the body) or on every floor in the
+    person's scope. Answers how many ended now (queued) and how many robots are being stopped (cancel
+    requested)."""
+    permission_classes = [IsAuthenticated, HasCapability('operator', 'mission_control')]
+
+    def post(self, request):
+        serializer = ReasonSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['reason']
+        floor = request.data.get('floor') or request.query_params.get('floor')
+        if floor and not scope.allows(request.user, floor):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        cancelled = stopping = 0
+        with transaction.atomic():
+            missions = scope.limit(Mission.objects.select_for_update().filter(status__in=ACTIVE, cancel_requested=False),
+                                   request.user)
+            if floor:
+                missions = missions.filter(floor_id=floor)
+            for mission in missions.order_by('pk'):
+                _cancel(mission, request.user, reason)
+                if mission.status == Status.CANCELLED:
+                    cancelled += 1
+                else:
+                    stopping += 1
+        return Response({'cancelled': cancelled, 'stopping': stopping})
 
 
 class PriorityView(APIView):
@@ -113,7 +155,7 @@ class PriorityView(APIView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             mission = Mission.objects.select_for_update().filter(pk=pk).first()
-            if mission is None:
+            if mission is None or not scope.allows(request.user, mission.floor_id):
                 return Response(status=status.HTTP_404_NOT_FOUND)
             if mission.is_final:
                 return Response({'detail': 'This mission has ended.'}, status=status.HTTP_409_CONFLICT)
@@ -131,6 +173,6 @@ class StationOptionsView(APIView):
     permission_classes = [IsAuthenticated, HasCapability('operator', 'missions')]
 
     def get(self, request):
-        stations = Station.objects.select_related('floor__site').filter(is_active=True)
+        stations = scope.limit(Station.objects.select_related('floor__site').filter(is_active=True), request.user)
         return Response([{'id': s.pk, 'name': s.name, 'kind': s.kind, 'floor': s.floor_id,
                           'floor_name': str(s.floor)} for s in stations])

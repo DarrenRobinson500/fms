@@ -2,6 +2,7 @@
 from django.urls import path
 
 from . import views
+from .overview import OverviewView
 
 urlpatterns = [
     path('stop/', views.StopView.as_view()),
@@ -10,4 +11,5 @@ urlpatterns = [
     path('floors/<int:pk>/resume/', views.ResumeFloorView.as_view()),
     path('alerts/', views.AlertListView.as_view()),
     path('alerts/<int:pk>/acknowledge/', views.AcknowledgeView.as_view()),
+    path('overview/', OverviewView.as_view()),
 ]

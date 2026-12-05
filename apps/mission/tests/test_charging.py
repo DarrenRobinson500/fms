@@ -9,7 +9,7 @@ from apps.mission import energy
 from apps.mission.allocator import INF, Need, Offer, can_do
 from apps.mission.models import Mission, Status, StatusLog
 from apps.robot.models import RobotModel
-from apps.sim.scenario import SCENARIOS_DIR, parse
+from apps.sim.scenario import load, parse_world
 
 from .harness import FleetHarness
 from .helpers import ask, at
@@ -20,7 +20,7 @@ MODEL = 'Sim small tug'
 def charging_world(robots, chargers=('C1', 'C2', 'C3'), missions=(), **levels):
     """robots: [(serial, start node, battery %)]. chargers: which of the three stay chargers (the rest become
     pickups). levels: the model's charge levels (opportunistic_pct, must_pct, critical_pct, reserve_pct)."""
-    data = yaml.safe_load((SCENARIOS_DIR / 'charging_day.yaml').read_text(encoding='utf-8'))
+    data = load('charging_day')[0].model_dump(mode='json')
     for station in data['floor']['stations']:
         if station['kind'] == 'charger' and station['node'] not in chargers:
             station['kind'] = 'pickup'
@@ -28,7 +28,7 @@ def charging_world(robots, chargers=('C1', 'C2', 'C3'), missions=(), **levels):
     data['missions'] = list(missions)
     if levels:
         data['robot_models'][0]['charge'] = levels
-    return FleetHarness(parse(yaml.safe_dump(data, sort_keys=False), 'test'))
+    return FleetHarness(parse_world(yaml.safe_dump(data, sort_keys=False), 'test'))
 
 
 def charges(serial=None):

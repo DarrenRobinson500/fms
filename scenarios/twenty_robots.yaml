@@ -1,24 +1,12 @@
 name: twenty_robots
 description: Twenty tugs on one ring through a hall, all driving a lap the same way; the S4 acceptance scenario.
 seed: 42
-duration_s: 300
+duration_min: 5
 speed: 20
 site: Sim twenty
-floor:
-  name: Hall
-  level: 0
-  map: {width_m: 30, height_m: 20, resolution_m: 0.2}
-  nodes: {N00: [3, 3], N01: [9, 3], N02: [15, 3], N03: [21, 3], N04: [27, 3], N10: [3, 8], N11: [9, 8], N12: [15, 8], N13: [21, 8], N14: [27, 8], N20: [3, 13], N21: [9, 13], N22: [15, 13], N23: [21, 13], N24: [27, 13], N30: [3, 18], N31: [9, 18], N32: [15, 18], N33: [21, 18], N34: [27, 18]}
-  edges: [[N00, N01, 1.5], [N01, N02, 1.5], [N02, N03, 1.5], [N03, N04, 1.5], [N04, N14, 1.5], [N14, N13, 1.5], [N13, N12, 1.5], [N12, N11, 1.5], [N11, N21, 1.5], [N21, N22, 1.5], [N22, N23, 1.5], [N23, N24, 1.5], [N24, N34, 1.5], [N34, N33, 1.5], [N33, N32, 1.5], [N32, N31, 1.5], [N31, N30, 1.5], [N30, N20, 1.5], [N20, N10, 1.5], [N10, N00, 1.5]]
-  stations: [{name: Dock, node: N00, kind: charger}]
-robot_models:
-  - name: Sim tug
-    footprint_length_m: 1.0
-    footprint_width_m: 0.6
-    max_speed_mps: 1.2
-    min_run_width_m: 0.9
+floor: twenty_hall
 robots:
-  - {count: 20, serial: 'SIM{:02d}', first: 1, model: Sim tug, nodes: [N00, N01, N02, N03, N04, N14, N13, N12, N11, N21, N22, N23, N24, N34, N33, N32, N31, N30, N20, N10]}
+  - {count: 20, serial: 'SIM{:02d}', first: 1, model: tug, nodes: [N00, N01, N02, N03, N04, N14, N13, N12, N11, N21, N22, N23, N24, N34, N33, N32, N31, N30, N20, N10]}
 # One lap each, all starting together so every robot keeps its distance to the one ahead (traffic is S5).
 script:
   - {at: 1, robot: SIM01, order: [N00, N01, N02, N03, N04, N14, N13, N12, N11, N21, N22, N23, N24, N34, N33, N32, N31, N30, N20, N10, N00]}

@@ -19,6 +19,8 @@ class Site(models.Model):
     """One site the fleet works on. The FMS runs one site per server pair; the table allows more."""
     name = models.CharField(max_length=200, unique=True)
     time_zone = models.CharField(max_length=64, default='Australia/Sydney', validators=[validate_time_zone])
+    is_simulated = models.BooleanField(default=False, help_text='Made by the simulator for a scenario. The '
+                                       'simulator changes only sites it made (apps.sim.setup).')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)

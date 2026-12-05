@@ -1,0 +1,8 @@
+name: Sim UV
+footprint_length_m: 0.7
+footprint_width_m: 0.6
+max_speed_mps: 0.8
+min_run_width_m: 0.8
+capabilities: [uv_surface]
+lamp_irradiance_w_m2: 1.2
+battery: {capacity_wh: 800, idle_w: 20, drive_w: 120, lamp_w: 400, charge_w: 400}

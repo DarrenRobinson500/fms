@@ -28,7 +28,9 @@ export default function AppShell({ app, user, nav, children }) {
     <div className="min-h-screen bg-background flex flex-col">
       <header className="bg-surface border-b border-border px-6 py-3 flex items-center justify-between gap-6">
         <div className="flex items-center gap-6">
-          <h1 className="text-lg font-semibold text-primary whitespace-nowrap">Fleet · {appLabel(app)}</h1>
+          <h1 className="text-lg font-semibold text-primary whitespace-nowrap">
+            <a href={withHandoff(AUTH_BASE)} className="hover:underline" title="The overview of the whole system">Fleet</a> · {appLabel(app)}
+          </h1>
           {nav}
         </div>
         <div className="flex items-center gap-4 text-sm">

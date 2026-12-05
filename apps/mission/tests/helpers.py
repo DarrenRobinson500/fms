@@ -7,7 +7,7 @@ import yaml
 
 from apps.mission import routing
 from apps.mission.intake import Request, submit
-from apps.sim.scenario import SCENARIOS_DIR, parse
+from apps.sim.scenario import load, parse_world
 from apps.sim.setup import prepare
 from apps.site.models import Station
 
@@ -17,7 +17,8 @@ UV_MODEL = {'name': 'Sim UV', 'footprint_length_m': 0.7, 'footprint_width_m': 0.
 
 
 def scenario_data():
-    return yaml.safe_load((SCENARIOS_DIR / 'hundred_missions.yaml').read_text(encoding='utf-8'))
+    """The acceptance world as data: the scenario with its floor and robot models written in."""
+    return load('hundred_missions')[0].model_dump(mode='json')
 
 
 def scenario(robots=None, missions=(), uv=False, edit_floor=None, script=()):
@@ -37,7 +38,7 @@ def scenario(robots=None, missions=(), uv=False, edit_floor=None, script=()):
     data['script'] = list(script)
     if edit_floor:
         edit_floor(data['floor'])
-    return parse(yaml.safe_dump(data, sort_keys=False), 'test')
+    return parse_world(yaml.safe_dump(data, sort_keys=False), 'test')
 
 
 def world(**kwargs):

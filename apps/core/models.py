@@ -97,6 +97,9 @@ class StaffProfile(models.Model):
     last_name = models.CharField(max_length=150, blank=True)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.STAFF)
     functions = models.ManyToManyField(Function, blank=True, related_name='staff_profiles')
+    # Where they work (apps.site.scope): whole sites, and single floors. Neither set means everywhere.
+    sites = models.ManyToManyField('site.Site', blank=True, related_name='+')
+    floors = models.ManyToManyField('site.Floor', blank=True, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

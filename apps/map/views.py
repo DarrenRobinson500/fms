@@ -1,6 +1,6 @@
 """Maps API (rooted at /api/map/). Everyone signed in may read maps; changing drafts needs site.maps, and
 publishing and rolling back need site.map_publish. Published versions never change (409). Every change is
-written to the audit log."""
+written to the audit log. Maps of floors outside a person's scope (apps.site.scope) are not found."""
 from django.db import transaction
 from django.db.models import ProtectedError, Q
 from django.http import FileResponse
@@ -9,13 +9,15 @@ from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.exceptions import NotFound
 from rest_framework.views import APIView
 
 from apps.core import audit
 from apps.core.permissions import HasCapability
+from apps.site import scope
 from apps.site.models import Floor
 
-from . import checks, graph, services
+from . import checks, graph, graph_yaml, services
 from .grid import GridError
 from .models import MapCurrent, MapEdge, MapLocked, MapNode, MapVersion, MapZone
 from .serializers import (GridUploadSerializer, MapCurrentSerializer, MapEdgeSerializer, MapNodeSerializer,
@@ -39,7 +41,25 @@ def _error(exc):
 
 
 class MapView(APIView):
-    """A MapLocked raised anywhere below a view (the models' own guard) is a 409, not a 500."""
+    """A MapLocked raised anywhere below a view (the models' own guard) is a 409, not a 500.
+
+    `scoped_by` says what the URL names, so the floor it is on can be checked against the person's scope
+    before the view runs: 'version' (pk is a map version), 'change' (pk is a map change) or 'floor'."""
+    scoped_by = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.scoped_by is None or scope.everywhere(request.user):
+            return
+        if self.scoped_by == 'floor':
+            floor = kwargs['floor']
+        elif self.scoped_by == 'version':
+            floor = MapVersion.objects.filter(pk=kwargs['pk']).values_list('floor_id', flat=True).first()
+        else:
+            from .models import MapChange
+            floor = MapChange.objects.filter(pk=kwargs['pk']).values_list('floor_id', flat=True).first()
+        if not scope.allows(request.user, floor):
+            raise NotFound()
 
     def handle_exception(self, exc):
         if isinstance(exc, MapLocked):
@@ -60,7 +80,8 @@ class VersionListView(MapView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
-        qs = MapVersion.objects.select_related('created_by', 'published_by').prefetch_related('editors')
+        qs = scope.limit(MapVersion.objects.select_related('created_by', 'published_by').prefetch_related('editors'),
+                         request.user)
         if request.query_params.get('floor'):
             qs = qs.filter(floor_id=request.query_params['floor'])
         if request.query_params.get('status'):
@@ -69,7 +90,7 @@ class VersionListView(MapView):
 
     def post(self, request):
         floor = Floor.objects.filter(pk=request.data.get('floor') or None).first()
-        if floor is None:
+        if floor is None or not scope.allows(request.user, floor.pk):
             return Response({'floor': ['Choose the floor this map is of.']}, status=status.HTTP_400_BAD_REQUEST)
         upload = GridUploadSerializer(data=request.data)
         upload.is_valid(raise_exception=True)
@@ -84,6 +105,7 @@ class VersionListView(MapView):
 
 class VersionDetailView(MapView):
     """GET; PATCH {reason} and DELETE for a draft only."""
+    scoped_by = 'version'
     permission_classes = EDIT
 
     def get(self, request, pk):
@@ -115,6 +137,7 @@ class VersionDetailView(MapView):
 
 class NewDraftView(MapView):
     """POST {reason}: a draft copied from this version."""
+    scoped_by = 'version'
     permission_classes = EDIT
 
     def post(self, request, pk):
@@ -125,6 +148,7 @@ class NewDraftView(MapView):
 
 class GridView(MapView):
     """GET: the normalised grid as a PNG. PUT multipart (yaml, image, reason): replace a draft's grid."""
+    scoped_by = 'version'
     permission_classes = EDIT
     parser_classes = [MultiPartParser, FormParser]
 
@@ -153,6 +177,7 @@ class GridView(MapView):
 
 class GraphView(MapView):
     """GET: the route graph and zones as one fleet-route-graph/1 document. PUT the same: replaces a draft's."""
+    scoped_by = 'version'
     permission_classes = EDIT
 
     def get(self, request, pk):
@@ -171,7 +196,89 @@ class GraphView(MapView):
         return Response(counts)
 
 
+class GraphYamlView(MapView):
+    """The route graph and zones as the editor's YAML (apps.map.graph_yaml). GET {yaml}. PUT {yaml, reason}:
+    replaces a draft's, audited; 400 with {errors: [{message, line}]} if the text has problems."""
+    scoped_by = 'version'
+    permission_classes = EDIT
+
+    def get(self, request, pk):
+        return Response({'yaml': graph_yaml.to_yaml(graph.export(get_object_or_404(MapVersion, pk=pk)))})
+
+    def put(self, request, pk):
+        version, refused = _draft(pk)
+        if refused:
+            return refused
+        try:
+            counts = graph_yaml.import_text(request.user, version, str(request.data.get('yaml', '')),
+                                            request.data.get('reason', ''))
+        except graph.GraphError as exc:
+            return Response({'detail': 'The route graph has problems to put right first.',
+                             'errors': getattr(exc, 'placed', [{'message': m, 'line': None} for m in exc.problems])},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response(counts)
+
+
+class GraphYamlCheckView(MapView):
+    """POST {yaml}: the editor's problems with their lines, and the graph to draw. Changes nothing."""
+    scoped_by = 'version'
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        version = get_object_or_404(MapVersion, pk=pk)
+        return Response(graph_yaml.check(version, str(request.data.get('yaml', ''))))
+
+
+class SimulateView(MapView):
+    """POST {name}: a simulator floor made from this version (apps.sim.layouts), as a draft on the Scenarios
+    page's Floors tab. Changes nothing on the real floor. Needs site.simulations."""
+    scoped_by = 'version'
+    permission_classes = [IsAuthenticated, HasCapability('site', 'simulations')]
+
+    def post(self, request, pk):
+        from apps.sim import layouts, scenario_services
+        from apps.sim.models import SimScenario
+        version = get_object_or_404(MapVersion.objects.select_related('floor__site'), pk=pk)
+        try:
+            record = scenario_services.create(request.user, (request.data.get('name') or '').strip(),
+                                              kind=SimScenario.Kind.FLOOR, text=layouts.floor_from_map(version),
+                                              reason=f'from map version {version.pk}')
+        except scenario_services.ScenarioRefused as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'kind': record.kind, 'name': record.name}, status=status.HTTP_201_CREATED)
+
+
+class FromSimFloorView(MapView):
+    """GET ?floor=<key>: the editor's YAML for this draft from a simulator floor (its draft if it has one, else
+    what is published, or the library's), moved onto this version's grid. Changes nothing: the page puts it in the editor to check and save."""
+    scoped_by = 'version'
+    permission_classes = EDIT
+
+    def get(self, request, pk):
+        from apps.sim import layouts
+        from apps.sim.scenario import ScenarioError, diagnose_part
+        from apps.sim.scenario_services import draft_part
+        version = get_object_or_404(MapVersion, pk=pk)
+        key = request.query_params.get('floor', '')
+        text = draft_part('floor', key)
+        if text is None:
+            return Response({'detail': f'There is no simulator floor {key}.'}, status=status.HTTP_404_NOT_FOUND)
+        spec, problems = diagnose_part('floor', text)
+        if spec is None or problems:
+            return Response({'detail': f'The simulator floor {key} does not load.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'yaml': layouts.map_text_from_floor(spec, version, key)})
+
+
+class GraphSchemaView(APIView):
+    """GET: the JSON schema of the route graph's YAML, for the editor's suggestions."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(graph_yaml.SCHEMA)
+
+
 class ChecksView(MapView):
+    scoped_by = 'version'
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
@@ -183,6 +290,7 @@ class ChecksView(MapView):
 
 class PublishView(MapView):
     """POST {acknowledge_warnings, reason}."""
+    scoped_by = 'version'
     permission_classes = PUBLISH
 
     def post(self, request, pk):
@@ -200,6 +308,7 @@ class PublishView(MapView):
 
 class CurrentView(MapView):
     """GET: the floor's current version (404 if it has none yet)."""
+    scoped_by = 'floor'
     permission_classes = [IsAuthenticated]
 
     def get(self, request, floor):
@@ -211,6 +320,7 @@ class CurrentView(MapView):
 
 class RollbackView(MapView):
     """POST {version, reason}: make an earlier published version current again (FMS-MAP-04)."""
+    scoped_by = 'floor'
     permission_classes = PUBLISH
 
     def post(self, request, floor):
@@ -238,6 +348,7 @@ def _part_views(model, serializer_class, label):
                 edge.save(update_fields=['length_m'])
 
     class ListView(MapView):
+        scoped_by = 'version'
         permission_classes = EDIT
 
         def get(self, request, pk):
@@ -257,6 +368,7 @@ def _part_views(model, serializer_class, label):
             return Response(serializer_class(obj).data, status=status.HTTP_201_CREATED)
 
     class DetailView(MapView):
+        scoped_by = 'version'
         permission_classes = EDIT
 
         def get(self, request, pk, part):
@@ -318,7 +430,7 @@ class ChangeListView(MapView):
     def get(self, request):
         from .models import MapChange
         from .serializers import MapChangeSerializer
-        qs = MapChange.objects.select_related('floor', 'published', 'decided_by')
+        qs = scope.limit(MapChange.objects.select_related('floor', 'published', 'decided_by'), request.user)
         if request.query_params.get('floor'):
             qs = qs.filter(floor_id=request.query_params['floor'])
         if request.query_params.get('open') in ('1', 'true'):
@@ -330,6 +442,7 @@ class ChangeListView(MapView):
 
 class ChangeDetailView(MapView):
     """GET: a change with its evidence passes (FMS-MCH-02)."""
+    scoped_by = 'change'
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
@@ -342,6 +455,7 @@ class ChangeDetailView(MapView):
 class ChangeDecisionView(MapView):
     """POST approve {acknowledge_warnings, reason}, reject {reason} or clear {reason}. Approving publishes a
     new version, so it needs site.map_publish, as rejecting does; clearing, see _may_clear."""
+    scoped_by = 'change'
     permission_classes = [IsAuthenticated]
     action = None
 
@@ -373,6 +487,7 @@ class ChangeDecisionView(MapView):
 
 class StalenessView(MapView):
     """GET: how long since each edge of the floor's current map was observed (FMS-MCH-05), stalest first."""
+    scoped_by = 'floor'
     permission_classes = [IsAuthenticated]
 
     def get(self, request, floor):
@@ -412,6 +527,7 @@ class SigningKeyView(APIView):
 class PackageView(MapView):
     """GET: a published version as robots receive it: its grid (PNG, base64) and route graph, with the hash
     and signature downloadMap carries. Robots' credentials for this are the ICD's (FMS-SEC-02)."""
+    scoped_by = 'version'
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):

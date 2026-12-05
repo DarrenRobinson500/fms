@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
+import CancelAll from '../components/CancelAll'
 import { MISSION_KINDS, PRIORITIES, askMission, cancelMission, getMissions, getStations } from '../api'
 
 // Missions: the list (active or ended, by floor), asking for one, and cancelling. Cancelling your own needs
@@ -90,7 +91,7 @@ function CancelControl({ mission, onDone }) {
   )
 }
 
-export default function MissionsPage({ floorId, canAsk }) {
+export default function MissionsPage({ floorId, canAsk, canCancelAll }) {
   const [which, setWhich] = useState('active')
   const [missions, setMissions] = useState([])
   const [stations, setStations] = useState([])
@@ -112,10 +113,13 @@ export default function MissionsPage({ floorId, canAsk }) {
   return (
     <div className="space-y-4">
       {canAsk && <AskForm stations={stations.filter(s => !floorId || s.floor === floorId)} onDone={load} />}
-      <div className="flex gap-3 text-sm">
+      <div className="flex items-center gap-3 text-sm">
         {[['active', 'Active'], ['ended', 'Ended']].map(([v, l]) => (
           <button key={v} onClick={() => setWhich(v)} className={which === v ? 'font-medium text-primary underline' : 'text-muted'}>{l}</button>
         ))}
+        {canCancelAll && which === 'active' && missions.length > 0 && (
+          <span className="ml-auto"><CancelAll floorId={floorId} onDone={load} /></span>
+        )}
       </div>
       <ErrorText error={error} />
       <table className="w-full text-sm bg-surface border border-border rounded-lg">

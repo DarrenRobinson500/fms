@@ -1,88 +1,17 @@
 name: moved_shelf
 description: S9 acceptance. Three tugs carry missions on the 3 x 3 grid while, ten minutes in, a shelf is moved into the corridor to the store room and stays. Robots passing see it; the FMS blocks that corridor once it has been seen on two passes ten minutes apart (semi-static), then proposes the change once two robots have seen it on three passes over a day (static). Approved, the new map reaches each robot only when it is idle.
 seed: 9
-duration_s: 93600
+duration_min: 1560
 speed: 10
 site: Sim moved shelf
-floor:
-  name: Store hall
-  level: 0
-  map: {width_m: 28, height_m: 24, resolution_m: 0.2}
-  nodes:
-    G00: [6, 4]
-    G10: [14, 4]
-    G20: [22, 4]
-    G01: [6, 12]
-    G11: [14, 12]
-    G21: [22, 12]
-    G02: [6, 20]
-    G12: [14, 20]
-    G22: [22, 20]
-    S_W0: [2, 4]
-    S_W1: [2, 12]
-    S_W2: [2, 20]
-    S_E0: [26, 4]
-    S_E1: [26, 12]
-    S_E2: [26, 20]
-    ST: [2, 8.5]
-    P1: [6, 1]
-    P2: [22, 1]
-    P3: [6, 23]
-    P4: [22, 23]
-  edges:
-    - [G00, G10, 2.0]
-    - [G10, G20, 2.0]
-    - [G01, G11, 2.0]
-    - [G11, G21, 2.0]
-    - [G02, G12, 2.0]
-    - [G12, G22, 2.0]
-    - [G00, G01, 2.0]
-    - [G01, G02, 2.0]
-    - [G10, G11, 2.0]
-    - [G11, G12, 2.0]
-    - [G20, G21, 2.0]
-    - [G21, G22, 2.0]
-    - [G00, S_W0, 1.2]
-    - [G01, S_W1, 1.2]
-    - [G02, S_W2, 1.2]
-    - [G20, S_E0, 1.2]
-    - [G21, S_E1, 1.2]
-    - [G22, S_E2, 1.2]
-    # The corridor to the store room, where the shelf ends up.
-    - [G01, ST, 1.2]
-    - [G00, P1, 1.2]
-    - [G20, P2, 1.2]
-    - [G02, P3, 1.2]
-    - [G22, P4, 1.2]
-  stations:
-    - {name: West 1, node: S_W0, kind: pickup}
-    - {name: West 2, node: S_W1, kind: pickup}
-    - {name: West 3, node: S_W2, kind: pickup}
-    - {name: East 1, node: S_E0, kind: dropoff}
-    - {name: East 2, node: S_E1, kind: dropoff}
-    - {name: East 3, node: S_E2, kind: dropoff}
-    - {name: Store, node: ST, kind: pickup}
-    - {name: Park 1, node: P1, kind: parking}
-    - {name: Park 2, node: P2, kind: parking}
-    - {name: Park 3, node: P3, kind: parking}
-    - {name: Park 4, node: P4, kind: parking}
-robot_models:
-  - name: Sim tug
-    footprint_length_m: 1.0
-    footprint_width_m: 0.6
-    max_speed_mps: 1.2
-    min_run_width_m: 0.9
-    payload_kg: 100
-    sensor_range_m: 3.0
-    # A battery big enough for the whole run: charging is S8's, not this scenario's.
-    battery: {capacity_wh: 20000, idle_w: 20, drive_w: 150, charge_w: 500}
+floor: store_hall
 robots:
-  - {serial: MS01, model: Sim tug, node: P1}
-  - {serial: MS02, model: Sim tug, node: P2}
-  - {serial: MS03, model: Sim tug, node: P3}
+  - {serial: MS01, model: tug_20kwh, node: P1}
+  - {serial: MS02, model: tug_20kwh, node: P2}
+  - {serial: MS03, model: tug_20kwh, node: P3}
 missions:
   # Between the west and east stations all day; West 2 is beside the store corridor, so robots pass the shelf.
-  - {generate: 1560, every_s: 60, stations: [West 1, West 2, West 3, East 1, East 2, East 3], priorities: {normal: 1}}
+  - {every_s: 60, stations: [West 1, West 2, West 3, East 1, East 2, East 3], priorities: {normal: 1}}
 script:
   # The shelf, moved into the store corridor (G01 to ST, 1.2 m wide): it closes it to every tug.
   - {at: 600, obstacle: {name: shelf, x: 4, y: 10.25, radius: 0.5}}

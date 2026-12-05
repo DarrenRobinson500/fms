@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ErrorText, inputCls } from '../../../shared/AppShell'
+import useTitle from '../../../shared/useTitle'
 import { getCurrentMap, getGraph, getOpenChanges } from '../api'
+import CancelAll from '../components/CancelAll'
 import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
+import StopSimulation from '../components/StopSimulation'
 import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
 
 // The live map (build spec S7): one floor at a time, updated over the WebSocket feed. Beside it the floor's
@@ -41,10 +44,15 @@ function useFloorMap(floorId) {
   return map
 }
 
+// The floors the person works on (the server leaves out the rest), grouped by site when there is more than one.
 export function FloorPicker({ floors, value, onChange }) {
+  const sites = [...new Set(floors.map(f => f.site_name))]
+  const option = f => <option key={f.id} value={f.id}>{f.name}</option>
   return (
     <select aria-label="Floor" className={inputCls} value={value || ''} onChange={e => onChange(Number(e.target.value))}>
-      {floors.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+      {sites.length > 1
+        ? sites.map(site => <optgroup key={site} label={site}>{floors.filter(f => f.site_name === site).map(option)}</optgroup>)
+        : floors.map(option)}
     </select>
   )
 }
@@ -106,7 +114,8 @@ function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }
   )
 }
 
-export default function MapPage({ floors, floorId, onFloor }) {
+export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation }) {
+  useTitle('Map')
   const { version, graph, error, changes } = useFloorMap(floorId)
   const feed = useFleetFeed(floorId)
   const [selected, setSelected] = useState(null)
@@ -130,6 +139,7 @@ export default function MapPage({ floors, floorId, onFloor }) {
         <span className={feed.connected ? 'text-success' : 'text-warning'} data-testid="feed">
           {feed.refused || (feed.connected ? 'Live' : 'Connecting…')}
         </span>
+        {canStopSimulation && <span className="ml-auto"><StopSimulation /></span>}
       </div>
       <ErrorText error={error} />
       <div className="flex gap-4 flex-1 min-h-0">
@@ -150,7 +160,10 @@ export default function MapPage({ floors, floorId, onFloor }) {
             </ul>
           </section>
           <section className="bg-surface border border-border rounded-lg p-2">
-            <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
+              {canCancelAll && active.length > 0 && <CancelAll floorId={floorId} />}
+            </div>
             <ul className="text-sm">
               {active.length === 0 && <li className="px-3 py-1 text-muted">None under way or waiting.</li>}
               {active.map(m => (

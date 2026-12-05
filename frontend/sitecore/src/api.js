@@ -6,6 +6,11 @@ const post = send('POST')
 const patch = send('PATCH')
 
 export const getSites = () => request(`${BASE}/sites/`)
+// Site files (apps.site.site_file): export, then import by plan and apply.
+export const siteFileUrl = (siteId) => `${BASE}/sites/${siteId}/file/`
+export const planSiteFile = (yaml) => request(`${BASE}/site-file/plan/`, { method: 'POST', body: JSON.stringify({ yaml }) })
+export const applySiteFile = (yaml, token) =>
+  request(`${BASE}/site-file/apply/`, { method: 'POST', body: JSON.stringify({ yaml, token }) })
 export const createSite = (payload) => post('/sites/', payload)
 export const updateSite = (id, payload) => patch(`/sites/${id}/`, payload)
 
@@ -46,6 +51,17 @@ export const uploadVersion = (floorId, yamlFile, imageFile, reason) => {
 export const newDraft = (versionId, reason) => mapPost(`/versions/${versionId}/draft/`, { reason })
 export const deleteDraft = (versionId) => request(`${MAP}/versions/${versionId}/`, { method: 'DELETE' })
 export const getGraph = (versionId) => request(`${MAP}/versions/${versionId}/graph/`)
+// Copying a layout between a real map and a simulator floor (apps.sim.layouts).
+export const simulateVersion = (versionId, name) =>
+  request(`${MAP}/versions/${versionId}/simulate/`, { method: 'POST', body: JSON.stringify({ name }) })
+export const fromSimFloor = (versionId, floor) =>
+  request(`${MAP}/versions/${versionId}/from-sim-floor/?floor=${encodeURIComponent(floor)}`)
+// The route graph as the editor's YAML (written as a simulator floor writes its graph).
+export const getGraphYaml = (versionId) => request(`${MAP}/versions/${versionId}/graph/yaml/`)
+export const putGraphYaml = (versionId, yaml, reason) =>
+  request(`${MAP}/versions/${versionId}/graph/yaml/`, { method: 'PUT', body: JSON.stringify({ yaml, reason }) })
+export const checkGraphYaml = (versionId, yaml) =>
+  request(`${MAP}/versions/${versionId}/graph/yaml/check/`, { method: 'POST', body: JSON.stringify({ yaml }) })
 export const putGraph = (versionId, graph, reason) =>
   request(`${MAP}/versions/${versionId}/graph/`, { method: 'PUT', body: JSON.stringify({ graph, reason }) })
 export const getChecks = (versionId) => request(`${MAP}/versions/${versionId}/checks/`)
@@ -75,4 +91,30 @@ export const getRobotEvents = (id) => request(`/api/robot/robots/${id}/events/?p
 export const getScenarios = () => request('/api/sim/scenarios/')
 export const getRuns = () => request('/api/sim/runs/')
 export const startRun = (payload) => request('/api/sim/runs/', { method: 'POST', body: JSON.stringify(payload) })
+export const getRun = (id) => request(`/api/sim/runs/${id}/`)
+export const getLiveRun = () => request('/api/sim/runs/live/')
 export const stopRun = (id) => request(`/api/sim/runs/${id}/stop/`, { method: 'POST', body: '{}' })
+export const deleteRun = (id) => request(`/api/sim/runs/${id}/`, { method: 'DELETE' })
+export const clearRuns = () => request('/api/sim/runs/', { method: 'DELETE' })
+export const getRunReport = (id) => request(`/api/sim/runs/${id}/report/`)
+
+// Scenarios, floors and robot models (the Scenarios page): each kind has the same calls. Site ones have a draft
+// (editable, and usable) and published versions (never change); the library is read-only.
+const KIND_PATHS = { scenario: 'scenarios', floor: 'floors', robot_model: 'robot-models' }
+const base = (kind = 'scenario') => `/api/sim/${KIND_PATHS[kind]}`
+const enc = encodeURIComponent
+export const listDocuments = (kind) => request(`${base(kind)}/`)
+export const getSchemas = () => request('/api/sim/schemas/')
+export const getGraphSchema = () => request(`${MAP}/graph-schema/`)
+export const getScenario = (name, kind) => request(`${base(kind)}/${enc(name)}/`)
+export const createScenario = (payload, kind) => request(`${base(kind)}/`, { method: 'POST', body: JSON.stringify(payload) })
+// base: the draft_sha256 last had; the server answers 409 if someone else has saved since.
+export const saveScenarioDraft = (name, yaml, kind, sha) =>
+  request(`${base(kind)}/${enc(name)}/draft/`, { method: 'PUT', body: JSON.stringify({ yaml, base: sha }) })
+export const publishScenario = (name, yaml, reason, kind) =>
+  request(`${base(kind)}/${enc(name)}/publish/`, { method: 'POST', body: JSON.stringify({ yaml, reason }) })
+export const getScenarioVersion = (name, number, kind) => request(`${base(kind)}/${enc(name)}/versions/${number}/`)
+export const checkScenario = (yaml, name, kind) =>
+  request(`${base(kind)}/check/`, { method: 'POST', body: JSON.stringify({ yaml, name }) })
+export const scenarioDownloadUrl = (name, version, kind) =>
+  `${base(kind)}/${enc(name)}/download/${version ? `?version=${version}` : ''}`

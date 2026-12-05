@@ -39,7 +39,7 @@ class RobotRefusesTest(TestCase):
         self.current = MapCurrent.objects.select_related('version').get(floor=self.h.version.floor)
 
     def robot(self, key=None):
-        model = load('moved_shelf')[0].model('Sim tug')
+        model = load('moved_shelf')[0].model('Sim tug 20 kWh')
         return VirtualRobot('T1', model, 'P1', (6, 1), 'floor-old', random.Random(1),
                             map_key=signing.public_key_b64() if key is None else key)
 
@@ -70,8 +70,8 @@ class RobotRefusesTest(TestCase):
 class PushTest(TestCase):
 
     def test_a_busy_robot_gets_the_new_map_when_its_mission_is_done(self):
-        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug', 'node': 'P1'},
-                                {'serial': 'MS02', 'model': 'Sim tug', 'node': 'P4'}])
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'},
+                                {'serial': 'MS02', 'model': 'Sim tug 20 kWh', 'node': 'P4'}])
         h.run(3)
         trip = ask(h.stations, source='West 1', destination='East 3', now=at(h.now))
         h.missions.append(trip.pk)
@@ -109,21 +109,21 @@ class PushTest(TestCase):
 class DynamicLayerTest(TestCase):
 
     def test_a_route_not_yet_released_goes_round_a_hazard(self):
-        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug', 'node': 'P1'},
-                                {'serial': 'MS02', 'model': 'Sim tug', 'node': 'P4'}])
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'},
+                                {'serial': 'MS02', 'model': 'Sim tug 20 kWh', 'node': 'P4'}])
         h.run(3)
         trip = ask(h.stations, source='West 1', destination='West 3', now=at(h.now))
         h.missions.append(trip.pk)
         h.run(10, until=lambda h: Mission.objects.get(pk=trip.pk).robot_id is not None)
         key = robot_key('fleetsim', Mission.objects.get(pk=trip.pk).robot.serial)
         plan = h.traffic.plans[key]
-        self.assertIn(('G01', 'G02'), list(zip(plan.nodes, plan.nodes[1:])), 'the way it means to go')
+        self.assertIn(('G01', 'G01_02'), list(zip(plan.nodes, plan.nodes[1:])), 'the way it means to go')
         # A spill reported on the aisle it has yet to reach: closed at once.
         h.reports.append((robot_key('fleetsim', 'MS02'), {'geometry': {'type': 'Point', 'coordinates': [6.0, 16.0]},
                                                          'kind': 'hazard', 'extentM': 0.3, 'confidence': 0.9}))
         h.run(2)
         plan = h.traffic.plans[key]
-        self.assertNotIn(('G01', 'G02'), list(zip(plan.nodes, plan.nodes[1:])))
+        self.assertNotIn(('G01', 'G01_02'), list(zip(plan.nodes, plan.nodes[1:])))
         h.run(600, until=lambda h: Mission.objects.get(pk=trip.pk).status == Status.CLOSED)
         self.assertEqual(Mission.objects.get(pk=trip.pk).status, Status.CLOSED)
         self.assertEqual(h.sim.collisions, [])
