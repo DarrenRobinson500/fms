@@ -3,7 +3,7 @@ to traffic (no missions), with the simulator as referee."""
 import yaml
 
 from apps.mission.tests.harness import FleetHarness
-from apps.sim.scenario import parse
+from apps.sim.scenario import parse_world
 from apps.traffic.manager import Plan
 
 TUG = {'name': 'Sim tug', 'footprint_length_m': 1.0, 'footprint_width_m': 0.6, 'max_speed_mps': 1.2,
@@ -25,11 +25,11 @@ CORRIDOR = {'nodes': {'W1': [2, 3], 'W2': [2, 7], 'WC': [6, 5], 'K1': [10, 5], '
 
 def world(layout, robots):
     """robots: {serial: start node}."""
-    data = {'name': 'traffic_test', 'duration_s': 600, 'site': 'Traffic test',
+    data = {'name': 'traffic_test', 'duration_min': 10, 'site': 'Traffic test',
             'floor': {'name': 'Hall', 'map': {'width_m': 24, 'height_m': 12, 'resolution_m': 0.2}, **layout},
             'robot_models': [TUG],
             'robots': [{'serial': s, 'model': 'Sim tug', 'node': n} for s, n in robots.items()]}
-    return FleetHarness(parse(yaml.safe_dump(data, sort_keys=False), 'test'))
+    return FleetHarness(parse_world(yaml.safe_dump(data, sort_keys=False), 'test'))
 
 
 def key(serial):

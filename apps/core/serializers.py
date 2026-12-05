@@ -2,6 +2,8 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
+from apps.site.models import Floor, Site
+
 from .models import APPS, RESOURCE_REGISTRY, AuditLog, Function, StaffProfile, User
 from .permissions import is_admin, user_apps, user_capabilities
 
@@ -106,11 +108,17 @@ class PersonSerializer(serializers.ModelSerializer):
     role = serializers.ChoiceField(source='staff_profile.role', choices=StaffProfile.Role.choices, required=False)
     functions = serializers.PrimaryKeyRelatedField(source='staff_profile.functions', many=True, required=False,
                                                    queryset=Function.objects.all())
+    # Where they work (apps.site.scope): whole sites and single floors; neither means everywhere.
+    sites = serializers.PrimaryKeyRelatedField(source='staff_profile.sites', many=True, required=False,
+                                               queryset=Site.objects.all())
+    floors = serializers.PrimaryKeyRelatedField(source='staff_profile.floors', many=True, required=False,
+                                                queryset=Floor.objects.all())
     password = serializers.CharField(write_only=True, required=False)
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'is_active', 'first_name', 'last_name', 'role', 'functions', 'password',
+        fields = ['id', 'email', 'is_active', 'first_name', 'last_name', 'role', 'functions', 'sites', 'floors',
+                  'password',
                   'must_change_password', 'date_joined', 'last_login']
         read_only_fields = ['must_change_password', 'date_joined', 'last_login']
 
@@ -132,16 +140,20 @@ class PersonSerializer(serializers.ModelSerializer):
     def create(self, validated):
         profile = validated.pop('staff_profile', {})
         functions = profile.pop('functions', [])
+        sites, floors = profile.pop('sites', []), profile.pop('floors', [])
         user = User.objects.create_user(email=validated['email'], password=validated['password'],
                                         is_active=validated.get('is_active', True), **profile)
         user.must_change_password = True
         user.save(update_fields=['must_change_password'])
         user.staff_profile.functions.set(functions)
+        user.staff_profile.sites.set(sites)
+        user.staff_profile.floors.set(floors)
         return user
 
     def update(self, user, validated):
         profile_data = validated.pop('staff_profile', {})
         functions = profile_data.pop('functions', None)
+        scope = {k: profile_data.pop(k) for k in ('sites', 'floors') if k in profile_data}
         for field, value in validated.items():
             setattr(user, field, value)
         user.save()
@@ -151,6 +163,8 @@ class PersonSerializer(serializers.ModelSerializer):
         profile.save()
         if functions is not None:
             profile.functions.set(functions)
+        for field, value in scope.items():
+            getattr(profile, field).set(value)
         return user
 
 

@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from django.conf import settings
 from pydantic import ValidationError
 
-from .vda5050 import INBOUND, OUTBOUND
+from .vda5050 import CUSTOM_INBOUND, INBOUND, OUTBOUND
+
+READ = {**INBOUND, **CUSTOM_INBOUND}   # every topic the FMS reads
 
 MAX_PAYLOAD_BYTES = 256 * 1024
 
@@ -44,7 +46,7 @@ def topic_for(manufacturer, serial, kind):
 
 def subscriptions():
     """The topics the bridge subscribes to: every robot's inbound topics."""
-    return [str(topic_for('+', '+', kind)) for kind in INBOUND]
+    return [str(topic_for('+', '+', kind)) for kind in READ]
 
 
 def parse_topic(topic):
@@ -55,7 +57,7 @@ def parse_topic(topic):
     if t.interface != settings.VDA_INTERFACE or t.version != settings.VDA_MAJOR_VERSION:
         raise InvalidMessage(f'Topic {topic} is not {settings.VDA_INTERFACE}/{settings.VDA_MAJOR_VERSION}.',
                              topic=topic, manufacturer=t.manufacturer, serial=t.serial)
-    if t.kind not in INBOUND:
+    if t.kind not in READ:
         raise InvalidMessage(f'{t.kind} is not a topic the FMS reads.', topic=topic,
                              manufacturer=t.manufacturer, serial=t.serial)
     return t
@@ -84,7 +86,7 @@ def decode(topic, payload):
     if not isinstance(data, dict):
         raise InvalidMessage('The message must be a JSON object.', **ids)
     try:
-        message = INBOUND[t.kind].model_validate(data)
+        message = READ[t.kind].model_validate(data)
     except ValidationError as exc:
         raise InvalidMessage(f'{t.kind} does not match VDA 5050: {_describe(exc)}', **ids)
     if message.manufacturer != t.manufacturer or message.serialNumber != t.serial:

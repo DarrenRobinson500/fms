@@ -23,6 +23,7 @@ class Alert(models.Model):
         MISSION_FAILED = 'mission_failed', 'Mission failed'
         FLEETCORE = 'fleetcore', 'Fleet control halted'
         BATTERY = 'battery', 'Battery'
+        MAP_CHANGE = 'map_change', 'Map change'
 
     key = models.CharField(max_length=200, db_index=True)
     kind = models.CharField(max_length=20, choices=Kind.choices)

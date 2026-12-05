@@ -1,0 +1,5 @@
+name: Sim tug
+footprint_length_m: 1.0
+footprint_width_m: 0.6
+max_speed_mps: 1.2
+min_run_width_m: 0.9

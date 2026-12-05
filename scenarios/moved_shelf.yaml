@@ -1,0 +1,17 @@
+name: moved_shelf
+description: S9 acceptance. Three tugs carry missions on the 3 x 3 grid while, ten minutes in, a shelf is moved into the corridor to the store room and stays. Robots passing see it; the FMS blocks that corridor once it has been seen on two passes ten minutes apart (semi-static), then proposes the change once two robots have seen it on three passes over a day (static). Approved, the new map reaches each robot only when it is idle.
+seed: 9
+duration_min: 1560
+speed: 10
+site: Sim moved shelf
+floor: store_hall
+robots:
+  - {serial: MS01, model: tug_20kwh, node: P1}
+  - {serial: MS02, model: tug_20kwh, node: P2}
+  - {serial: MS03, model: tug_20kwh, node: P3}
+missions:
+  # Between the west and east stations all day; West 2 is beside the store corridor, so robots pass the shelf.
+  - {every_s: 60, stations: [West 1, West 2, West 3, East 1, East 2, East 3], priorities: {normal: 1}}
+script:
+  # The shelf, moved into the store corridor (G01 to ST, 1.2 m wide): it closes it to every tug.
+  - {at: 600, obstacle: {name: shelf, x: 4, y: 10.25, radius: 0.5}}

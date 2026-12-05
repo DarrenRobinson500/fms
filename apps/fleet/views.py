@@ -7,7 +7,10 @@
   admin) and a reason. 409 if none of them is stopped.
 - Alerts: the open ones (or all, newest first); acknowledging one needs the operator app. An alert about an
   event (a mission failed) clears when acknowledged; one about a condition clears when the condition ends.
-- Every command is audited (rule 8)."""
+- Every command is audited (rule 8).
+- Scope (apps.site.scope): a person whose scope is limited stops the robots on their floors (and any on no
+  floor yet), resumes only robots and floors in it, and sees only its stopped robots and its alerts, with
+  the fleet-wide ones."""
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -21,6 +24,7 @@ from apps.core import audit
 from apps.core.permissions import HasAppAccess, HasCapability
 from apps.robot.live import robot_key
 from apps.robot.models import Robot
+from apps.site import scope
 from apps.site.models import Floor
 
 from . import stop as fleet_stop
@@ -37,17 +41,18 @@ class StopView(APIView):
     def post(self, request):
         serializer = StopSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        command = fleet_stop.stop_fleet(request.user, serializer.validated_data['reason'])
+        command = fleet_stop.stop_fleet(request.user, serializer.validated_data['reason'],
+                                        floors=scope.floor_ids(request.user))
         return Response({'command': command.pk, 'robots': len(command.robots),
                          'detail': f'Stop sent to {len(command.robots)} robot(s).'}, status=status.HTTP_202_ACCEPTED)
 
 
-def stopped_robots():
+def stopped_robots(user=None):
     under_stop = fleet_stop.stopped()
     out = []
     for r in Robot.objects.select_related('current_map_version'):
         key = robot_key(r.manufacturer, r.serial)
-        if key in under_stop:
+        if key in under_stop and (user is None or scope.allows_robot(user, r)):
             out.append({'id': r.pk, 'key': key, 'name': r.name, 'since': under_stop[key]['since'],
                         'floor': r.current_map_version.floor_id if r.current_map_version_id else None})
     return out
@@ -58,8 +63,8 @@ class StatusView(APIView):
     permission_classes = READ
 
     def get(self, request):
-        open_ = Alert.objects.filter(cleared_at__isnull=True)
-        return Response({'stopped': stopped_robots(), 'alerts_open': open_.count(),
+        open_ = scope.limit_or_fleet_wide(Alert.objects.filter(cleared_at__isnull=True), request.user)
+        return Response({'stopped': stopped_robots(request.user), 'alerts_open': open_.count(),
                          'alerts_critical': open_.filter(severity=Alert.Severity.CRITICAL).count()})
 
 
@@ -78,11 +83,16 @@ class _ResumeView(APIView):
 
 class ResumeRobotView(_ResumeView):
     def post(self, request, pk):
-        return self.resume(request, robot=get_object_or_404(Robot, pk=pk))
+        robot = get_object_or_404(Robot.objects.select_related('current_map_version'), pk=pk)
+        if not scope.allows_robot(request.user, robot):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return self.resume(request, robot=robot)
 
 
 class ResumeFloorView(_ResumeView):
     def post(self, request, pk):
+        if not scope.allows(request.user, pk):
+            return Response(status=status.HTTP_404_NOT_FOUND)
         return self.resume(request, floor=get_object_or_404(Floor, pk=pk))
 
 
@@ -97,7 +107,7 @@ class AlertListView(APIView):
     permission_classes = READ
 
     def get(self, request):
-        alerts = Alert.objects.select_related('robot', 'acknowledged_by')
+        alerts = scope.limit_or_fleet_wide(Alert.objects.select_related('robot', 'acknowledged_by'), request.user)
         if request.query_params.get('state', 'open') == 'open':
             alerts = alerts.filter(cleared_at__isnull=True)
         floor = request.query_params.get('floor')
@@ -112,7 +122,7 @@ class AcknowledgeView(APIView):
     permission_classes = READ
 
     def post(self, request, pk):
-        alert = get_object_or_404(Alert, pk=pk)
+        alert = get_object_or_404(scope.limit_or_fleet_wide(Alert.objects.all(), request.user), pk=pk)
         if alert.acknowledged_at is None:
             before = {'acknowledged_at': None, 'cleared_at': alert.cleared_at and alert.cleared_at.isoformat()}
             alert.acknowledged_at, alert.acknowledged_by = timezone.now(), request.user

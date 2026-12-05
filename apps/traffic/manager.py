@@ -81,7 +81,7 @@ class Plan:
     nodes: list
     actions: dict = field(default_factory=dict)    # index in nodes -> [VDA 5050 actions]
     priority: str = 'normal'
-    kind: str = 'mission'                          # mission, charge, park or nudge
+    kind: str = 'mission'                          # mission, charge, park, patrol or nudge
     created: float = 0.0
     released: int = 0                              # the last node released (reserved) to the robot
     progress: int = 0                              # the last node the robot reached
@@ -93,6 +93,7 @@ class Plan:
     yield_to: list = field(default_factory=list)   # robots it moved aside for, after a deadlock
     yield_from: int = 0                            # where it waits for them (its refuge)
     yield_until: float = 0.0
+    map_id: str | None = None                      # the robot's map when the order was first sent
 
     def to_dict(self):
         out = asdict(self)
@@ -126,6 +127,7 @@ class View:
     live: dict
     fresh: bool                 # online, with a report no more than LIVE_STALE_S old
     occupied: set               # nodes its body is on
+    occupied_res: set = field(default_factory=set)   # ... as resources: at an aisle point, the lane it is in
 
 
 def _dt(ts):
@@ -145,10 +147,12 @@ class Traffic:
         self.nudged = {}                    # robot key -> when last asked to move aside
         self.locks = {}                     # corridor resource -> (TrafficLock id)
         self.last_occupied = {}             # robot key -> nodes, as last seen
+        self.occupied_res = {}              # robot key -> those nodes as resources (graph.occupy), unprefixed
         self.pinned = set()                 # robots with work under way (the dispatcher's): never asked to move
         self.stopped = set()                # robots under a fleet stop (fleetcore's): reserve nothing more
         self.stuck = set()                  # robots alerted as kept waiting STUCK_ALERT_S
         self.robots = {}
+        self.narrowed = {}                  # floor id -> the dynamic layer (the dispatcher's, apps.map.changes)
         self._registry_at = -math.inf
         self.stats = {'deadlocks': 0, 'resolved': 0, 'unresolved_alerts': 0, 'stuck_alerts': 0, 'nudges': 0,
                       'max_wait_s': 0.0, 'corridor_grants': 0}
@@ -186,7 +190,7 @@ class Traffic:
     def release(self, key, now):
         """An operator releases an offline robot's reservations (FMS-TRF-07). It keeps only the node it was
         last seen on, and its order is cancelled when it comes back."""
-        keep = {self._res(key, 'n:' + n) for n in self.last_occupied.get(key, ())}
+        keep = self._occupied(key)
         for resource in list(self.held.get(key, ())):
             if resource not in keep:
                 self._free(key, resource, now)
@@ -202,6 +206,7 @@ class Traffic:
     def step(self, now, live=None):
         """now: the FMS clock. live: {robot key: live state}, read from Redis if not given. Returns the
         messages to send, as (robot key, kind, body)."""
+        self._clamp_to(now)
         self._refresh(now)
         if live is None:
             live = read_live(list(self.robots))
@@ -210,8 +215,13 @@ class Traffic:
         for key in list(self.plans):
             if key not in self.robots:
                 self._drop(key, now)
+        for key in [k for k, held in self.held.items() if held and k not in self.robots]:
+            self._drop(key, now)   # off its floor (no map, or another floor's robot): it holds nothing here
+            self.last_occupied.pop(key, None)
+            self.occupied_res.pop(key, None)
         for key, view in views.items():
             self._progress(view, now, out)
+        self._avoid_closed()
         waits, self._blocking, self._blocked_on = {}, {}, {}
         for key in sorted((k for k in self.plans if k in views), key=self._rank):
             self._reserve(views[key], now, waits)
@@ -219,6 +229,29 @@ class Traffic:
             self._send(view, now, out)
         self._waiting(waits, views, now, out)
         return out
+
+    def _clamp_to(self, now):
+        """No time it keeps is later than now. The shared clock can go back (a faster simulator run ends and
+        it falls back to wall time, and fleetcore restores the plans that run left): a time in the future
+        would make every 'now - then >= limit' wait until the clock caught up, so a cancelled plan would
+        never settle, an order never taken never be dropped, and the robot stay busy to the dispatcher."""
+        for plan in self.plans.values():
+            for name in ('created', 'sent_at', 'cancelled_at', 'cancel_sent_at'):
+                value = getattr(plan, name)
+                if value is not None and value > now:
+                    setattr(plan, name, now)
+            plan.yield_until = min(plan.yield_until, now + YIELD_MAX_S)
+        for key, (other, resource, since) in list(self.waits.items()):
+            if since > now:
+                self.waits[key] = (other, resource, now)
+        for members, (first, alerted) in list(self.cycles.items()):
+            if first > now:
+                self.cycles[members] = (now, alerted)
+        for key, at in list(self.nudged.items()):
+            if at > now:
+                self.nudged[key] = now
+        if self._registry_at > now:
+            self._registry_at = -math.inf
 
     def _rank(self, key):
         plan = self.plans[key]
@@ -239,14 +272,15 @@ class Traffic:
                 continue
             key = robot_key(r.manufacturer, r.serial)
             self.robots[key] = Entry(key, r, version.floor_id, traffic_map(version.pk, passing),
-                                     routing.routes(version, r.model))
+                                     routing.routes(version, r.model, self.narrowed.get(version.floor_id, frozenset())))
 
     def _view(self, entry, state, now):
         when = reported_at(state)
         fresh = bool(state.get('online')) and when is not None and now - when <= LIVE_STALE_S
-        occupied = set()
+        occupied, occupied_res = set(), set()
         x, y = state.get('x'), state.get('y')
-        positions = entry.tmap.positions
+        tmap = entry.tmap
+        positions = tmap.positions
         last = state.get('last_node_id')
         if x is not None and positions:
             # Nearest of the node it last passed and those next to it: not some node that happens to be near
@@ -256,14 +290,34 @@ class Traffic:
             near = [k for k in near if k in positions] or list(positions)
             nearest = min(near, key=lambda k: math.hypot(positions[k][0] - x, positions[k][1] - y))
             occupied.add(nearest)
-            if math.hypot(positions[nearest][0] - x, positions[nearest][1] - y) > AT_NODE_M \
+            occupied_res.update(tmap.occupy(nearest, x, y))
+            # Kept left, a robot at a node can be a lane's offset from it, or a little more at a corner.
+            if math.hypot(positions[nearest][0] - x, positions[nearest][1] - y) > AT_NODE_M + 1.5 * self._offset(tmap) \
                     and state.get('last_node_id') in positions:
                 occupied.add(state['last_node_id'])   # between nodes: both ends are under it
+                occupied_res.update(tmap.occupy(state['last_node_id'], x, y))
         elif state.get('last_node_id') in positions:
             occupied.add(state['last_node_id'])
+            occupied_res.update(tmap.occupy(state['last_node_id']))
         if fresh:
             self.last_occupied[entry.key] = occupied
-        return View(entry, state, fresh, occupied)
+            self.occupied_res[entry.key] = occupied_res
+        return View(entry, state, fresh, occupied, occupied_res)
+
+    @staticmethod
+    def _offset(tmap):
+        return max(tmap.lane_offset.values(), default=0.0)
+
+    def _occupied(self, key):
+        """The resources under the robot as last seen. Taken over from another fleetcore (restore), only its
+        nodes are known: then all of each."""
+        if key in self.occupied_res:
+            return {self._res(key, r) for r in self.occupied_res[key]}
+        if key not in self.robots:
+            return set()
+        tmap = self.robots[key].tmap
+        return {self._res(key, r) for n in self.last_occupied.get(key, ()) if n in tmap.positions
+                for r in tmap.occupy(n)}
 
     # Resources.
 
@@ -306,7 +360,7 @@ class Traffic:
     def _step_resources(self, key, plan, i):
         """What going from node i to node i + 1 of the plan needs."""
         tmap, a, b = self.robots[key].tmap, plan.nodes[i], plan.nodes[i + 1]
-        return [self._res(key, tmap.step_resource(a, b)), self._res(key, 'n:' + b)]
+        return [self._res(key, tmap.step_resource(a, b)), *(self._res(key, r) for r in tmap.node_resources(a, b))]
 
     def _drop(self, key, now):
         self.plans.pop(key, None)
@@ -320,8 +374,7 @@ class Traffic:
         plan = self.plans.get(key)
         if not view.fresh:
             return   # FMS-TRF-07: hold everything, decide nothing
-        for node in view.occupied:   # whatever else: the nodes under it are its
-            resource = self._res(key, 'n:' + node)
+        for resource in self._occupied(key):   # whatever else: the nodes under it are its
             if self._free_for(key, resource):
                 self._take(key, resource, now)
         ours = plan is not None and live.get('order_id') == plan.order_id
@@ -355,7 +408,7 @@ class Traffic:
                 return
             if plan is not None:
                 return
-        keep = {self._res(key, 'n:' + n) for n in view.occupied}
+        keep = self._occupied(key)
         for resource in keep:
             if self._free_for(key, resource):
                 self._take(key, resource, now)
@@ -367,7 +420,9 @@ class Traffic:
             if seq // 2 != plan.progress:
                 plan.progress = seq // 2
                 self.changed = True
-        keep = {self._res(key, 'n:' + n) for n in [plan.nodes[plan.progress], *self.last_occupied.get(key, ())]}
+        tmap, p = self.robots[key].tmap, plan.progress
+        keep = self._occupied(key) | {self._res(key, r) for r in tmap.node_resources(
+            plan.nodes[p - 1] if p > 0 else None, plan.nodes[p])}
         for i in range(plan.progress, plan.released):
             keep.update(self._step_resources(key, plan, i))
         self._keep_only(key, keep, now)
@@ -403,7 +458,10 @@ class Traffic:
             return
         last = len(plan.nodes) - 1
         r = plan.released
+        closed = view.entry.routes.closed
         while r < last:
+            if closed and tuple(sorted(plan.nodes[r:r + 2])) in closed:
+                break   # the dynamic layer closed the way and no other was found (_avoid_closed): wait
             if self._ahead_s(key, plan, r) >= HORIZON_S and self._valid_end(key, plan, r):
                 break
             j = r + 1
@@ -424,6 +482,36 @@ class Traffic:
         if r != plan.released:
             plan.released = r
             self.changed = True
+
+    def _avoid_closed(self):
+        """Routes a plan whose part not yet released crosses an edge the dynamic layer has closed (an obstacle,
+        a hazard: apps.map.changes) another way, from its last released node on to its remaining stops. Where
+        there is no other way the plan stays, and _reserve releases nothing onto the closed edge."""
+        for key, plan in self.plans.items():
+            entry = self.robots.get(key)
+            if entry is None or not entry.routes.closed or plan.cancelled_at is not None:
+                continue
+            r = plan.released
+            if not any(tuple(sorted(plan.nodes[i:i + 2])) in entry.routes.closed for i in range(r, len(plan.nodes) - 1)):
+                continue
+            stops = sorted({i for i in range(r + 1, len(plan.nodes)) if plan.actions.get(i)} | {len(plan.nodes) - 1})
+            tail, actions, here = [plan.nodes[r]], {}, plan.nodes[r]
+            for i in stops:
+                leg = entry.routes.path(here, plan.nodes[i])
+                if leg is None:
+                    tail = None
+                    break
+                tail.extend(leg[1:])
+                if plan.actions.get(i):
+                    actions[r + len(tail) - 1] = plan.actions[i]
+                here = plan.nodes[i]
+            if tail is None:
+                continue
+            plan.nodes = plan.nodes[:r] + tail
+            plan.actions = {i: a for i, a in plan.actions.items() if i <= r} | actions
+            self.changed = True
+            fleetlog.log(logger, logging.INFO, 'route changed for the dynamic map layer', robot=key,
+                         order=plan.order_id)
 
     def _yielding(self, key, plan, now):
         """Is a robot that moved aside still waiting for the others to pass?"""
@@ -451,6 +539,10 @@ class Traffic:
         if plan is None or plan.cancelled_at is not None or not view.fresh:
             return
         if plan.sent_upto < 0:
+            # The map the robot is on, if an earlier one of its floor (it gets the new one when idle,
+            # apps.map.push): node keys and positions carry over, so the route is the same on either.
+            on = str(view.live.get('map_id') or '')
+            plan.map_id = on if on.startswith(f'floor{view.entry.floor}-v') else None
             out.append((key, 'order', self._order(view.entry, plan, 0)))
             plan.sent_upto, plan.sent_at = plan.released, now
         elif plan.released > plan.sent_upto and view.live.get('order_id') == plan.order_id:
@@ -462,10 +554,14 @@ class Traffic:
     def _order(entry, plan, start):
         """The order, or an update starting at the last node the robot was released (VDA 5050)."""
         tmap = entry.tmap
-        map_id = tmap.version.vda_map_id
+        map_id = plan.map_id or tmap.version.vda_map_id
         nodes = []
+        last = len(plan.nodes) - 1
         for i in range(start, len(plan.nodes)):
-            x, y = tmap.positions[plan.nodes[i]]
+            # Kept left on wide paths (graph.position): where it comes from and goes next decide which side.
+            x, y = tmap.position(plan.nodes[i - 1] if i > 0 else None, plan.nodes[i],
+                                 plan.nodes[i + 1] if i < last else None)
+            x, y = round(x, 3), round(y, 3)
             nodes.append({'nodeId': plan.nodes[i], 'sequenceId': 2 * i, 'released': i <= plan.released,
                           'nodePosition': {'x': x, 'y': y, 'mapId': map_id}, 'actions': plan.actions.get(i, [])})
         edges = []
@@ -619,7 +715,7 @@ class Traffic:
                 if v in came and dist.get(v, math.inf) <= d:
                     continue
                 if not (self._free_for(key, self._res(key, tmap.step_resource(u, v)))
-                        and self._free_for(key, self._res(key, 'n:' + v))):
+                        and all(self._free_for(key, self._res(key, r)) for r in tmap.node_resources(u, v))):
                     continue
                 nd = d + graph[u][v]['seconds']
                 if nd < dist.get(v, math.inf):

@@ -5,7 +5,7 @@ from django.db import transaction
 from . import audit
 from .models import Function, FunctionAppAccess, FunctionCapability, User
 
-PERSON_M2M = ('functions',)
+PERSON_M2M = ('functions', 'sites', 'floors')
 
 
 class PeopleError(ValueError):
@@ -37,6 +37,8 @@ def check_person_change(actor, user, validated, actor_is_admin):
         raise PeopleError('Only an administrator can change an access level.')
     if user is not None and user.pk == actor.pk and 'functions' in profile:
         raise PeopleError('Only an administrator can change their own functions.')
+    if user is not None and user.pk == actor.pk and ({'sites', 'floors'} & set(profile)):
+        raise PeopleError('Only an administrator can change where they work.')
     if user is not None and user.pk != actor.pk and user.staff_profile.role == 'admin':
         raise PeopleError('Only an administrator can change an administrator.')
 

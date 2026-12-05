@@ -16,6 +16,7 @@ than none."""
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from django.conf import settings
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 INVALID_EVENT_EVERY_S = 10.0
 OUTBOUND_MAX_AGE_S = 2.0
 REGISTRY_REFRESH_S = 10.0
+ALIVE_EVERY_S = 2.0          # wall seconds: how often the bridge tells the overview page it is up
 
 # A change in any of these is worth a snapshot in robot_event.
 SIGNIFICANT = ('operating_mode', 'driving', 'paused', 'charging', 'e_stop', 'field_violation', 'errors',
@@ -138,6 +140,10 @@ class Bridge:
                 fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason=message.connectionState.value)
             return 'ok'
 
+        if t.kind == 'mapChanges':
+            await self.store.map_changes(key, [c.model_dump(mode='json') for c in message.candidates], self.clock())
+            return 'ok'
+
         if t.kind == 'factsheet':
             await self._event(robot, RobotEvent.Kind.FACTSHEET, message.model_dump(mode='json'))
             fields = {}
@@ -223,8 +229,17 @@ async def run(stop=None, ready=None):
 
     from .messages import subscriptions
 
+    from apps.robot.live import BRIDGE
+
     stop = stop or asyncio.Event()
     redis_client = async_client()
+
+    async def mark(broker):
+        try:
+            await redis_client.hset(BRIDGE, mapping={'at': time.time(), 'broker': broker})
+        except Exception:   # liveness is for people to read; never let it stop the bridge
+            logger.exception('could not mark the bridge alive')
+
     db = DbWorker('vdabridge-db')
     bridge = Bridge(LiveStore(redis_client), db)
     tls = None
@@ -249,6 +264,11 @@ async def run(stop=None, ready=None):
                     async def publish(topic, payload):
                         await client.publish(topic, payload, qos=0)
 
+                    async def alive():   # for the overview page: the bridge is up and has the broker
+                        while not stop.is_set():
+                            await mark('connected')
+                            await asyncio.sleep(ALIVE_EVERY_S)
+
                     async def inbound():
                         async for message in client.messages:
                             try:
@@ -257,7 +277,7 @@ async def run(stop=None, ready=None):
                                 logger.exception('failed to handle a message on %s', message.topic.value)
 
                     tasks = [asyncio.create_task(inbound()), asyncio.create_task(bridge.outbound(publish, stop)),
-                             asyncio.create_task(stop.wait())]
+                             asyncio.create_task(alive()), asyncio.create_task(stop.wait())]
                     done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     for task in pending:
                         task.cancel()
@@ -266,6 +286,7 @@ async def run(stop=None, ready=None):
                             raise task.exception()
             except aiomqtt.MqttError as exc:
                 fleetlog.log(logger, logging.ERROR, 'lost the broker; reconnecting', error=exc)
+                await mark('lost')
                 await asyncio.sleep(1)
     finally:
         await redis_client.aclose()

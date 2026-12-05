@@ -1,20 +1,47 @@
-"""Keeps SimScenario in step with the files in scenarios/ (the files are the source: FMS-DEV-05)."""
+"""Keeps SimScenario in step with the library: the files in scenarios/ and its floors/ and robot_models/
+folders (the files are the source: FMS-DEV-05)."""
 from .models import SimScenario
-from .scenario import ScenarioError, available, parse
+from .scenario import ScenarioError, available, diagnose_part, library_part, parse
+
+KINDS = (SimScenario.Kind.FLOOR, SimScenario.Kind.ROBOT_MODEL, SimScenario.Kind.SCENARIO)   # parts first
+FOLDERS = {SimScenario.Kind.SCENARIO: 'scenarios/', SimScenario.Kind.FLOOR: 'scenarios/floors/',
+           SimScenario.Kind.ROBOT_MODEL: 'scenarios/robot_models/'}
 
 
 def sync():
-    """Adds and updates scenarios from the files. Returns {name: problem} for files that do not load."""
+    """Adds and updates the library from the files. Returns {'folder/key.yaml': problem} for files that do not
+    load. Anything made on the site is never touched: a file with its name is reported instead."""
     problems = {}
-    for name, text, sha in available():
-        try:
-            scenario = parse(text, f'{name}.yaml')
-        except ScenarioError as exc:
-            problems[name] = str(exc)
-            continue
-        if scenario.name != name:
-            problems[name] = f'{name}.yaml says its name is {scenario.name}; the two must match.'
-            continue
-        SimScenario.objects.update_or_create(name=name, defaults={'description': scenario.description,
-                                                                  'yaml': text, 'sha256': sha})
+    model_names = {}   # robot model name -> key: no two models may share a name (it is the FMS's RobotModel)
+    for kind in KINDS:
+        taken = set(SimScenario.objects.filter(kind=kind, source=SimScenario.Source.SITE).values_list('name', flat=True))
+        for key, text, sha in available(kind):
+            where = f'{FOLDERS[kind]}{key}.yaml'
+            if key in taken:
+                problems[where] = f'something made on this site is already called {key}; rename the file.'
+                continue
+            description = ''
+            if kind == SimScenario.Kind.SCENARIO:
+                try:
+                    scenario = parse(text, where, library_part)
+                except ScenarioError as exc:
+                    problems[where] = str(exc)
+                    continue
+                if scenario.name != key:
+                    problems[where] = f'it says its name is {scenario.name}; the two must match.'
+                    continue
+                description = scenario.description
+            else:
+                spec, found = diagnose_part(kind, text)
+                if spec is None or found:
+                    problems[where] = '; '.join(p['message'] for p in found)
+                    continue
+                description = spec.name
+                if kind == SimScenario.Kind.ROBOT_MODEL:
+                    if spec.name in model_names:
+                        problems[where] = f'{model_names[spec.name]} is also called {spec.name}; names must differ.'
+                        continue
+                    model_names[spec.name] = key
+            SimScenario.objects.update_or_create(kind=kind, name=key, defaults={
+                'description': description, 'yaml': text, 'sha256': sha, 'source': SimScenario.Source.LIBRARY})
     return problems

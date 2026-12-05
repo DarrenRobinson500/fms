@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -8,11 +8,15 @@ const REGISTRY = {
   apps: [{ key: 'operator', label: 'Operator' }, { key: 'site', label: 'Site setup' }, { key: 'people', label: 'People' }],
   capabilities: [{ key: 'site.sites', app: 'site', label: 'Sites, floors and stations' }],
   roles: [{ key: 'staff', label: 'Staff' }, { key: 'admin', label: 'Admin' }],
+  sites: [{ id: 1, name: 'North', floors: [{ id: 10, name: 'Ground' }, { id: 11, name: 'First' }] },
+    { id: 2, name: 'South', floors: [{ id: 20, name: 'Ground' }] }],
 }
 const FUNCTIONS = [{ id: 5, code: 'OPERATOR', name: 'Fleet operator', description: '', is_active: true, parent: null,
   app_access: ['operator'], capabilities: [], holders: 1 }]
 const PEOPLE = [{ id: 2, email: 'olive@fleet.test', first_name: 'Olive', last_name: '', role: 'staff', functions: [5],
-  is_active: true, must_change_password: false }]
+  is_active: true, must_change_password: false, sites: [], floors: [] },
+  { id: 4, email: 'sam@fleet.test', first_name: 'Sam', last_name: '', role: 'staff', functions: [5],
+    is_active: true, must_change_password: false, sites: [1], floors: [20] }]
 const AUDIT = { count: 1, next: null, previous: null, results: [{ id: 9, at: '2026-12-04T01:00:00Z', user: { email: 'ada@fleet.test' },
   action: 'update', object_type: 'site.station', object_id: '3', object_repr: 'Pharmacy', before: { name: 'A' }, after: { name: 'B' }, reason: '' }] }
 
@@ -39,7 +43,26 @@ describe('people', () => {
     serve(ADMIN)
     render(<App />)
     expect(await screen.findByText('olive@fleet.test')).toBeTruthy()
-    expect(screen.getByRole('cell', { name: 'Fleet operator' })).toBeTruthy()
+    expect(screen.getAllByRole('cell', { name: 'Fleet operator' }).length).toBe(2)
+    expect(screen.getByRole('cell', { name: 'Everywhere' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: 'North, South / Ground' })).toBeTruthy()
+  })
+
+  it('sets where a person works: a whole site covers its floors', async () => {
+    window.history.replaceState({}, '', '/coreadmin/people')
+    const fetchMock = serve(ADMIN)
+    render(<App />)
+    await screen.findByText('olive@fleet.test')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
+    const row = screen.getByRole('button', { name: 'Save' }).closest('tr')
+    fireEvent.click(within(row).getByLabelText('North / First'))
+    fireEvent.click(within(row).getByLabelText('South / Ground'))
+    fireEvent.click(within(row).getByLabelText('North (all floors)'))   // covers North / First, which is dropped
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'PATCH')).toBe(true))
+    const [url, options] = fetchMock.mock.calls.find(([, o]) => o?.method === 'PATCH')
+    expect(url).toBe('/api/core/users/2/')
+    expect(JSON.parse(options.body)).toMatchObject({ sites: [1], floors: [20] })
   })
 
   it('adds a person with a first password and functions', async () => {

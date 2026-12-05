@@ -45,9 +45,11 @@ def _user_for(token):
     return user, None
 
 
-def _floor_exists(floor_id):
+def _floor_exists(floor_id, user):
+    """The floor exists and is in the person's scope (apps.site.scope); outside it, it is not found."""
+    from apps.site import scope
     from apps.site.models import Floor
-    return Floor.objects.filter(pk=floor_id).exists()
+    return Floor.objects.filter(pk=floor_id).exists() and scope.allows(user, floor_id)
 
 
 def _records(floor_id):
@@ -111,7 +113,7 @@ class FleetConsumer(AsyncJsonWebsocketConsumer):
         self.floor_id = int(self.scope['url_route']['kwargs']['floor_id'])
         token = parse_qs(self.scope.get('query_string', b'').decode()).get('token', [None])[0]
         user, refusal = await database_sync_to_async(_user_for)(token)
-        if refusal is None and not await database_sync_to_async(_floor_exists)(self.floor_id):
+        if refusal is None and not await database_sync_to_async(_floor_exists)(self.floor_id, user):
             refusal = NO_FLOOR
         await self.accept()
         if refusal:   # accepted first, so the browser sees why

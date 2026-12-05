@@ -2,7 +2,11 @@
 
 Resources, each held by at most one robot:
 
-- a node, `n:<key>`: one robot at a node at a time;
+- a node, `n:<key>`: one robot at a node at a time (junctions, stations: single file);
+- a lane of a node in an aisle, `n:<key><<from>`: a waypoint with two neighbours, both by two-way paths wide
+  enough to pass on, has a lane each way, named by the neighbour a robot comes from. Robots keep left, so two
+  going opposite ways pass each other there (and on the paths between such points); robots going the same
+  way follow one another;
 - a direction of an edge, `e:<a>><b>`: one robot on it at a time in that direction, so robots keep a node
   apart. On an edge wide enough to pass, the two directions are separate resources;
 - a corridor, `c:<id>`: a run of two-way edges too narrow to pass on (narrower than PASSING twice the widest
@@ -13,7 +17,12 @@ Resources, each held by at most one robot:
 A robot may stop (end its released path, or wait) only at a node that is not inside a corridor and not inside
 a no-stopping zone (FMS-TRF-05), so it never waits where it blocks a corridor or a fire exit.
 
+Keeping left: on a path wide enough to pass on, a robot is sent a quarter of the path's width to the left of
+its centre line (position()), the middle of the left half. Where it turns, it is sent to where its two lanes
+meet, as a car takes a corner. Narrow paths (corridors) are driven down the middle.
+
 Published versions never change (FMS-MAP-01), so each version's view is cached, by the passing width too."""
+import math
 from collections import defaultdict
 from functools import lru_cache
 
@@ -22,6 +31,7 @@ from shapely.geometry import Point, shape
 from apps.mission.routing import EDGE_OVERHEAD_S
 
 PASSING_CLEARANCE_M = 0.4
+LANE_SIDE_M = 0.1       # a robot at an aisle point further than this to one side of its centre line is in that lane
 
 
 class TrafficMap:
@@ -39,6 +49,7 @@ class TrafficMap:
         self.edges = {}                       # (a, b) -> length, max_speed, width, two_way
         neighbours = defaultdict(set)
         narrow = set()                        # two-way edges too narrow to pass on, as frozensets
+        self.lane_offset = {}                 # two-way edges wide enough to pass on -> how far left a robot keeps
         for e in MapEdge.objects.filter(version_id=version_id):
             a, b = key_of[e.from_node_id], key_of[e.to_node_id]
             info = {'length': e.length_m, 'max_speed': e.max_speed_mps, 'width': e.width_m, 'two_way': not e.one_way}
@@ -47,6 +58,8 @@ class TrafficMap:
                 self.edges[(b, a)] = info
                 if e.width_m < passing_width_m:
                     narrow.add(frozenset((a, b)))
+                else:
+                    self.lane_offset[frozenset((a, b))] = e.width_m / 4
             neighbours[a].add(b)
             neighbours[b].add(a)
 
@@ -76,6 +89,10 @@ class TrafficMap:
                         ends.add(node)
             self.ends[cid] = ends
             self.members[cid] = sorted(members)
+        # Aisle points, with a lane each way: waypoints joined to exactly two others, both by wide two-way paths.
+        self.lanes = {k: tuple(sorted(neighbours[k])) for k in self.positions
+                      if self.kind[k] == 'waypoint' and len(neighbours[k]) == 2
+                      and all(frozenset((k, m)) in self.lane_offset for m in neighbours[k])}
         self.stoppable = {k: k not in self.interior and not any(z.covers(Point(*xy)) for z in no_stop)
                           for k, xy in self.positions.items()}
 
@@ -83,6 +100,63 @@ class TrafficMap:
         """The edge resource for going from a to b: its corridor, or that direction of the edge."""
         cid = self.corridor_of.get(frozenset((a, b)))
         return f'c:{cid}' if cid else f'e:{a}>{b}'
+
+    def node_resources(self, prev, node):
+        """What arriving at node from prev needs: its lane, at an aisle point, else the node. Not knowing where
+        the robot comes from (prev None), both lanes."""
+        lane = self.lanes.get(node)
+        if lane is None:
+            return [f'n:{node}']
+        if prev in lane:
+            return [f'n:{node}<{prev}']
+        return [f'n:{node}<{lane[0]}', f'n:{node}<{lane[1]}']
+
+    def occupy(self, node, x=None, y=None):
+        """What a robot at node holds there: at an aisle point the lane it is in, by which side of the centre
+        line it is (both if it is on the line, or where it is is not known)."""
+        lane = self.lanes.get(node)
+        if lane is None or x is None or y is None:
+            return self.node_resources(None, node)
+        (ux, uy), (wx, wy), (px, py) = self.positions[lane[0]], self.positions[lane[1]], self.positions[node]
+        length = math.hypot(wx - ux, wy - uy) or 1.0
+        side = ((wx - ux) * (y - py) - (wy - uy) * (x - px)) / length   # > 0: left of going from lane[0] to lane[1]
+        if side > LANE_SIDE_M:
+            return [f'n:{node}<{lane[0]}']
+        if side < -LANE_SIDE_M:
+            return [f'n:{node}<{lane[1]}']
+        return self.node_resources(None, node)
+
+    def position(self, prev, node, nxt):
+        """Where a robot going prev -> node -> nxt (either may be None) is sent at node: kept left on wide
+        paths (see the module's docstring)."""
+        px, py = self.positions[node]
+        lines = []   # (unit direction, offset to its left) of the path in and the path out
+        for a, b in ((prev, node), (node, nxt)):
+            if a is None or b is None or a == b:
+                continue
+            (ax, ay), (bx, by) = self.positions[a], self.positions[b]
+            length = math.hypot(bx - ax, by - ay)
+            if length > 1e-9:
+                lines.append(((bx - ax) / length, (by - ay) / length, self.lane_offset.get(frozenset((a, b)), 0.0)))
+        if not lines or all(o == 0 for _, _, o in lines):
+            return px, py
+        (d1x, d1y, o1) = lines[0]
+        if len(lines) == 1:
+            return px - d1y * o1, py + d1x * o1
+        (d2x, d2y, o2) = lines[1]
+        cross = d1x * d2y - d1y * d2x
+        if abs(cross) < 0.05:   # straight on, or back the way it came: keep left of the way in
+            return px - d1y * o1, py + d1x * o1
+        # Where the line o1 left of the way in meets the line o2 left of the way out.
+        q1x, q1y = px - d1y * o1, py + d1x * o1
+        q2x, q2y = px - d2y * o2, py + d2x * o2
+        t = ((q2x - q1x) * d2y - (q2y - q1y) * d2x) / cross
+        x, y = q1x + t * d1x, q1y + t * d1y
+        most = 2 * max(o1, o2)   # a sharp turn: not far from the point
+        dist = math.hypot(x - px, y - py)
+        if dist > most:
+            x, y = px + (x - px) * most / dist, py + (y - py) * most / dist
+        return x, y
 
     def enters_corridor(self, a, b):
         """Going from a to b enters a corridor at one of its ends."""
@@ -97,6 +171,9 @@ class TrafficMap:
         kind, _, name = resource.partition(':')
         if kind == 'c':
             return f'corridor {name} ({", ".join(self.members[name])})'
+        if kind == 'n' and '<' in name:
+            node, came = name.split('<')
+            return f'node {node}, lane from {came}'
         return resource
 
 

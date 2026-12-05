@@ -6,7 +6,9 @@ for accelerating, braking and turning (the robots turn on the spot where the rou
 rank robots and estimate arrival; S6 adds congestion.
 
 Published versions never change (FMS-MAP-01), so a version's routes are cached by version and by the
-model's own numbers."""
+model's own numbers. The dynamic layer (apps.map.changes) narrows or closes edges for a while: routes with
+it are the version's without the edges now too narrow for the model, cached by the layer too."""
+import copy
 import math
 from functools import lru_cache
 
@@ -45,6 +47,7 @@ class Routes:
                 self.graph.add_edge(u, v, seconds=seconds)
                 self.edges[(u, v)] = {'max_speed': e.max_speed_mps, 'length': e.length_m}
         self._from = {}
+        self.closed = frozenset()   # edges the dynamic layer closes to this model
 
     def has(self, node):
         return node in self.graph
@@ -87,10 +90,34 @@ def _routes(version_id, min_width, max_speed):
     return Routes(version_id, min_width, max_speed)
 
 
-def routes(version, model):
-    return _routes(version.pk if hasattr(version, 'pk') else version, model.min_run_width_m, model.max_speed_mps)
+@lru_cache(maxsize=64)
+def _narrowed(version_id, min_width, max_speed, narrowed):
+    base = _routes(version_id, min_width, max_speed)
+    closed = {(a, b) for a, b, left in narrowed if left < min_width}
+    if not closed:
+        return base
+    r = copy.copy(base)
+    r.graph = base.graph.copy()
+    r.edges = dict(base.edges)
+    for a, b in closed:
+        for u, v in ((a, b), (b, a)):
+            if r.graph.has_edge(u, v):
+                r.graph.remove_edge(u, v)
+            r.edges.pop((u, v), None)
+    r._from = {}
+    r.closed = frozenset(closed)
+    return r
+
+
+def routes(version, model, narrowed=frozenset()):
+    """narrowed: the floor's dynamic layer, frozenset((a, b, width left)) (apps.map.changes)."""
+    version_id = version.pk if hasattr(version, 'pk') else version
+    if narrowed:
+        return _narrowed(version_id, model.min_run_width_m, model.max_speed_mps, narrowed)
+    return _routes(version_id, model.min_run_width_m, model.max_speed_mps)
 
 
 def forget():
     """For tests, which reuse primary keys across databases."""
     _routes.cache_clear()
+    _narrowed.cache_clear()

@@ -65,6 +65,11 @@ class LiveFeedTest(RedisMixin, TransactionTestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.collect(path, lambda m: False), ([], code))
 
+    def test_a_floor_outside_the_operators_scope_is_not_found(self):
+        user, token = make_user(email='upstairs@fleet.test', functions=['OPERATOR'])
+        user.staff_profile.floors.set(Floor.objects.filter(name='First'))
+        self.assertEqual(self.collect(f'/ws/fleet/{self.floor.pk}/?token={token}', lambda m: False), ([], 4404))
+
     def test_robots_on_the_floor_come_twice_a_second_with_traffic_missions_alerts_and_stops(self):
         self.redis.set(TRAFFIC, json.dumps({'robots': {'acme/R1': {
             'held': [f'{self.floor.pk}|n:A', f'{self.floor.pk}|e:A>B', '99|n:Z'],

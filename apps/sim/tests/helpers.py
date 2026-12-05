@@ -11,10 +11,10 @@ import json
 import yaml
 
 from apps.sim.engine import DT, Simulation
-from apps.sim.scenario import parse
+from apps.sim.scenario import parse_world
 
 BASE = {
-    'name': 'corridor', 'duration_s': 600, 'site': 'Sim test',
+    'name': 'corridor', 'duration_min': 10, 'site': 'Sim test',
     'floor': {'name': 'Ground', 'map': {'width_m': 20, 'height_m': 5},
               'nodes': {'A': [1, 1], 'B': [5, 1], 'C': [9, 1], 'D': [13, 1], 'E': [17, 1], 'CH': [5, 3]},
               'edges': [['A', 'B', 1.5], ['B', 'C', 1.5], ['C', 'D', 1.5], ['D', 'E', 1.5], ['B', 'CH', 1.2]],
@@ -29,7 +29,7 @@ BASE = {
 
 def scenario(script=(), **changes):
     data = {**BASE, **changes, 'script': list(script)}
-    return parse(yaml.safe_dump(data), 'test')
+    return parse_world(yaml.safe_dump(data), 'test')
 
 
 class Driver:

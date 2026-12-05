@@ -40,6 +40,7 @@ class World:
     def __init__(self, scenario):
         self.chargers = {s.node for s in scenario.floor.stations if s.kind == 'charger'}
         self.obstacles = {}   # name -> (x, y, radius, until or None)
+        self.hazards = set()  # names of obstacles that are hazards (a spill, a cable on the floor)
         self.now = 0.0
 
     def is_charger(self, node):
@@ -52,7 +53,9 @@ class World:
 
 class Simulation:
 
-    def __init__(self, scenario, seed=None, map_id='sim', t0=EPOCH):
+    def __init__(self, scenario, seed=None, map_id='sim', t0=EPOCH, map_key=None):
+        """map_key: the FMS's public key for map packages (apps.map.signing), as a robot is provisioned with
+        it. Without one the robots refuse every map sent to them."""
         self.scenario = scenario
         self.seed = scenario.seed if seed is None else seed
         self.map_id = map_id
@@ -66,7 +69,7 @@ class Simulation:
             rng = random.Random(f'{self.seed}:{spec.serial}')
             self.robots[spec.serial] = VirtualRobot(spec.serial, scenario.model(spec.model), spec.node,
                                                     nodes[spec.node], map_id, rng, MANUFACTURER,
-                                                    spec.battery_pct, self.world)
+                                                    spec.battery_pct, self.world, map_key=map_key)
         self.script = sorted(enumerate(scenario.script), key=lambda pair: (pair[1].at, pair[0]))
         self.next_step = 0
         self.inbox = {serial: [] for serial in self.robots}
@@ -145,6 +148,7 @@ class Simulation:
             o = step.obstacle
             until = self.t0 + step.until if step.until is not None else None
             self.world.obstacles[o.name] = (o.x, o.y, o.radius, until)
+            (self.world.hazards.add if o.hazard else self.world.hazards.discard)(o.name)
 
     def step(self):
         """Advances one DT. Returns the robots' messages: [(serial, kind, body)]."""

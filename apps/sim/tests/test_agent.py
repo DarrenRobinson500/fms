@@ -236,7 +236,7 @@ class ObstacleTest(SimpleTestCase):
         changes = [b for _, _, k, b in d.messages if k == 'mapChanges']
         self.assertGreaterEqual(len(changes), 2)
         times = [t for t, _, k, _ in d.messages if k == 'mapChanges']
-        self.assertGreaterEqual(min(b - a for a, b in zip(times, times[1:])), 10 - 1e-6, 'at most every 10 s')
+        self.assertGreaterEqual(min(b - a for a, b in zip(times, times[1:])), 1 - 1e-6, 'at most once a second')
         for body in changes:
             message = MapChanges.model_validate(body)
             x, y = message.candidates[0].geometry['coordinates']

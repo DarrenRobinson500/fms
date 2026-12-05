@@ -27,10 +27,14 @@ ONLINE = PREFIX + 'online'
 UNKNOWN = PREFIX + 'unknown'
 OUTBOUND = PREFIX + 'outbound'
 FLEETCORE = PREFIX + 'fleetcore'
+BRIDGE = PREFIX + 'bridge'                      # vdabridge's liveness: {at, broker: connected|lost}
+WORKERS = PREFIX + 'workers'                    # Celery workers' liveness: {hostname: at}
 TRAFFIC = PREFIX + 'traffic'                    # fleetcore's reservations, mirrored (apps.traffic.manager)
 TRAFFIC_RELEASE = PREFIX + 'traffic:release'    # robots an operator asked to release (set of keys)
 STOPPED = PREFIX + 'stopped'                    # robots under a fleet stop: key -> JSON {since, command}
 RESUME = PREFIX + 'resume'                      # stopped robots an operator asked to resume (set of keys)
+MAP_CHANGES = PREFIX + 'mapchanges'             # change candidates from robots, for fleetcore (stream)
+MAP_CHANGES_MAXLEN = 20000
 
 
 def robot_key(manufacturer, serial):
@@ -105,6 +109,11 @@ class LiveStore:
     async def unknown_robot(self, key, topic, reason=''):
         await self.r.hset(UNKNOWN, key, json.dumps({'last_seen': time.time(), 'topic': topic, 'reason': reason}))
 
+    async def map_changes(self, key, candidates, at):
+        """Queues a robot's change candidates for fleetcore (apps.map.changes), with when they arrived."""
+        await self.r.xadd(MAP_CHANGES, {'robot': key, 'at': at, 'candidates': json.dumps(candidates)},
+                          maxlen=MAP_CHANGES_MAXLEN, approximate=True)
+
     async def send(self, key, kind, body, created):
         """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5). created
         is the FMS clock's time (apps.core.clock), the clock the bridge judges the message's age by."""
@@ -154,6 +163,20 @@ def read_live(keys):
 def read_unknown():
     r = sync_client()
     return {k: json.loads(v) for k, v in r.hgetall(UNKNOWN).items()}
+
+
+def read_bridge():
+    """vdabridge's last word: when, and whether it had the broker then."""
+    data = sync_client().hgetall(BRIDGE)
+    if 'at' in data:
+        data['age_s'] = round(time.time() - float(data['at']), 2)
+    return data
+
+
+def read_workers():
+    """{hostname: seconds since it last said it was alive}."""
+    now = time.time()
+    return {host: round(now - float(at), 2) for host, at in sync_client().hgetall(WORKERS).items()}
 
 
 def read_fleetcore():

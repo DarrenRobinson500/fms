@@ -41,6 +41,8 @@ class RobotModel(models.Model):
     max_step_m = models.FloatField(default=0.0, help_text='Highest threshold it can cross.')
     max_slope_deg = models.FloatField(default=0.0)
     docking_precision_m = models.FloatField(default=0.01)
+    sensor_range_m = models.FloatField(default=3.0, help_text='How far it sees obstacles: what it passes within '
+                                       'this of counts as observed (FMS spec 5).')
     capabilities = models.JSONField(default=list, validators=[validate_capabilities])
     # Energy (FMS-NRG-01): what the FMS uses to predict a mission's energy. Power in watts.
     battery_capacity_wh = models.FloatField(default=1000, help_text='Usable battery energy when full.')

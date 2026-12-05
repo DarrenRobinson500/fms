@@ -14,10 +14,11 @@ class SiteSerializer(serializers.ModelSerializer):
 
 class FloorSerializer(serializers.ModelSerializer):
     station_count = serializers.SerializerMethodField()
+    site_name = serializers.CharField(source='site.name', read_only=True)
 
     class Meta:
         model = Floor
-        fields = ['id', 'site', 'name', 'level', 'station_count', 'created_at', 'updated_at']
+        fields = ['id', 'site', 'site_name', 'name', 'level', 'station_count', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
     def get_station_count(self, floor):

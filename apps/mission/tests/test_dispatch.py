@@ -46,7 +46,7 @@ class HundredMissionsTest(TestCase):
     def test_the_same_seed_gives_the_same_dispatch(self):
         def run():
             h = FleetHarness(scenario(robots=3, missions=[
-                {'generate': 6, 'every_s': 4, 'stations': ['Pharmacy', 'Kitchen', 'Ward 1', 'Ward 3']}]))
+                {'every_s': 4, 'until': 24, 'stations': ['Pharmacy', 'Kitchen', 'Ward 1', 'Ward 3']}]))
             h.run(400, until=all_ended)
             assignments = list(Mission.objects.filter(pk__in=h.missions).order_by('pk')
                                .values_list('robot__serial', 'status'))
@@ -181,6 +181,20 @@ class StaleStateTest(TestCase):
         requeued = StatusLog.objects.filter(mission=mission, to_status='queued', from_status='assigned')
         self.assertTrue(requeued.exists())
         self.assertIn('did not take the order', requeued.first().reason)
+
+    def test_an_order_stamped_ahead_of_the_clock_still_goes_back_to_the_queue(self):
+        # A faster simulator run sent the order; its clock has gone and the FMS clock is back an hour.
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        h.sim.robots['TUG01'].receive = lambda kind, body, now: None
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(5, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'assigned')
+        self.assertEqual(Mission.objects.filter(pk=mission.pk, order_sent_at__isnull=False).update(
+            order_sent_at=at(h.now + 3600)), 1)
+        h.run(40)
+        requeued = StatusLog.objects.filter(mission=mission, to_status='queued', from_status='assigned')
+        self.assertTrue(requeued.exists())
 
 
 class UvTest(TestCase):

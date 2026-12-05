@@ -31,6 +31,8 @@ class Status(models.TextChoices):
     # Charging (FMS-NRG-03, 04): a mission the FMS gives itself.
     TO_CHARGER = 'to_charger', 'To charger'
     CHARGING = 'charging', 'Charging'
+    # Patrol (FMS-MCH-05).
+    PATROLLING = 'patrolling', 'Patrolling'
     # The end.
     CLOSED = 'closed', 'Closed'
     REJECTED = 'rejected', 'Rejected'
@@ -41,7 +43,7 @@ class Status(models.TextChoices):
 FINAL = (Status.CLOSED, Status.REJECTED, Status.CANCELLED, Status.FAILED)
 WITH_ROBOT = (Status.ASSIGNED, Status.TO_SOURCE, Status.AT_SOURCE, Status.LOADED, Status.IN_TRANSIT,
               Status.AT_DESTINATION, Status.DELIVERED, Status.TO_AREA, Status.AT_AREA, Status.IRRADIATING,
-              Status.COMPLETED, Status.TO_CHARGER, Status.CHARGING)
+              Status.COMPLETED, Status.TO_CHARGER, Status.CHARGING, Status.PATROLLING)
 CHARGE_ACTIVE = (Status.ASSIGNED, Status.TO_CHARGER, Status.CHARGING)
 # Once the payload is on board, the mission stays with its robot (FMS-SCH-02, FMS-TRN-09).
 LOADED_OR_LATER = (Status.LOADED, Status.IN_TRANSIT, Status.AT_DESTINATION, Status.DELIVERED)

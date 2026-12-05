@@ -6,6 +6,13 @@ It goes through the same services people use, so every change is checked and aud
 simulator is the system acting). Running it again changes nothing that is already right: the map is
 published again only when the scenario's floor has changed (its content key is kept in the version's
 reason), and models and robots are updated in place.
+
+It changes only what is the simulator's own: a site it made (Site.is_simulated) and robot models no real robot
+uses. Real robots are those of any manufacturer but the simulator's (fleetsim), never told apart by is_virtual
+(rule 9); this is the simulator setting up its own records, not the FMS controlling robots. A scenario naming a real site or a real robot's model
+is refused (SetupRefused), since its run would publish simulator maps on that site, put virtual robots there,
+or change the model real robots run on. A site made before sites were marked is taken as the simulator's if
+every map on it was published by the simulator and no real robot is on it.
 """
 import hashlib
 import io
@@ -82,6 +89,44 @@ def _graph_document(spec, top_speed):
     return {'format': route_graph.FORMAT, 'nodes': nodes, 'edges': edges, 'zones': zones}
 
 
+class SetupRefused(Exception):
+    """The scenario names a site or robot model that belongs to the real fleet."""
+
+
+def _site_is_ours(site):
+    from apps.map.models import MapVersion
+    if site.is_simulated:
+        return True
+    floors = Floor.objects.filter(site=site)
+    maps = MapVersion.objects.filter(floor__in=floors)
+    real_robots = Robot.objects.filter(current_map_version__floor__in=floors).exclude(manufacturer=MANUFACTURER)
+    # Made before sites were marked: every map the simulator's, and no real robot on it.
+    return maps.exists() and not maps.exclude(reason__startswith=REASON_PREFIX).exists() and not real_robots.exists()
+
+
+def ownership_problems(scenario):
+    """What the scenario names that belongs to the real fleet: [(message, path into the YAML)]. Changes nothing."""
+    problems = []
+    site = Site.objects.filter(name=scenario.site).first()
+    if site is not None and not _site_is_ours(site):
+        problems.append((f'{scenario.site} is a real site, not one the simulator made: a scenario must name a site '
+                         f'of its own.', ('site',)))
+    for m in scenario.robot_models:
+        if Robot.objects.filter(model__name=m.name).exclude(manufacturer=MANUFACTURER).exists():
+            first = next((i for i, r in enumerate(scenario.robots) if r.model == m.name), 0)
+            problems.append((f'Robot model {m.name} is used by real robots: a scenario must name a model of its own.',
+                             ('robots', first, 'model')))
+    return problems
+
+
+def _own_site(name):
+    """The scenario's site, made if new and marked as the simulator's."""
+    site = Site.objects.filter(name=name).first()
+    if site is None or not site.is_simulated:
+        site = _get_or_create(Site, {'name': name}, {'is_simulated': True})
+    return site
+
+
 def _get_or_create(model, lookup, defaults):
     obj = model.objects.filter(**lookup).first()
     if obj is None:
@@ -112,7 +157,10 @@ def _map(scenario, floor):
 @transaction.atomic
 def prepare(scenario):
     """Makes or updates the scenario's records. Returns (map version, {serial: Robot})."""
-    site = _get_or_create(Site, {'name': scenario.site}, {})
+    problems = ownership_problems(scenario)
+    if problems:
+        raise SetupRefused(' '.join(m for m, _ in problems))
+    site = _own_site(scenario.site)
     floor = Floor.objects.filter(site=site, level=scenario.floor.level).first()
     if floor is None:
         floor = _get_or_create(Floor, {'site': site, 'name': scenario.floor.name}, {'level': scenario.floor.level})
@@ -126,6 +174,7 @@ def prepare(scenario):
             'footprint_length_m': m.footprint_length_m, 'footprint_width_m': m.footprint_width_m,
             'max_speed_mps': m.max_speed_mps, 'payload_kg': m.payload_kg, 'min_run_width_m': m.min_run_width_m,
             'docking_precision_m': m.docking_precision_m, 'capabilities': list(m.capabilities),
+            'sensor_range_m': m.sensor_range_m,
             # The FMS predicts energy from what the model says it draws (FMS-NRG-01).
             'battery_capacity_wh': m.battery.capacity_wh, 'power_idle_w': m.battery.idle_w,
             'power_drive_w': m.battery.drive_w, 'power_lamp_w': m.battery.lamp_w,
@@ -135,4 +184,19 @@ def prepare(scenario):
         robots[r.serial] = _get_or_create(Robot, {'manufacturer': MANUFACTURER, 'serial': r.serial}, {
             'name': f'Sim {r.serial}', 'model': models[r.model], 'is_virtual': True,
             'current_map_version': version})
+    _clear_left_behind(floor, robots)
     return version, robots
+
+
+def _clear_left_behind(floor, robots):
+    """The simulator's robots an earlier run left on this floor that are not in this one never come back
+    online: kept there, they would hold what they held when that run ended (an offline robot keeps its
+    reservations, FMS-TRF-07) in everyone's way. They are taken off the floor (no map), so traffic lets go
+    of what they held."""
+    left = Robot.objects.filter(manufacturer=MANUFACTURER, current_map_version__floor=floor).exclude(
+        serial__in=list(robots))
+    for robot in left:
+        before = audit.snapshot(robot)
+        robot.current_map_version = None
+        robot.save(update_fields=['current_map_version', 'updated_at'])
+        audit.record_update(None, robot, before, audit.snapshot(robot), reason='simulator setup: not in this run')

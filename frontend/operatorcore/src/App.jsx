@@ -4,6 +4,7 @@ import AppShell, { NoAccess, useMe } from '../../shared/AppShell'
 import { can } from '../../shared/auth'
 import { getFloors } from './api'
 import { StopBanner, StopButton, useFleetStatus } from './components/FleetStop'
+import { PauseBanner, PauseButton, usePause } from './components/TestPause'
 import AlertsPage from './pages/AlertsPage'
 import MapPage, { FLOOR_KEY } from './pages/MapPage'
 import MissionsPage from './pages/MissionsPage'
@@ -14,8 +15,18 @@ const navCls = ({ isActive }) => `text-sm ${isActive ? 'text-primary font-medium
 
 function Operator({ user }) {
   const [floors, setFloors] = useState([])
-  const [floorId, setFloorId] = useState(() => Number(localStorage.getItem(FLOOR_KEY)) || null)
+  // ?floor=<id> (the Scenarios page's Run, say) picks the floor, as choosing it would; otherwise the last one chosen.
+  const [floorId, setFloorId] = useState(() => {
+    const url = new URL(window.location.href)
+    const asked = Number(url.searchParams.get('floor'))
+    if (!asked) return Number(localStorage.getItem(FLOOR_KEY)) || null
+    localStorage.setItem(FLOOR_KEY, String(asked))
+    url.searchParams.delete('floor')
+    window.history.replaceState({}, '', url.toString())
+    return asked
+  })
   const [status, reloadStatus] = useFleetStatus()
+  const [pause, setPause] = usePause()
   useEffect(() => {
     getFloors().then(res => {
       if (!res.ok || !Array.isArray(res.data)) return
@@ -38,15 +49,20 @@ function Operator({ user }) {
       <NavLink to="/alerts" className={navCls}>
         <span className={status.alerts_critical ? 'text-danger font-medium' : ''}>{alertsLabel}</span>
       </NavLink>
+      {can(user, 'site.simulations') && <PauseButton pause={pause} onChange={setPause} />}
       {canStop && <StopButton onStopped={reloadStatus} />}
     </nav>
   )
   return (
     <AppShell app="operator" user={user} nav={nav}>
+      <PauseBanner pause={pause} />
       <StopBanner status={status} floors={floors} canResume={canResume} onChange={reloadStatus} />
       <Routes>
-        <Route path="/map" element={<MapPage floors={floors} floorId={floorId} onFloor={chooseFloor} />} />
-        <Route path="/missions" element={<MissionsPage floorId={floorId} canAsk={can(user, 'operator.missions')} />} />
+        <Route path="/map" element={<MapPage floors={floors} floorId={floorId} onFloor={chooseFloor}
+          canStopSimulation={can(user, 'site.simulations')}
+          canCancelAll={can(user, 'operator.mission_control')} />} />
+        <Route path="/missions" element={<MissionsPage floorId={floorId} canAsk={can(user, 'operator.missions')}
+          canCancelAll={can(user, 'operator.mission_control')} />} />
         <Route path="/robots" element={<RobotsPage status={status} canResume={canResume} onChange={reloadStatus} />} />
         <Route path="/alerts" element={<AlertsPage onChange={reloadStatus} />} />
         <Route path="*" element={<Navigate to="/map" replace />} />

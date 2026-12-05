@@ -1,0 +1,8 @@
+name: Ward
+level: 1
+map: {width_m: 24, height_m: 8, resolution_m: 0.1, walls: [[0, 4, 9, 4], [15, 4, 24, 4]]}
+nodes: {W1: [2, 2], W2: [12, 2], W3: [22, 2], R1: [4, 6], R2: [20, 6], G: [12, 6]}
+edges: [[W1, W2, 1.5], [W2, W3, 1.5], [W2, G, 1.5], [G, R1, 1.2], [G, R2, 1.2]]
+stations:
+  - {name: Room 1, node: R1, kind: dropoff}
+  - {name: Room 2, node: R2, kind: dropoff}

@@ -98,6 +98,27 @@ class MissionApiTest(ApiMixin, APITestCase):
                          (200, 'to_source', True))
         self.assertEqual(AuditLog.objects.filter(object_type='mission.mission', action='cancel').count(), 1)
 
+    def test_cancelling_all_needs_mission_control_a_reason_and_keeps_to_the_floor(self):
+        queued = self.ask().data['id']
+        driving = self.ask().data['id']
+        Mission.objects.filter(pk=driving).update(status='to_source')   # as the dispatcher leaves it
+        ended = self.ask(destination='Pharmacy').data['id']   # rejected: left alone
+        floor = self.stations['Pharmacy'].floor_id
+        url = '/api/mission/missions/cancel-all/'
+        self.assertEqual(self.post(url, {'reason': 'Drill'}).status_code, 403)
+        self.as_user(self.operator_token)
+        self.assertEqual(self.post(url, {}).status_code, 400)
+        res = self.post(url, {'reason': 'Drill', 'floor': floor + 1000})
+        self.assertEqual((res.status_code, res.data), (200, {'cancelled': 0, 'stopping': 0}))
+        res = self.post(url, {'reason': 'Drill', 'floor': floor})
+        self.assertEqual((res.status_code, res.data), (200, {'cancelled': 1, 'stopping': 1}))
+        status = dict(Mission.objects.values_list('pk', 'status'))
+        self.assertEqual((status[queued], status[driving], status[ended]), ('cancelled', 'to_source', 'rejected'))
+        self.assertTrue(Mission.objects.get(pk=driving).cancel_requested)
+        self.assertEqual(AuditLog.objects.filter(object_type='mission.mission', action='cancel').count(), 2)
+        # Asked again, the one already being stopped is not counted twice.
+        self.assertEqual(self.post(url, {'reason': 'Drill'}).data, {'cancelled': 0, 'stopping': 0})
+
     def test_changing_priority_needs_mission_control_and_is_audited(self):
         pk = self.ask().data['id']
         body = {'priority': 'emergency', 'reason': 'Theatre waiting'}

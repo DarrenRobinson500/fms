@@ -20,6 +20,9 @@ and runs the watchdog; S5 adds dispatch (apps.mission.dispatcher), and traffic (
   This happens even when halted: a resume is an operator's deliberate act.
 - Alerts (S7). A robot going offline, one with a fatal error or an e-stop, and fleetcore halting raise
   alerts, cleared when the condition ends (apps.fleet.alerts).
+- Test pause (development only, apps.core.clock): while a tester has paused everything, fleetcore does nothing
+  but mark that it is alive: no heartbeat (time is frozen, so none is due), watchdog, dispatch, traffic, fleet
+  stop resends or alerts.
 - Fail to stop (rule 2). An unhandled error in a tick halts dispatch (no new orders) and is shown on
   /health/; heartbeat and watchdog go on, so robots finish what they were released and stop."""
 import asyncio
@@ -193,6 +196,9 @@ class Fleetcore:
 
     async def tick(self):
         await self.refresh_registry()
+        if clock.paused():   # test pause (apps.core.clock): time stands still and nothing happens
+            await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})
+            return
         await self.fleet_stop()
         await self.heartbeat()
         await self.watchdog()

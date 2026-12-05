@@ -1,35 +1,58 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ErrorText, inputCls } from '../../../shared/AppShell'
-import { getCurrentMap, getGraph } from '../api'
-import LiveMap, { robotColour } from '../components/LiveMap'
+import useTitle from '../../../shared/useTitle'
+import { getCurrentMap, getGraph, getOpenChanges } from '../api'
+import CancelAll from '../components/CancelAll'
+import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
+import StopSimulation from '../components/StopSimulation'
 import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
 
 // The live map (build spec S7): one floor at a time, updated over the WebSocket feed. Beside it the floor's
 // robots with what each is doing, its battery and mission, and whom it is waiting for; and the open alerts.
+// Map changes robots have seen (S9) are drawn on it, with the edges they close; the map itself is checked
+// every MAP_POLL_MS, so a newly published version (an approved change) replaces the old one.
 
 export const FLOOR_KEY = 'fleet_floor'
+const MAP_POLL_MS = 10000
 
 function useFloorMap(floorId) {
-  const [map, setMap] = useState({ version: null, graph: null, error: '' })
+  const [map, setMap] = useState({ version: null, graph: null, error: '', changes: [] })
   useEffect(() => {
     if (!floorId) return undefined
     let live = true
-    setMap({ version: null, graph: null, error: '' })
-    getCurrentMap(floorId).then(async (res) => {
+    let shown = null
+    setMap({ version: null, graph: null, error: '', changes: [] })
+    const load = async () => {
+      const [res, changes] = await Promise.all([getCurrentMap(floorId), getOpenChanges(floorId)])
       if (!live) return
-      if (!res.ok) return setMap({ version: null, graph: null, error: res.error })
+      const open = changes.ok ? changes.data : []
+      if (!res.ok) return setMap({ version: null, graph: null, error: res.error, changes: [] })
+      if (res.data.version.id === shown) return setMap(m => ({ ...m, changes: open }))
       const graph = await getGraph(res.data.version.id)
-      if (live) setMap({ version: res.data.version, graph: graph.ok ? graph.data : null, error: graph.ok ? '' : graph.error })
-    })
-    return () => { live = false }
+      if (!live) return
+      shown = res.data.version.id
+      setMap({ version: res.data.version, graph: graph.ok ? graph.data : null, error: graph.ok ? '' : graph.error,
+        changes: open })
+    }
+    load()
+    const timer = setInterval(load, MAP_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
   }, [floorId])
   return map
 }
 
+// The floors the person works on (the server leaves out the rest), grouped by site when there is more than one.
 export function FloorPicker({ floors, value, onChange }) {
+  const sites = [...new Set(floors.map(f => f.site_name))]
+  const option = f => <option key={f.id} value={f.id}>{f.name}</option>
   return (
     <select aria-label="Floor" className={inputCls} value={value || ''} onChange={e => onChange(Number(e.target.value))}>
-      {floors.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+      {sites.length > 1
+        ? sites.map(site => <optgroup key={site} label={site}>{floors.filter(f => f.site_name === site).map(option)}</optgroup>)
+        : floors.map(option)}
     </select>
   )
 }
@@ -91,8 +114,9 @@ function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }
   )
 }
 
-export default function MapPage({ floors, floorId, onFloor }) {
-  const { version, graph, error } = useFloorMap(floorId)
+export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation }) {
+  useTitle('Map')
+  const { version, graph, error, changes } = useFloorMap(floorId)
   const feed = useFleetFeed(floorId)
   const [selected, setSelected] = useState(null)
   const names = useMemo(() => Object.fromEntries(feed.robots.map(r => [r.key, r.name])), [feed.robots])
@@ -115,13 +139,14 @@ export default function MapPage({ floors, floorId, onFloor }) {
         <span className={feed.connected ? 'text-success' : 'text-warning'} data-testid="feed">
           {feed.refused || (feed.connected ? 'Live' : 'Connecting…')}
         </span>
+        {canStopSimulation && <span className="ml-auto"><StopSimulation /></span>}
       </div>
       <ErrorText error={error} />
       <div className="flex gap-4 flex-1 min-h-0">
         <div className="flex-1 min-w-0">
           {version
             ? <LiveMap version={version} graph={graph} robots={feed.robots} traffic={feed.traffic}
-              selected={selected} onSelect={setSelected} />
+              changes={changes} selected={selected} onSelect={setSelected} />
             : !error && <p className="text-sm text-muted">Loading the map…</p>}
         </div>
         <aside className="w-80 shrink-0 flex flex-col gap-3 overflow-y-auto">
@@ -135,7 +160,10 @@ export default function MapPage({ floors, floorId, onFloor }) {
             </ul>
           </section>
           <section className="bg-surface border border-border rounded-lg p-2">
-            <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
+              {canCancelAll && active.length > 0 && <CancelAll floorId={floorId} />}
+            </div>
             <ul className="text-sm">
               {active.length === 0 && <li className="px-3 py-1 text-muted">None under way or waiting.</li>}
               {active.map(m => (
@@ -155,6 +183,7 @@ export default function MapPage({ floors, floorId, onFloor }) {
               ))}
             </ul>
           </section>
+          <MapKey />
         </aside>
       </div>
     </div>

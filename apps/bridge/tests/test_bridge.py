@@ -149,3 +149,40 @@ class BridgeTest(RedisMixin, TransactionTestCase):
         self.assertEqual([json.loads(m[1])['headerId'] for m in (first, second)], [1, 2])
         self.assertIsNone(stale)
         self.assertIsNone(broken)
+
+
+class MapChangesTest(RedisMixin, TransactionTestCase):
+    """Change candidates (custom topic mapChanges) are queued for fleetcore, not put into live state."""
+    asyncSetUp, asyncTearDown, run_bridge = BridgeTest.asyncSetUp, BridgeTest.asyncTearDown, BridgeTest.run_bridge
+
+    def setUp(self):
+        super().setUp()
+        self.robot = make_robot()
+        self.clock = Clock()
+
+    def message(self, **candidate):
+        body = {'headerId': 1, 'timestamp': '2027-01-15T08:00:00.000Z', 'version': '2.0.0', 'manufacturer': 'acme',
+                'serialNumber': 'R1', 'candidates': [{
+                    'candidateId': 'c1', 'observedAt': '2027-01-15T08:00:00.000Z', 'mapId': 'floor-2-v1',
+                    'geometry': {'type': 'Point', 'coordinates': [4.0, 10.25]}, 'extentM': 0.5, 'kind': 'obstacle',
+                    'confidence': 0.8, **candidate}]}
+        return 'uagv/v2/acme/R1/mapChanges', json.dumps(body).encode()
+
+    def test_candidates_are_queued_for_fleetcore(self):
+        import asyncio
+
+        from apps.map.changes import ReportReader
+        reader = ReportReader()
+        reader.last_id = '0-0'
+        self.assertEqual(asyncio.run(self.run_bridge(self.message(), self.message(kind='hazard'))), ['ok', 'ok'])
+        reports = reader.read()
+        self.assertEqual([(key, c['kind'], c['extentM']) for key, c in reports],
+                         [('acme/R1', 'obstacle', 0.5), ('acme/R1', 'hazard', 0.5)])
+        self.assertEqual(reader.read(), [], 'each read once')
+        self.assertEqual(read_live(['acme/R1']).get('acme/R1', {}).get('battery'), None)
+
+    def test_a_candidate_that_is_not_a_point_is_refused(self):
+        import asyncio
+        results = asyncio.run(self.run_bridge(self.message(geometry={'type': 'Point', 'coordinates': ['x', 1]}),
+                                              self.message(kind='ghost')))
+        self.assertEqual(results, ['invalid', 'invalid'])

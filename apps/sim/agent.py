@@ -21,7 +21,8 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
   robot's own interlocks): it does not come back on until the FMS asks again.
 - Faults injected by the scenario: comms_loss, bumper, localisation_lost, estop, lamp_failure, person,
   stuck, battery.
-- Change candidates: an obstacle within sensor range is reported, at most every 10 s per obstacle.
+- Change candidates: an obstacle within sensor range is reported once a second (FMS spec 5.1), with its
+  radius; a hazard as kind hazard.
 """
 import math
 import random
@@ -29,10 +30,12 @@ import random
 HEARTBEAT_LOST_AFTER_S = 3.0
 STATE_EVERY_S = 1.0
 VISUALIZATION_EVERY_S = 0.5
-CANDIDATE_EVERY_S = 10.0
+CANDIDATE_EVERY_S = 1.0
 ARRIVE_M = 0.005
 ACTION_SECONDS = {'pick': 5.0, 'drop': 5.0, 'finePositioning': 8.0}
 ROBOT_CLEARANCE_M = 0.3
+STEER_RAD = 0.27   # about 15 degrees: a bend it steers through on the move (moving into its lane, keeping left);
+                   # at a sharper one it stops and turns on the spot
 
 
 def wrap(angle):
@@ -47,11 +50,15 @@ def heading(angle):
 class VirtualRobot:
 
     def __init__(self, serial, model, node, position, map_id, rng: random.Random, manufacturer='fleetsim',
-                 battery_pct=100.0, world=None):
+                 battery_pct=100.0, world=None, map_key=None):
         self.serial = serial
         self.manufacturer = manufacturer
         self.model = model
         self.map_id = map_id
+        # Maps (build spec rule 6): the FMS's public key, the newest sequence taken, a package downloaded.
+        self.map_key = map_key
+        self.map_sequence = 0
+        self.map_downloaded = None   # (mapId, sequence)
         self.rng = rng
         self.world = world
         self.x, self.y = position
@@ -147,7 +154,8 @@ class VirtualRobot:
             self.paused = True
         elif kind == 'stopPause':
             self.paused = False
-        elif kind in ('startIrradiation', 'stopIrradiation', 'startCharging', 'stopCharging', 'initPosition'):
+        elif kind in ('startIrradiation', 'stopIrradiation', 'startCharging', 'stopCharging', 'initPosition',
+                      'downloadMap', 'enableMap'):
             ok = self._do(kind, params, now)
             self._action_state(aid, kind, 'FINISHED' if ok else 'FAILED')
             return
@@ -181,7 +189,40 @@ class VirtualRobot:
                 return False
             self.localised = True
             return True
+        if kind == 'downloadMap':
+            return self._download_map(params)
+        if kind == 'enableMap':
+            busy = self.next_i < len(self.nodes) or self.running or self.pending or self.v != 0
+            if busy:
+                self._error('mapEnableRefused', 'WARNING', 'a map is changed only when the robot is idle')
+                return False
+            if not self.map_downloaded or self.map_downloaded[0] != params.get('mapId'):
+                self._error('mapEnableRefused', 'WARNING', f'map {params.get("mapId")} has not been downloaded')
+                return False
+            self.map_id, self.map_sequence = self.map_downloaded
+            self.map_downloaded = None
+            self.errors_extra = [e for e in self.errors_extra if not e['errorType'].startswith('map')]
+            self.dirty = True
+            return True
         return False
+
+    def _download_map(self, params):
+        """Takes a map package only if the FMS signed it and its sequence is newer than the last taken (the
+        package itself is not fetched: the simulator drives on its scenario's floor)."""
+        from apps.map.signing import verify
+        try:
+            sequence = int(params.get('sequence'))
+        except (TypeError, ValueError):
+            sequence = -1
+        if not self.map_key or not verify(self.map_key, params.get('mapId'), params.get('sequence'),
+                                          params.get('mapHash'), params.get('signature') or ''):
+            self._error('mapDownloadRefused', 'WARNING', 'the map package is not signed by the FMS')
+            return False
+        if sequence <= self.map_sequence:
+            self._error('mapDownloadRefused', 'WARNING', f'map sequence {sequence} is not newer than {self.map_sequence}')
+            return False
+        self.map_downloaded = (params['mapId'], sequence)
+        return True
 
     # Faults.
 
@@ -296,7 +337,7 @@ class VirtualRobot:
         if here is None or after is None:
             return True
         onward = math.atan2(after['y'] - here['y'], after['x'] - here['x'])
-        return abs(wrap(onward - self.theta)) > 0.02
+        return abs(wrap(onward - self.theta)) > STEER_RAD
 
     def _move(self, dt, now, others):
         a = self.model.accel_mps2
@@ -313,7 +354,7 @@ class VirtualRobot:
         if dist > ARRIVE_M:
             want = math.atan2(ty - self.y, tx - self.x)
             turn = wrap(want - self.theta)
-            if abs(turn) > 0.02:
+            if abs(turn) > STEER_RAD or (abs(turn) > 0.02 and self.v == 0):
                 self.v = 0.0                          # it arrives stopped where it must turn
                 self.omega = math.copysign(self.model.turn_rate_rps, turn)
                 step = min(abs(turn), self.model.turn_rate_rps * dt)
@@ -465,7 +506,7 @@ class VirtualRobot:
                 'velocity': {'vx': round(self.v, 4), 'vy': 0.0, 'omega': round(self.omega, 4)}}
 
     def candidates(self, now):
-        """Obstacles within sensor range, each reported at most every 10 s."""
+        """Obstacles within sensor range, each reported at most once a second."""
         if not self.world:
             return None
         found = []
@@ -482,7 +523,9 @@ class VirtualRobot:
                           'observedAt': vda_time(datetime.fromtimestamp(now, timezone.utc)), 'mapId': self.map_id,
                           'geometry': {'type': 'Point', 'coordinates': [round(ox + self.rng.gauss(0, noise), 3),
                                                                         round(oy + self.rng.gauss(0, noise), 3)]},
-                          'kind': 'obstacle', 'confidence': round(self.rng.uniform(0.6, 0.95), 3)})
+                          'extentM': radius,
+                          'kind': 'hazard' if name in self.world.hazards else 'obstacle',
+                          'confidence': round(self.rng.uniform(0.6, 0.95), 3)})
         if not found:
             return None
         return {**self._header('mapChanges', now), 'candidates': found}

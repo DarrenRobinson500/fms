@@ -198,9 +198,108 @@ class MapCurrent(models.Model):
     version = models.ForeignKey(MapVersion, on_delete=models.PROTECT, related_name='+')
     since = models.DateTimeField()
     set_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    sequence = models.PositiveIntegerField(default=1, help_text='Counts every move of the pointer, rollbacks '
+                                           'included: robots refuse a map package whose sequence is not newer '
+                                           'than the last they took (build spec section 8, rule 6).')
 
     class Meta:
         db_table = 'map_current'
 
     def __str__(self):
         return f'{self.floor}: {self.version}'
+
+
+class MapChange(models.Model):
+    """Something robots saw that differs from the published map (FMS spec 5.2): reports from robots clustered by
+    where they are, counted in passes and classified by how long they persist. Written by fleetcore only
+    (apps.map.changes), and decided on by people (apps.map.change_services)."""
+
+    class Kind(models.TextChoices):
+        OBSTACLE = 'obstacle', 'Obstacle'
+        FREE_SPACE = 'free_space', 'Free space'
+        LOCALISATION = 'localisation', 'Localisation'
+        HAZARD = 'hazard', 'Hazard'
+
+    class Class(models.TextChoices):
+        PENDING = 'pending', 'Not yet classified'
+        TRANSIENT = 'transient', 'Transient'
+        SEMI_STATIC = 'semi_static', 'Semi-static'
+        STATIC = 'static', 'Static change'
+        LOCALISATION = 'localisation', 'Localisation degradation'
+        HAZARD = 'hazard', 'Hazard'
+
+    class Status(models.TextChoices):
+        WATCHING = 'watching', 'Watching'        # seen, not (yet) acted on
+        BLOCKING = 'blocking', 'Blocking'        # edges blocked in the dynamic layer
+        PROPOSED = 'proposed', 'Proposed'        # a static change waiting for a person
+        APPROVED = 'approved', 'Approved'        # in a published version
+        REJECTED = 'rejected', 'Rejected'       # the map stays as it is; still blocking until seen clear
+        CLEARED = 'cleared', 'Cleared'           # seen clear, or cleared by a person
+        IGNORED = 'ignored', 'Ignored'           # transient: never re-observed
+
+    OPEN = ('watching', 'blocking', 'proposed', 'rejected')   # watched by fleetcore
+
+    floor = models.ForeignKey(Floor, on_delete=models.PROTECT, related_name='map_changes')
+    version = models.ForeignKey(MapVersion, on_delete=models.PROTECT, related_name='changes_seen',
+                                help_text='The version robots were on when it was first seen.')
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    klass = models.CharField('class', max_length=20, choices=Class.choices, default=Class.PENDING)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.WATCHING)
+    x_m = models.FloatField()
+    y_m = models.FloatField()
+    radius_m = models.FloatField(default=0.3)
+    edges = models.JSONField(default=list, blank=True, help_text='[[from, to], ...] node keys it blocks.')
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField()
+    sightings = models.PositiveIntegerField(default=0)
+    passes = models.PositiveIntegerField(default=0)
+    robots = models.JSONField(default=list, blank=True, help_text='Serials of the robots that saw it.')
+    proposed_at = models.DateTimeField(null=True, blank=True)
+    published = models.ForeignKey(MapVersion, null=True, blank=True, on_delete=models.PROTECT, related_name='changes',
+                                  help_text='The version it was approved into.')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True, help_text='Why it was decided, cleared or ignored.')
+
+    class Meta:
+        db_table = 'map_change'
+        ordering = ['-last_seen']
+        indexes = [models.Index(fields=['floor', 'status'], name='map_change_floor_status_idx')]
+
+    def __str__(self):
+        return f'Map change {self.pk}: {self.get_klass_display()} at ({self.x_m:.1f}, {self.y_m:.1f})'
+
+    @property
+    def is_open(self):
+        return self.status in self.OPEN
+
+
+class MapChangePass(models.Model):
+    """One robot's sightings of a change on one pass by (sightings no more than a pass gap apart): the
+    evidence shown with a proposal (FMS-MCH-02)."""
+    change = models.ForeignKey(MapChange, on_delete=models.CASCADE, related_name='evidence')
+    robot = models.CharField(max_length=100, help_text='Serial.')
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField()
+    sightings = models.PositiveIntegerField(default=1)
+    x_m = models.FloatField(help_text='Mean of the pass.')
+    y_m = models.FloatField()
+    confidence = models.FloatField(default=0)
+
+    class Meta:
+        db_table = 'map_change_pass'
+        ordering = ['change_id', 'started_at']
+
+
+class MapEdgeSeen(models.Model):
+    """When a robot last had an edge in view (FMS-MCH-05). Keyed by node keys, which drafts keep, so it
+    carries over from version to version."""
+    floor = models.ForeignKey(Floor, on_delete=models.CASCADE, related_name='+')
+    a = models.CharField(max_length=50)
+    b = models.CharField(max_length=50)
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'map_edge_seen'
+        constraints = [models.UniqueConstraint(fields=['floor', 'a', 'b'], name='map_edge_seen_unique')]

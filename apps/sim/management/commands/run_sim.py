@@ -33,7 +33,7 @@ class Command(BaseCommand):
             except runner.RunError as exc:
                 raise CommandError(str(exc))
             version, robots = prepare(scenario)
-            missions = len(scenario.mission_list(options['seed']))
+            missions = len(scenario.mission_list(options['seed'], options['duration']))
             self.stdout.write(f'{len(robots)} robots on {version.floor} (map {map_id(version)}); '
                               f'running at {speed}x' + (f', asking for {missions} missions' if missions else '')
                               + '. Ctrl+C stops.')

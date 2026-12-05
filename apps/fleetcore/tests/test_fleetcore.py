@@ -2,6 +2,7 @@
 2, 3 and 5)."""
 import asyncio
 import json
+from unittest import mock
 
 from django.conf import settings
 from django.test import TransactionTestCase
@@ -111,6 +112,20 @@ class FleetcoreTest(RedisMixin, TransactionTestCase):
         self.assertEqual(self.scenario(steps), 'RuntimeError: allocator failed')
         self.assertEqual(self.redis.hget(FLEETCORE, 'halted'), 'RuntimeError: allocator failed')
         self.assertEqual(self.redis.xlen(OUTBOUND), 4)  # both ticks still sent the heartbeat to both robots
+
+    def test_while_paused_for_testing_nothing_happens_but_the_mark_that_it_is_alive(self):
+        async def steps(core, store):
+            async def release():
+                raise AssertionError('no work may be released while paused')
+            core.release_work = release
+            await store.report('acme/R1', {}, at=self.clock.t)
+            self.clock.t += 10   # long silent, but time is frozen: the watchdog must not run
+            with mock.patch('apps.fleetcore.service.clock.paused', return_value=True):
+                await core.tick()
+        self.scenario(steps)
+        self.assertEqual(self.redis.xlen(OUTBOUND), 0, 'no heartbeat while paused')
+        self.assertTrue(read_live(['acme/R1'])['acme/R1']['online'])
+        self.assertEqual(self.redis.hget(FLEETCORE, 'instance'), 'test')
 
 
 class OneActiveInstanceTest(TransactionTestCase):

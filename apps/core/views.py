@@ -10,6 +10,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.site.models import Site
+
 from . import services
 from .models import APPS, RESOURCE_REGISTRY, AuditLog, Function, StaffProfile, User
 from .permissions import HasAppAccess, HasCapability, IsAdmin, is_admin
@@ -80,7 +82,8 @@ PEOPLE_WRITE = [IsAuthenticated, HasAppAccess('people'), HasCapability('people',
 
 def _people():
     return (User.objects.select_related('staff_profile')
-            .prefetch_related(Prefetch('staff_profile__functions', queryset=Function.objects.only('id')))
+            .prefetch_related(Prefetch('staff_profile__functions', queryset=Function.objects.only('id')),
+                              'staff_profile__sites', 'staff_profile__floors')
             .order_by('email'))
 
 
@@ -98,6 +101,10 @@ class RegistryView(APIView):
             'capabilities': [{'key': f'{app}.{res}', 'app': app, 'label': label}
                              for app, resources in RESOURCE_REGISTRY.items() for res, label in resources],
             'roles': [{'key': k, 'label': label} for k, label in StaffProfile.Role.choices],
+            # For choosing where a person works (their scope).
+            'sites': [{'id': s.pk, 'name': s.name,
+                       'floors': [{'id': f.pk, 'name': f.name} for f in s.floors.order_by('level')]}
+                      for s in Site.objects.prefetch_related('floors')],
         })
 
 

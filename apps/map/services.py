@@ -155,8 +155,12 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
         if reason:
             version.reason = reason
         version.save()
-        MapCurrent.objects.update_or_create(floor_id=version.floor_id,
-                                            defaults={'version': version, 'since': now, 'set_by': user})
+        if current:
+            current.version, current.since, current.set_by = version, now, user
+            current.sequence += 1
+            current.save()
+        else:
+            MapCurrent.objects.create(floor_id=version.floor_id, version=version, since=now, set_by=user)
         audit.record(user, 'publish', version,
                      {'status': 'draft', 'current_version': previous},
                      {'status': 'published', 'number': version.number, 'current_version': version.pk,
@@ -183,6 +187,7 @@ def rollback(user, floor, version, reason):
             raise MapError('That version is already the current one.')
         previous = current.version_id
         current.version, current.since, current.set_by = version, timezone.now(), user
+        current.sequence += 1
         current.save()
         audit.record(user, 'rollback', current, {'version': previous}, {'version': version.pk}, reason=reason)
     return current
