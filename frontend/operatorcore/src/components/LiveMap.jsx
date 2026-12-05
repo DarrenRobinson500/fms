@@ -59,27 +59,27 @@ const Swatch = ({ children }) => (
   <svg aria-hidden="true" width="36" height="14" viewBox="0 0 36 14" className="shrink-0">{children}</svg>
 )
 const KEY_ROWS = [
-  ['Path, two-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" />],
-  ['Path, one-way', <line x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" strokeDasharray="6 3" />],
-  ['Width of a path (to scale)', <line x1="2" y1="7" x2="34" y2="7" stroke="#94a3b8" strokeOpacity="0.18" strokeWidth="12" />],
-  ['Route a robot is cleared to drive', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="3" />],
-  ['Route planned, not yet cleared', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="2"
+  ['Path, two-way', <line key="Path, two-way" x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" />],
+  ['Path, one-way', <line key="Path, one-way" x1="2" y1="7" x2="34" y2="7" stroke="#cbd5e1" strokeWidth="2.5" strokeDasharray="6 3" />],
+  ['Width of a path (to scale)', <line key="Width of a path (to scale)" x1="2" y1="7" x2="34" y2="7" stroke="#94a3b8" strokeOpacity="0.18" strokeWidth="12" />],
+  ['Route a robot is cleared to drive', <line key="Route a robot is cleared to drive" x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="3" />],
+  ['Route planned, not yet cleared', <line key="Route planned, not yet cleared" x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeWidth="2"
     strokeDasharray="4 4" strokeOpacity="0.6" />],
-  ['Path reserved by a robot (wide band)', <line x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeOpacity="0.25"
+  ['Path reserved by a robot (wide band)', <line key="Path reserved by a robot (wide band)" x1="2" y1="7" x2="34" y2="7" stroke={KEY_ROBOT} strokeOpacity="0.25"
     strokeWidth="10" />],
-  ['Point reserved by a robot', <circle cx="18" cy="7" r="6" fill={KEY_ROBOT} fillOpacity="0.2" />],
-  ['Path closed by a hazard', <line x1="2" y1="7" x2="34" y2="7" stroke="#dc2626" strokeWidth="4" strokeDasharray="4 4" />],
-  ['Path closed by an obstacle or map change', <line x1="2" y1="7" x2="34" y2="7" stroke="#f59e0b" strokeWidth="4"
+  ['Point reserved by a robot', <circle key="Point reserved by a robot" cx="18" cy="7" r="6" fill={KEY_ROBOT} fillOpacity="0.2" />],
+  ['Path closed by a hazard', <line key="Path closed by a hazard" x1="2" y1="7" x2="34" y2="7" stroke="#dc2626" strokeWidth="4" strokeDasharray="4 4" />],
+  ['Path closed by an obstacle or map change', <line key="Path closed by an obstacle or map change" x1="2" y1="7" x2="34" y2="7" stroke="#f59e0b" strokeWidth="4"
     strokeDasharray="4 4" />],
-  ['Hazard seen', <circle cx="18" cy="7" r="5" fill="#dc2626" fillOpacity="0.45" stroke="#dc2626" />],
-  ['Obstacle or map change seen', <circle cx="18" cy="7" r="5" fill="#f59e0b" fillOpacity="0.45" stroke="#f59e0b" />],
-  ['Station', <circle cx="18" cy="7" r="4" fill="#16a34a" />],
-  ['Waypoint', <circle cx="18" cy="7" r="2" fill="#64748b" />],
-  ['Robot, arrow shows heading', <g><rect x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#ffffff" />
+  ['Hazard seen', <circle key="Hazard seen" cx="18" cy="7" r="5" fill="#dc2626" fillOpacity="0.45" stroke="#dc2626" />],
+  ['Obstacle or map change seen', <circle key="Obstacle or map change seen" cx="18" cy="7" r="5" fill="#f59e0b" fillOpacity="0.45" stroke="#f59e0b" />],
+  ['Station', <circle key="Station" cx="18" cy="7" r="4" fill="#16a34a" />],
+  ['Waypoint', <circle key="Waypoint" cx="18" cy="7" r="2" fill="#64748b" />],
+  ['Robot, arrow shows heading', <g key="Robot, arrow shows heading"><rect x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#ffffff" />
     <polygon points="27,7 23,4 23,10" fill="#ffffff" /></g>],
-  ['Robot stopped or faulted', <rect x="9" y="2" width="18" height="10" rx="1.5" fill="#dc2626" />],
-  ['Robot offline', <rect x="9" y="2" width="18" height="10" rx="1.5" fill="#94a3b8" fillOpacity="0.4" />],
-  ['Robot selected', <rect x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#0f172a" strokeWidth="2" />],
+  ['Robot stopped or faulted', <rect key="Robot stopped or faulted" x="9" y="2" width="18" height="10" rx="1.5" fill="#dc2626" />],
+  ['Robot offline', <rect key="Robot offline" x="9" y="2" width="18" height="10" rx="1.5" fill="#94a3b8" fillOpacity="0.4" />],
+  ['Robot selected', <rect key="Robot selected" x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#0f172a" strokeWidth="2" />],
 ]
 const ZONE_LABEL = { keep_out: 'Keep-out zone', slow: 'Slow zone', no_stop: 'No-stop zone', one_way: 'One-way zone',
   uv_permitted: 'UV permitted zone', uv_prohibited: 'UV prohibited zone' }
