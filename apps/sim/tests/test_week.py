@@ -46,8 +46,11 @@ def rss_mb():
                                                      'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage')]
         counters = Counters()
         counters.cb = ctypes.sizeof(counters)
-        process = ctypes.windll.kernel32.GetCurrentProcess()
-        ctypes.windll.psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb)
+        kernel32, psapi = ctypes.WinDLL('kernel32'), ctypes.WinDLL('psapi')
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p   # a 64-bit handle: as an int it is cut to 32 bits
+        psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(Counters), ctypes.c_ulong]
+        if not psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            raise OSError('GetProcessMemoryInfo failed')
         return counters.WorkingSetSize / 2 ** 20
     import resource
     with open('/proc/self/statm') as handle:   # Linux: resident pages
@@ -130,6 +133,7 @@ class WeekTest(TestCase):
         h, days = self.run_for(7 * DAY_S, DAY_S)
         self.assertGreaterEqual(days[-1]['closed'], 0.95 * days[-1]['asked'], days)
         # Memory: what the run holds must not grow day on day (day 1 includes warming up).
+        self.assertGreater(days[1]['rss_mb'], 0, 'memory was not measured')
         self.assertLess(days[-1]['rss_mb'], days[1]['rss_mb'] * 1.5 + 200, [d['rss_mb'] for d in days])
         kpis = self.check_kpis(h)
         self.assertEqual(len(kpis), 4 * 6, kpis)   # six whole site days on each floor
