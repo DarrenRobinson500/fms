@@ -5,12 +5,12 @@ import json
 from unittest import mock
 
 from django.conf import settings
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 from apps.core.asyncrun import selector_policy
 from apps.core.dbworker import DbWorker
 from apps.fleetcore.service import AdvisoryLock, Fleetcore
-from apps.robot.live import FLEETCORE, OUTBOUND, LiveStore, async_client, read_live
+from apps.robot.live import EPOCH, FLEETCORE, OUTBOUND, TRAFFIC, LiveStore, async_client, read_live
 from apps.robot.models import RobotEvent
 from apps.robot.tests.helpers import RedisMixin, make_robot
 
@@ -152,3 +152,65 @@ class OneActiveInstanceTest(TransactionTestCase):
                 await first.release()
                 await second.release()
         self.assertEqual(asyncio.run(go()), [True, False, True, False, True, True])
+
+    @override_settings(FLEET_LOCK_IDLE_TIMEOUT_S=1)
+    def test_a_hung_holder_loses_the_lock_and_the_standby_takes_it(self):
+        """FMS-NFR-06: an active instance that hangs keeps its connection open but says nothing on it; Postgres
+        ends that session after the idle timeout, so the lock is free for the standby."""
+        async def go():
+            hung, standby = AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY), AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY)
+            try:
+                results = [await hung.try_acquire(), await standby.try_acquire()]
+                await asyncio.sleep(1.5)   # hung: no word on its connection
+                results += [await standby.try_acquire(), await hung.still_held()]
+                return results
+            finally:
+                await hung.release()
+                await standby.release()
+        self.assertEqual(asyncio.run(go()), [True, False, True, False])
+
+    @override_settings(FLEET_LOCK_IDLE_TIMEOUT_S=1)
+    def test_a_holder_that_keeps_checking_keeps_the_lock(self):
+        async def go():
+            active, standby = AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY), AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY)
+            try:
+                await active.try_acquire()
+                for _ in range(4):
+                    await asyncio.sleep(0.5)
+                    assert await active.still_held()
+                return await standby.try_acquire()
+            finally:
+                await active.release()
+                await standby.release()
+        self.assertFalse(asyncio.run(go()))
+
+
+class FencingTest(RedisMixin, TransactionTestCase):
+    """An instance that hung and woke after another took over must not act alongside it (CONVENTIONS 110)."""
+
+    def setUp(self):
+        super().setUp()
+        make_robot()
+
+    def test_each_turn_has_an_epoch_and_an_earlier_one_stands_down(self):
+        async def go():
+            client = async_client()
+            dbs = [DbWorker('test-db-a'), DbWorker('test-db-b')]
+            first, second = (Fleetcore(LiveStore(client), db, instance=name) for db, name in zip(dbs, 'ab'))
+            try:
+                await first.activate()
+                was_current = await first.still_current()
+                await first.store.send('acme/R1', 'instantActions', {'actions': []}, created=1.0)
+                await second.activate()
+                await first.store.set_as_holder(TRAFFIC, 'from the old one')
+                await second.store.set_as_holder(TRAFFIC, 'from the new one')
+                return (first.epoch, second.epoch, was_current, await first.still_current(), await second.still_current())
+            finally:
+                await client.aclose()
+                for db in dbs:
+                    db.close()
+        first, second, was_current, first_now, second_now = asyncio.run(go())
+        self.assertEqual((second, was_current, first_now, second_now), (first + 1, True, False, True))
+        self.assertEqual(int(self.redis.get(EPOCH)), second)
+        self.assertEqual(self.redis.get(TRAFFIC), 'from the new one')
+        self.assertEqual(self.redis.xrange(OUTBOUND)[0][1]['epoch'], str(first))

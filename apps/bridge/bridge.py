@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from apps.core import clock as fleet_clock
 from apps.core import fleetlog
 from apps.robot import events
-from apps.robot.live import OUTBOUND, LiveStore, robot_key
+from apps.robot.live import EPOCH, OUTBOUND, LiveStore, robot_key
 from apps.robot.models import RobotEvent
 
 from .messages import InvalidMessage, decode, encode
@@ -180,9 +180,14 @@ class Bridge:
 
     # Outbound.
 
-    async def outbound_message(self, fields):
-        """(topic, payload) to publish for one stream entry, or None if it must not be sent."""
+    async def outbound_message(self, fields, epoch=None):
+        """(topic, payload) to publish for one stream entry, or None if it must not be sent. epoch: the current
+        fleetcore's; a message from an earlier holder of the lock is dropped (fencing, CONVENTIONS 110)."""
         key, kind = fields['robot'], fields['kind']
+        if epoch is not None and 'epoch' in fields and int(fields['epoch']) < epoch:
+            fleetlog.log(logger, logging.WARNING, 'message from a fleetcore no longer active dropped', robot=key,
+                         kind=kind, epoch=fields['epoch'], current=epoch)
+            return None
         age = self.clock() - float(fields['created'])
         if age > OUTBOUND_MAX_AGE_S:
             fleetlog.log(logger, logging.WARNING, 'stale outbound message dropped', robot=key, kind=kind, age_s=round(age, 2))
@@ -204,10 +209,13 @@ class Bridge:
         last_id = '$'
         while not stop.is_set():
             batches = await self.store.r.xread({OUTBOUND: last_id}, block=200, count=100)
-            for _, entries in batches or []:
+            if not batches:
+                continue
+            epoch = int(await self.store.r.get(EPOCH) or 0)
+            for _, entries in batches:
                 for entry_id, fields in entries:
                     last_id = entry_id
-                    message = await self.outbound_message(fields)
+                    message = await self.outbound_message(fields, epoch)
                     if message:
                         await publish(*message)
 

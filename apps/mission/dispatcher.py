@@ -51,7 +51,7 @@ from apps.site.models import Station
 
 from apps.traffic.manager import Plan, Traffic
 
-from . import allocator, energy, orders, routing
+from . import allocator, charging, energy, orders, routing
 from .charging import Charging
 from .patrol import Patrol
 from .intake import HANDLING_S, needed_capabilities, transition
@@ -218,9 +218,20 @@ class Dispatcher:
         """What following a mission depends on. None: follow it whatever (it has timers running)."""
         ours = view.live.get('order_id') == mission.order_id
         if (mission.status in (Status.IRRADIATING, Status.AT_AREA) or not ours
-                or mission.kind in (Mission.Kind.CHARGE, Mission.Kind.PATROL)):
+                or mission.kind == Mission.Kind.PATROL):
             return None
         actions = view.live.get('actions') or {}
+        if mission.kind == Mission.Kind.CHARGE:
+            # Everything charging.follow decides on: no timers, so a robot sitting on a charger is not re-read
+            # and saved every second (S11: most of a 20-robot fleet's dispatcher time went there).
+            battery, model = view.live.get('battery'), view.robot.model
+            if mission.status == Status.CHARGING and not view.live.get('charging'):
+                return None   # stopped charging: asked to start again, then failed if it still has not (follow)
+            return ('charge', mission.status, mission.cancel_requested, view.problem,
+                    actions.get(charging.dock_id(mission)), actions.get(charging.charge_id(mission)),
+                    bool(view.live.get('charging')), battery is None,
+                    battery is not None and battery >= charging.FULL_PCT,
+                    battery is not None and battery >= model.charge_opportunistic_pct)
         return (mission.status, mission.cancel_requested, view.problem, view.order_done, view.node,
                 actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission)))
 

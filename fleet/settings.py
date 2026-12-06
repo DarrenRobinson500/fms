@@ -98,6 +98,11 @@ else:
             'PORT': config('DB_PORT', default='5434'),
         }
     }
+# Notice a database server gone silent within seconds, not the operating system's minutes or hours: on site the
+# active server can fail mid-query, and the processes must then reconnect to the virtual address (FMS-NFR-06).
+DB_LIVENESS_OPTIONS = {'keepalives': 1, 'keepalives_idle': 5, 'keepalives_interval': 2, 'keepalives_count': 2,
+                       'connect_timeout': 5, 'tcp_user_timeout': 10000}
+DATABASES['default'].setdefault('OPTIONS', {}).update(DB_LIVENESS_OPTIONS)
 
 # Celery: the SQLAlchemy transport against the same database Django uses, as blue. The broker URL is
 # derived from DATABASES so the database is configured in one place.
@@ -161,6 +166,9 @@ FLEET_MAP_CHANGES = {}
 FLEET_MAP_MAX_UNOBSERVED_S = config('FLEET_MAP_MAX_UNOBSERVED_S', default=7 * 86400, cast=float)
 FLEET_SNAPSHOT_EVERY_S = 10.0   # a state snapshot to robot_event, besides one on every change
 FLEET_ADVISORY_LOCK_KEY = 5050  # one active fleetcore (rule 5)
+# The lock's connection is ended by Postgres after this long without a word, so a hung active fleetcore
+# gives the lock up and the standby takes over (FMS-NFR-06). The active one checks it every second.
+FLEET_LOCK_IDLE_TIMEOUT_S = config('FLEET_LOCK_IDLE_TIMEOUT_S', default=5, cast=int)
 
 AUTH_USER_MODEL = 'core.User'
 

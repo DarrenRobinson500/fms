@@ -188,7 +188,9 @@ A live run first makes the scenario's site, floor, published map and robots (man
 
 ## Deploying
 
-`Dockerfile` builds one image: the front ends are built with Node, then Django, Celery worker and beat run under supervisord, as in blue. The on-site server pair and the AWS simulation environment come in later slices.
+`Dockerfile` builds one image: the front ends are built with Node, then Django, Celery worker and beat, the bridge and fleetcore run under supervisord, as in blue.
+
+On site the live fleet runs on an active/standby pair of servers (`docker-compose.onsite.yml`, with a keepalived virtual address): see `deploy/onsite/README.md` for how it fits together, setting it up and what to do after a failover. fleetcore runs on both servers and only the holder of the Postgres advisory lock acts; a standby takes over within a second if the active one dies and within about 5 s if it hangs (FMS-NFR-06: under 30 s). The AWS simulation environment comes later.
 
 ## Slice log
 
@@ -205,3 +207,4 @@ A live run first makes the scenario's site, floor, published map and robots (man
 | S8 Charging and idle | Battery, draw and charge levels per robot model; energy prediction; charge missions reserving chargers; opportunistic, must-charge and critical levels; the assignment reserve check; staggered charging and making way; demand-weighted parking; battery alerts; an 8-hour `charging_day` with no robot below critical; run locations on the Simulator page and missions on the operator map |
 | S9 Map changes | Change candidates from robots; clustering, passes and persistence classes; the dynamic layer narrowing and closing edges per model; approval into a new version with queued missions re-checked; signed maps sent to robots when idle; observed edges and patrols; the Map changes page and changes on the operator map; the `moved_shelf` scenario |
 | S10 Telemetry | The event log from the FMS's own records; daily KPIs per floor (transport, UV, fleet, map, traffic) in `telemetry_kpi_daily`, worked out nightly or on request; the nightly export with its manifest, loaded into Snowflake when configured; Events and KPIs pages; simulator ground truth, against which a seeded run's KPIs match |
+| S11 Scale and failover | fleetcore failover with fencing (epochs) and a 5 s idle timeout on the lock, tested end to end killed (standby acting 0.05 s later) and hung (5.1 s, robots stopped at the next node); the on-site pair (`docker-compose.onsite.yml`, `deploy/onsite/`), not yet run on two servers; four floors run by one FMS (`week_level0` to `3`, 20 robots, 500 missions a day) with a 7-day soak (`FLEET_SOAK=1`); charge missions followed only on change, doubling the simulated speed | Decisions 110 to 114 |

@@ -1,5 +1,5 @@
 # As blue's Dockerfile: build the front ends with Node, then one Python image running every server
-# process under supervisord (supervisord.conf). fleetcore and vdabridge join it from S3.
+# process under supervisord (supervisord.conf; on site, deploy/onsite/supervisord.conf). fleetcore and vdabridge join it from S3.
 
 # ── Stage 1: build the front-end apps ────────────────────────────────────────
 FROM public.ecr.aws/docker/library/node:22-slim AS frontend-builder
@@ -34,6 +34,7 @@ COPY fleet/ /app/fleet/
 COPY apps/ /app/apps/
 COPY --from=frontend-builder /app/staticfiles/ /app/staticfiles/
 COPY supervisord.conf /app/supervisord.conf
+COPY deploy/onsite/supervisord.conf /app/deploy/onsite/supervisord.conf
 
 WORKDIR /app
 RUN DEBUG=False python manage.py collectstatic --noinput

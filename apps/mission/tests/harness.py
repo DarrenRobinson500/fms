@@ -21,7 +21,7 @@ from apps.mission.models import Mission
 from apps.robot import events
 from apps.robot.live import robot_key
 from apps.robot.models import RobotEvent
-from apps.sim.engine import DT, EPOCH, MANUFACTURER, Simulation
+from apps.sim.engine import DT, EPOCH, MANUFACTURER, Building, Simulation
 from apps.sim.setup import prepare
 from apps.traffic import graph
 from apps.traffic.manager import TRAFFIC_EVERY_S
@@ -32,21 +32,35 @@ MISSION_ID = re.compile(r'\bm(\d+)-')
 
 
 class FleetHarness:
+    """scenario: one, or a list of several on different floors of one site, all run by the one FMS (S11).
+    keep_sent=False keeps no list of what the FMS sent (a week of it does not fit in memory)."""
 
-    def __init__(self, scenario, seed=None, record_events=False):
+    def __init__(self, scenario, seed=None, record_events=False, keep_sent=True):
         routing.forget()
         graph.forget()
-        self.version, self.robots = prepare(scenario)
+        scenarios = list(scenario) if isinstance(scenario, (list, tuple)) else [scenario]
         from apps.map.signing import public_key_b64
-        self.sim = Simulation(scenario, seed, map_id=self.version.vda_map_id, t0=EPOCH, map_key=public_key_b64())
+        self.versions, self.robots, sims = [], {}, []
+        for one in scenarios:
+            version, robots = prepare(one)
+            self.versions.append(version)
+            self.robots.update(robots)
+            sims.append(Simulation(one, seed, map_id=version.vda_map_id, t0=EPOCH, map_key=public_key_b64()))
+        self.version = self.versions[0]
+        self.sim = sims[0] if len(sims) == 1 else Building(sims)
         self.reports = []   # change candidates since the dispatcher last ran: [(robot key, candidate)]
         self.map_sent = []  # (elapsed, serial, whether the robot was busy) for each map sent (apps.map.push)
         self.dispatcher = Dispatcher()
         self.traffic = self.dispatcher.traffic
         self.live, self.seen = {}, {}
-        self.stations = {s.name: s for s in Station.objects.filter(floor=self.version.floor)}
-        self.workload = scenario.mission_list(seed)
+        floor_stations = [{s.name: s for s in Station.objects.filter(floor=v.floor)} for v in self.versions]
+        self.stations = floor_stations[0]
+        # (spec, its floor's stations), in time order; on one floor, as the scenario lists them.
+        self.workload = sorted(((spec, stations) for one, stations in zip(scenarios, floor_stations)
+                                for spec in one.mission_list(seed)), key=lambda pair: pair[0].at)
         self.missions = []
+        self._index = {}   # mission pk -> order asked, for the trace
+        self.keep_sent = keep_sent
         self.sent = []
         # Every message both ways, with mission ids as their order of arrival: two runs in one database give
         # their missions different primary keys, which the order ids carry (the simulator's own trace has them).
@@ -71,14 +85,16 @@ class FleetHarness:
             out[key] = {**state, 'online': self.now - self.seen.get(key, -1e9) <= OFFLINE_AFTER_S}
         return out
 
-    def submit(self, spec):
+    def submit(self, spec, stations=None):
+        stations = self.stations if stations is None else stations
         when = datetime.fromtimestamp(self.now, timezone.utc)
         latest = datetime.fromtimestamp(self.now + spec.window_s, timezone.utc) if spec.window_s else None
-        mission = submit(None, Request(kind=spec.kind, source=self.stations.get(spec.source),
-                                       destination=self.stations.get(spec.destination), priority=spec.priority,
+        mission = submit(None, Request(kind=spec.kind, source=stations.get(spec.source),
+                                       destination=stations.get(spec.destination), priority=spec.priority,
                                        mass_kg=spec.mass_kg, handling=spec.handling, latest_delivery=latest,
                                        window_hard=spec.window_hard, duration_s=spec.duration_s),
                          via=Mission.Via.SIMULATOR, now=when)
+        self._index[mission.pk] = len(self.missions)
         self.missions.append(mission.pk)
         return mission
 
@@ -88,8 +104,8 @@ class FleetHarness:
         end = self.sim.elapsed + seconds
         while self.sim.elapsed < end - 1e-9:
             if self.sim.tick % per_second == 0:
-                while self.workload and self.workload[0].at <= self.sim.elapsed + 1e-9:
-                    self.submit(self.workload.pop(0))
+                while self.workload and self.workload[0][0].at <= self.sim.elapsed + 1e-9:
+                    self.submit(*self.workload.pop(0))
                 for serial, robot in self.sim.robots.items():
                     self.sim.deliver(serial, 'instantActions', self.sim.instant(serial, 'fmsHeartbeat'))
                     pct = 100 * robot.energy_wh / robot.model.battery.capacity_wh
@@ -167,7 +183,8 @@ class FleetHarness:
 
     def _send(self, messages):
         for key, kind, body in messages:
-            self.sent.append((self.sim.elapsed, key, kind, body))
+            if self.keep_sent:
+                self.sent.append((self.sim.elapsed, key, kind, body))
             if kind == 'instantActions' and any(a['actionType'] == 'downloadMap' for a in body['actions']):
                 robot = self.sim.robots[key.split('/', 1)[1]]
                 busy = robot.next_i < len(robot.nodes) or bool(robot.running or robot.pending) or robot.v != 0
@@ -176,9 +193,8 @@ class FleetHarness:
             self.sim.deliver(key.split('/', 1)[1], kind, json.loads(json.dumps(body)))
 
     def _trace(self, where, body):
-        index = {pk: i for i, pk in enumerate(self.missions)}
         text = json.dumps(body, sort_keys=True, separators=(',', ':'))
-        text = MISSION_ID.sub(lambda m: f'm#{index.get(int(m.group(1)), m.group(1))}-', text)
+        text = MISSION_ID.sub(lambda m: f'm#{self._index.get(int(m.group(1)), m.group(1))}-', text)
         self.trace.update(f'{where}:{text}'.encode())
 
     def mission_states(self):

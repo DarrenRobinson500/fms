@@ -235,3 +235,52 @@ def run_headless(scenario, seed=None, duration_s=None, on_messages=None):
         if on_messages:
             on_messages(sim, messages)
     return sim
+
+
+class Building:
+    """Several floors' simulations stepped together as one, for one FMS running robots on every floor (S11:
+    FMS-NFR-01's 20 robots on 4 floors). Robots do not change floors (no lifts in this release), so each floor's
+    simulation runs on its own; they share a clock. Offers what a Simulation offers the harness."""
+
+    def __init__(self, simulations):
+        self.floors = list(simulations)
+        assert len({s.t0 for s in self.floors}) == 1, 'the floors must share a start time'
+        self.robots, self._of = {}, {}
+        for sim in self.floors:
+            for serial, robot in sim.robots.items():
+                assert serial not in self.robots, f'robot {serial} is on two floors'
+                self.robots[serial] = robot
+                self._of[serial] = sim
+        self.t0, self.seed = self.floors[0].t0, self.floors[0].seed
+
+    now = property(lambda self: self.floors[0].now)
+    elapsed = property(lambda self: self.floors[0].elapsed)
+    tick = property(lambda self: self.floors[0].tick)
+    collisions = property(lambda self: [c for sim in self.floors for c in sim.collisions])
+
+    def deliver(self, serial, kind, body):
+        if serial in self._of:
+            self._of[serial].deliver(serial, kind, body)
+
+    def instant(self, serial, kind, params=None, action_id=None):
+        return self._of[serial].instant(serial, kind, params, action_id)
+
+    def step(self):
+        return [message for sim in self.floors for message in sim.step()]
+
+    def stats(self):
+        each = [sim.stats() for sim in self.floors]
+        messages = Counter()
+        for s in each:
+            messages.update(s['messages'])
+        longest = max(each, key=lambda s: s['longest_hold_s'])
+        return {'sim_seconds': each[0]['sim_seconds'], 'robots': sum(s['robots'] for s in each),
+                'messages': dict(sorted(messages.items())),
+                'trace_sha256': hashlib.sha256(''.join(s['trace_sha256'] for s in each).encode()).hexdigest(),
+                'collisions': sum(s['collisions'] for s in each),
+                'collision_log': [c for s in each for c in s['collision_log']][:20],
+                'longest_hold_s': longest['longest_hold_s'], 'longest_hold_robot': longest['longest_hold_robot']}
+
+    def truth(self):
+        return {'sim_seconds': round(self.elapsed, 3),
+                'robots': {serial: r for sim in self.floors for serial, r in sim.truth()['robots'].items()}}

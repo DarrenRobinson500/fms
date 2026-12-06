@@ -29,6 +29,7 @@ OUTBOUND = PREFIX + 'outbound'
 FLEETCORE = PREFIX + 'fleetcore'
 BRIDGE = PREFIX + 'bridge'                      # vdabridge's liveness: {at, broker: connected|lost}
 WORKERS = PREFIX + 'workers'                    # Celery workers' liveness: {hostname: at}
+EPOCH = PREFIX + 'epoch'                        # one more each time a fleetcore takes the lock (fencing)
 TRAFFIC = PREFIX + 'traffic'                    # fleetcore's reservations, mirrored (apps.traffic.manager)
 TRAFFIC_RELEASE = PREFIX + 'traffic:release'    # robots an operator asked to release (set of keys)
 STOPPED = PREFIX + 'stopped'                    # robots under a fleet stop: key -> JSON {since, command}
@@ -63,12 +64,21 @@ def sync_client():
     return redis.from_url(settings.REDIS_URL, decode_responses=True)
 
 
+_SET_IF_EPOCH = """
+if tonumber(redis.call('GET', KEYS[1]) or '0') ~= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[2], ARGV[2])
+return 1
+"""
+
+
 class LiveStore:
     """For the bridge and fleetcore (asyncio)."""
 
     def __init__(self, client):
         self.r = client
         self._offline_if_silent = client.register_script(_OFFLINE_IF_SILENT)
+        self._set_if_epoch = client.register_script(_SET_IF_EPOCH)
+        self.epoch = None   # fleetcore's, once it holds the lock: stamped on what it sends
 
     async def report(self, key, fields, at=None):
         """A valid message arrived from the robot: merge what it said and mark it seen and online.
@@ -117,8 +127,14 @@ class LiveStore:
     async def send(self, key, kind, body, created):
         """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5). created
         is the FMS clock's time (apps.core.clock), the clock the bridge judges the message's age by."""
-        await self.r.xadd(OUTBOUND, {'robot': key, 'kind': kind, 'body': json.dumps(body), 'created': created},
-                          maxlen=10000, approximate=True)
+        fields = {'robot': key, 'kind': kind, 'body': json.dumps(body), 'created': created}
+        if self.epoch is not None:
+            fields['epoch'] = self.epoch   # the bridge drops it once another fleetcore has taken over
+        await self.r.xadd(OUTBOUND, fields, maxlen=10000, approximate=True)
+
+    async def set_as_holder(self, key, value):
+        """Sets key only while this fleetcore's epoch is still the current one. True if it did."""
+        return bool(await self._set_if_epoch(keys=[EPOCH, key], args=[self.epoch, value]))
 
 
 LIVE_STALE_S = 5.0   # live state older than this (by the robot's own timestamp) is not acted on

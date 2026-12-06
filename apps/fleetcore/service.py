@@ -39,7 +39,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import FLEETCORE, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import EPOCH, FLEETCORE, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -52,8 +52,10 @@ LOCK_CHECK_S = 1.0
 
 def _conninfo():
     params = django_connection.get_connection_params()
-    return psycopg.conninfo.make_conninfo(**{k: v for k, v in params.items()
-                                             if k in ('dbname', 'user', 'password', 'host', 'port') and v})
+    info = {k: v for k, v in params.items() if k in ('dbname', 'user', 'password', 'host', 'port') and v}
+    # Notice a database server gone silent within seconds (on site: the active server failing).
+    info.update(settings.DB_LIVENESS_OPTIONS)
+    return psycopg.conninfo.make_conninfo(**info)
 
 
 class AdvisoryLock:
@@ -64,14 +66,18 @@ class AdvisoryLock:
         self.conn = None
 
     async def try_acquire(self):
-        try:
-            if self.conn is None or self.conn.closed:
-                self.conn = await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True)
-            row = await (await self.conn.execute('SELECT pg_try_advisory_lock(%s)', [self.key])).fetchone()
-            return bool(row[0])
-        except psycopg.Error:
-            await self.release()
-            return False
+        # Twice: a standby's own idle connection may have been ended by the server meanwhile.
+        for _ in range(2):
+            try:
+                if self.conn is None or self.conn.closed:
+                    self.conn = await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True)
+                    # A hung holder says nothing; Postgres then ends its session and the lock goes with it.
+                    await self.conn.execute(f"SET idle_session_timeout = '{int(settings.FLEET_LOCK_IDLE_TIMEOUT_S)}s'")
+                row = await (await self.conn.execute('SELECT pg_try_advisory_lock(%s)', [self.key])).fetchone()
+                return bool(row[0])
+            except psycopg.Error:
+                await self.release()
+        return False
 
     async def still_held(self):
         try:
@@ -103,6 +109,7 @@ class Fleetcore:
         self._dispatch_at = 0.0
         self._traffic_at = 0.0
         self.traffic = self.dispatcher = None
+        self.epoch = None         # this instance's turn holding the lock (fencing, CONVENTIONS 110)
         self.halted = None
         self.stopped = set()      # robot keys under a fleet stop
         self._alerts_at = float('-inf')
@@ -113,11 +120,16 @@ class Fleetcore:
         instance mirrored (rule 5: they were its, and are now this one's)."""
         from apps.mission.dispatcher import Dispatcher
         from apps.traffic.manager import Traffic
+        self.epoch = self.store.epoch = int(await self.store.r.incr(EPOCH))
         self.traffic = Traffic()
         self.dispatcher = Dispatcher(self.traffic)
         raw = await self.store.r.get(TRAFFIC)
         if raw:
             await self.db.run(self.traffic.restore, json.loads(raw))
+
+    async def still_current(self):
+        """True while no other instance has taken the lock since this one did (one read a tick)."""
+        return int(await self.store.r.get(EPOCH) or 0) == self.epoch
 
     async def refresh_registry(self, force=False):
         if force or not 0 <= self.clock() - self._registry_at < REGISTRY_REFRESH_S:
@@ -231,7 +243,7 @@ class Fleetcore:
             if self.traffic.changed:
                 self.traffic.changed = False
                 snapshot = await self.db.run(self.traffic.snapshot, now)
-                await self.store.r.set(TRAFFIC, json.dumps(snapshot))
+                await self.store.set_as_holder(TRAFFIC, json.dumps(snapshot))
         for key, kind, body in messages:
             await self.store.send(key, kind, body, created=now)
 
@@ -319,6 +331,12 @@ async def run(stop=None, on_active=None):
                         fleetlog.log(logger, logging.ERROR, 'lost the fleetcore lock; standing by', instance=core.instance)
                         await lock.release()
                         break
+                if not await core.still_current():
+                    # Another instance took over while this one was not looking (hung, then woke): act no more.
+                    fleetlog.log(logger, logging.ERROR, 'another fleetcore has taken over; standing by',
+                                 instance=core.instance)
+                    await lock.release()
+                    break
                 await core.tick()
                 # Ten ticks a clock second: faster in wall time when a simulator runs faster (apps.core.clock).
                 period = max(0.01, TICK_S / clock.speed())

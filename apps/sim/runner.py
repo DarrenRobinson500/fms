@@ -89,9 +89,10 @@ def workload_submitter(floor, run_id=None):
 
 
 async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim', run_label='cli',
-               should_stop=None, ready=None, submit_mission=None):
+               should_stop=None, ready=None, submit_mission=None, watch=None):
     """Runs the scenario's robots over MQTT for duration_s simulated seconds (or until should_stop() is true,
-    asked about once a wall second). Returns the run's stats."""
+    asked about once a wall second). watch(sim), if given, is called after every step (for tests: it must be
+    quick). Returns the run's stats."""
     import aiomqtt
 
     from apps.robot.live import sync_client
@@ -132,7 +133,7 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
             try:
                 workload = scenario.mission_list(seed, end) if submit_mission else []
                 await _pace(sim, clients, speed, wall0, end, should_stop, redis_client if shared else None, lag,
-                            workload, submit_mission, submitted)
+                            workload, submit_mission, submitted, watch)
             finally:
                 for task in tasks:
                     task.cancel()
@@ -176,7 +177,7 @@ async def _inbound(serial, client, sim):
 
 
 async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag, workload=(), submit_mission=None,
-                submitted=None):
+                submitted=None, watch=None):
     next_stop_check = next_keep = next_pause_check = time.time()
     sim0 = sim.t0   # as published at the start: sim time = sim0 + speed * (wall - wall0)
     workload = list(workload)
@@ -207,6 +208,8 @@ async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag,
         for serial, kind, body in sim.step():
             await clients[serial].publish(str(topic_for(MANUFACTURER, serial, kind)),
                                           json.dumps(body, separators=(',', ':')), qos=0)
+        if watch:
+            watch(sim)
         now = time.time()
         if should_stop and now >= next_stop_check:
             next_stop_check = now + STOP_CHECK_EVERY_S

@@ -141,10 +141,13 @@ class BridgeTest(RedisMixin, TransactionTestCase):
                 second = await self.bridge.outbound_message(fresh)
                 stale = await self.bridge.outbound_message({**fresh, 'created': self.clock.t - 2.5})
                 broken = await self.bridge.outbound_message({**fresh, 'body': json.dumps({'actions': []})})
-                return first, second, stale, broken
+                fenced = [await self.bridge.outbound_message({**fresh, 'epoch': '3'}, epoch=e) for e in (3, 4)]
+                return first, second, stale, broken, fenced
             finally:
                 await self.asyncTearDown()
-        first, second, stale, broken = asyncio.run(scenario())
+        first, second, stale, broken, fenced = asyncio.run(scenario())
+        self.assertIsNotNone(fenced[0], 'from the current fleetcore: sent')
+        self.assertIsNone(fenced[1], 'from a fleetcore since replaced: dropped')
         self.assertEqual(first[0], 'uagv/v2/acme/R1/instantActions')
         self.assertEqual([json.loads(m[1])['headerId'] for m in (first, second)], [1, 2])
         self.assertIsNone(stale)

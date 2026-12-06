@@ -1,0 +1,113 @@
+# S11: level 2 of the site the week runs on (scenarios week_level0 to 3): the charging grid
+# (charging_grid.yaml), stacked on four floors.
+name: Level 2
+level: 2
+map: {width_m: 28, height_m: 24, resolution_m: 0.2}
+nodes:
+  G00: [6, 4]
+  G10: [14, 4]
+  G20: [22, 4]
+  G01: [6, 12]
+  G11: [14, 12]
+  G21: [22, 12]
+  G02: [6, 20]
+  G12: [14, 20]
+  G22: [22, 20]
+  # Halfway along each aisle: where robots going opposite ways pass, keeping left.
+  G00_10: [10, 4]
+  G10_20: [18, 4]
+  G01_11: [10, 12]
+  G11_21: [18, 12]
+  G02_12: [10, 20]
+  G12_22: [18, 20]
+  G00_01: [6, 8]
+  G01_02: [6, 16]
+  G10_11: [14, 8]
+  G11_12: [14, 16]
+  G20_21: [22, 8]
+  G21_22: [22, 16]
+  S_W0: [2, 4]
+  S_W1: [2, 12]
+  S_W2: [2, 20]
+  S_E0: [26, 4]
+  S_E1: [26, 12]
+  S_E2: [26, 20]
+  S_S: [14, 1]
+  S_N: [14, 23]
+  P1: [6, 1]
+  P2: [22, 1]
+  P3: [6, 23]
+  P4: [22, 23]
+  P5: [2, 8.5]
+  P6: [26, 8.5]
+  X1: [11, 9]
+  X2: [17, 15]
+  C1: [10, 23]
+  C2: [18, 23]
+  C3: [18, 1]
+passing: [X1, X2]
+edges:
+  # Aisles: wide enough for two tugs to pass.
+  - [G00, G00_10, 2.0]
+  - [G00_10, G10, 2.0]
+  - [G10, G10_20, 2.0]
+  - [G10_20, G20, 2.0]
+  - [G01, G01_11, 2.0]
+  - [G01_11, G11, 2.0]
+  - [G11, G11_21, 2.0]
+  - [G11_21, G21, 2.0]
+  - [G02, G02_12, 2.0]
+  - [G02_12, G12, 2.0]
+  - [G12, G12_22, 2.0]
+  - [G12_22, G22, 2.0]
+  - [G00, G00_01, 2.0]
+  - [G00_01, G01, 2.0]
+  - [G01, G01_02, 2.0]
+  - [G01_02, G02, 2.0]
+  - [G10, G10_11, 2.0]
+  - [G10_11, G11, 2.0]
+  - [G11, G11_12, 2.0]
+  - [G11_12, G12, 2.0]
+  - [G20, G20_21, 2.0]
+  - [G20_21, G21, 2.0]
+  - [G21, G21_22, 2.0]
+  - [G21_22, G22, 2.0]
+  # Spurs: one tug at a time.
+  - [G00, S_W0, 1.2]
+  - [G01, S_W1, 1.2]
+  - [G02, S_W2, 1.2]
+  - [G20, S_E0, 1.2]
+  - [G21, S_E1, 1.2]
+  - [G22, S_E2, 1.2]
+  - [G10, S_S, 1.2]
+  - [G12, S_N, 1.2]
+  - [G00, P1, 1.2]
+  - [G20, P2, 1.2]
+  - [G02, P3, 1.2]
+  - [G22, P4, 1.2]
+  - [G01, P5, 1.2]
+  - [G21, P6, 1.2]
+  - [G11, X1, 1.2]
+  - [G11, X2, 1.2]
+  # Chargers, on spurs of their own.
+  - [G12, C1, 1.2]
+  - [G12, C2, 1.2]
+  - [G10, C3, 1.2]
+stations:
+  - {name: West 1, node: S_W0, kind: pickup}
+  - {name: West 2, node: S_W1, kind: pickup}
+  - {name: West 3, node: S_W2, kind: pickup}
+  - {name: South, node: S_S, kind: pickup}
+  - {name: East 1, node: S_E0, kind: dropoff}
+  - {name: East 2, node: S_E1, kind: dropoff}
+  - {name: East 3, node: S_E2, kind: dropoff}
+  - {name: North, node: S_N, kind: dropoff}
+  - {name: Park 1, node: P1, kind: parking}
+  - {name: Park 2, node: P2, kind: parking}
+  - {name: Park 3, node: P3, kind: parking}
+  - {name: Park 4, node: P4, kind: parking}
+  - {name: Park 5, node: P5, kind: parking}
+  - {name: Park 6, node: P6, kind: parking}
+  - {name: Charger 1, node: C1, kind: charger}
+  - {name: Charger 2, node: C2, kind: charger}
+  - {name: Charger 3, node: C3, kind: charger}

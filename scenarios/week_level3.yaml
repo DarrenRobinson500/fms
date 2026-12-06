@@ -1,0 +1,57 @@
+name: week_level3
+description: S11 acceptance (FMS spec Gate A, FMS-NFR-01). Level 3 of four, each with five small tugs and three chargers, run together by one FMS for seven days; about 125 missions a day on each floor, 500 in all, busy for twelve hours and quiet for twelve. Every day a bumper fault, a lost link and a trolley left in an aisle.
+seed: 14
+duration_min: 10080
+speed: 10
+site: Sim week
+floor: week_level3
+robots:
+  - {serial: L3T1, model: small_tug, node: P1, battery_pct: 95}
+  - {serial: L3T2, model: small_tug, node: P2, battery_pct: 75}
+  - {serial: L3T3, model: small_tug, node: P3, battery_pct: 55}
+  - {serial: L3T4, model: small_tug, node: P4, battery_pct: 40}
+  - {serial: L3T5, model: small_tug, node: P5, battery_pct: 25}
+missions:
+  # Day 1
+  - {at: 0, until: 43200, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 43200, until: 86400, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 2
+  - {at: 86400, until: 129600, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 129600, until: 172800, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 3
+  - {at: 172800, until: 216000, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 216000, until: 259200, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 4
+  - {at: 259200, until: 302400, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 302400, until: 345600, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 5
+  - {at: 345600, until: 388800, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 388800, until: 432000, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 6
+  - {at: 432000, until: 475200, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 475200, until: 518400, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+  # Day 7
+  - {at: 518400, until: 561600, every_s: 432, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 7, high: 2, low: 1}}
+  - {at: 561600, until: 604800, every_s: 1728, stations: [West 1, West 2, West 3, South, East 1, East 2, East 3, North], priorities: {normal: 9, low: 1}}
+script:
+  - {at: 12600, robot: L3T4, fault: bumper, duration_s: 20}
+  - {at: 27000, robot: L3T1, fault: comms_loss, duration_s: 8}
+  - {at: 18000, obstacle: {name: trolley1, x: 12.5, y: 12, radius: 0.4}, until: 19800}
+  - {at: 99000, robot: L3T5, fault: bumper, duration_s: 20}
+  - {at: 113400, robot: L3T2, fault: comms_loss, duration_s: 8}
+  - {at: 104400, obstacle: {name: trolley2, x: 12.5, y: 12, radius: 0.4}, until: 106200}
+  - {at: 185400, robot: L3T1, fault: bumper, duration_s: 20}
+  - {at: 199800, robot: L3T3, fault: comms_loss, duration_s: 8}
+  - {at: 190800, obstacle: {name: trolley3, x: 12.5, y: 12, radius: 0.4}, until: 192600}
+  - {at: 271800, robot: L3T2, fault: bumper, duration_s: 20}
+  - {at: 286200, robot: L3T4, fault: comms_loss, duration_s: 8}
+  - {at: 277200, obstacle: {name: trolley4, x: 12.5, y: 12, radius: 0.4}, until: 279000}
+  - {at: 358200, robot: L3T3, fault: bumper, duration_s: 20}
+  - {at: 372600, robot: L3T5, fault: comms_loss, duration_s: 8}
+  - {at: 363600, obstacle: {name: trolley5, x: 12.5, y: 12, radius: 0.4}, until: 365400}
+  - {at: 444600, robot: L3T4, fault: bumper, duration_s: 20}
+  - {at: 459000, robot: L3T1, fault: comms_loss, duration_s: 8}
+  - {at: 450000, obstacle: {name: trolley6, x: 12.5, y: 12, radius: 0.4}, until: 451800}
+  - {at: 531000, robot: L3T5, fault: bumper, duration_s: 20}
+  - {at: 545400, robot: L3T2, fault: comms_loss, duration_s: 8}
+  - {at: 536400, obstacle: {name: trolley7, x: 12.5, y: 12, radius: 0.4}, until: 538200}
