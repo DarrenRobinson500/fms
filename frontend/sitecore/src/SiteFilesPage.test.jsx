@@ -69,7 +69,7 @@ describe('site files', () => {
     fireEvent.change(await screen.findByTestId('yaml'), { target: { value: FILE } })
     fireEvent.click(screen.getByRole('button', { name: 'Plan' }))
     await screen.findByRole('table', { name: 'Plan' })
-    fireEvent.change(screen.getByTestId('yaml'), { target: { value: FILE + '# more' } })
+    fireEvent.change(await screen.findByTestId('yaml'), { target: { value: FILE + '# more' } })
     await waitFor(() => expect(screen.queryByRole('table', { name: 'Plan' })).toBeNull())
   })
 

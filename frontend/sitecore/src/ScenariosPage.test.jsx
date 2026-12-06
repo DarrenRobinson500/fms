@@ -106,7 +106,7 @@ describe('scenarios', () => {
     expect(screen.getByText(/Draft v2: it can be changed and run as it is/)).toBeTruthy()
     expect(screen.getByText('No problems.')).toBeTruthy()
     expect(screen.getByText(/1 robot\(s\) \(tug\); 60 mission\(s\) over 59 min, about 61 an hour/)).toBeTruthy()
-    expect(screen.getByTestId('yaml').value).toBe(DRAFT)
+    expect((await screen.findByTestId('yaml')).value).toBe(DRAFT)
   })
 
   it('saves and checks the draft as it is typed, and shows problems with their lines', async () => {
@@ -114,7 +114,7 @@ describe('scenarios', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
-    fireEvent.change(screen.getByTestId('yaml'), { target: { value: DRAFT + 'bad: Q\n' } })
+    fireEvent.change(await screen.findByTestId('yaml'), { target: { value: DRAFT + 'bad: Q\n' } })
     expect(await screen.findByText(/Line 2: Station Ward is at node Q/, {}, { timeout: 3000 })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Publish' }).disabled).toBe(true)
     await waitFor(() => expect(calls(fetchMock, '/api/sim/scenarios/ward_b/draft/')).toHaveLength(1), { timeout: 3000 })
@@ -127,7 +127,7 @@ describe('scenarios', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
-    fireEvent.change(screen.getByTestId('yaml'), { target: { value: DRAFT + '# mine\n' } })
+    fireEvent.change(await screen.findByTestId('yaml'), { target: { value: DRAFT + '# mine\n' } })
     expect(await screen.findByText(/Not saved: Pat saved this draft/, {}, { timeout: 3000 })).toBeTruthy()
   })
 
@@ -277,7 +277,7 @@ describe('scenarios', () => {
     expect(screen.queryByRole('button', { name: 'New scenario' })).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
-    expect(screen.getByTestId('yaml').readOnly).toBe(true)
+    expect((await screen.findByTestId('yaml')).readOnly).toBe(true)
     expect(screen.queryByRole('button', { name: /Publish/ })).toBeNull()
   })
 
