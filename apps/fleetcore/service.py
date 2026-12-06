@@ -302,7 +302,10 @@ async def run(stop=None, on_active=None):
 
     stop = stop or asyncio.Event()
     redis_client = async_client()
-    db = DbWorker('fleetcore-db')
+    # A fleetcore that hangs inside a transaction would keep its row locks, and the standby that took the lock
+    # would wait behind them: Postgres ends such a session after the same timeout as the lock's (CONVENTIONS 111).
+    db = DbWorker('fleetcore-db', session=[
+        f"SET idle_in_transaction_session_timeout = '{int(settings.FLEET_LOCK_IDLE_TIMEOUT_S)}s'"])
     core = Fleetcore(LiveStore(redis_client), db)
     lock = AdvisoryLock(settings.FLEET_ADVISORY_LOCK_KEY)
     waiting_logged = 0.0

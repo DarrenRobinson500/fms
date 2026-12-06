@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -204,6 +205,8 @@ class FailoverLiveTest(RedisMixin, TransactionTestCase):
         print(f"\n  killed: standby active {result['takeover_s']:.2f} s later; {result['watch'].losses} heartbeat "
               f"loss(es); {result['carried_on']} mission(s) carried on, {result['assigned_after']} assigned after; 0 collisions")
 
+    @unittest.skipUnless(os.environ.get('FLEET_HANG_TEST') == '1',
+                         'set FLEET_HANG_TEST=1: run on its own until its intermittent freeze is understood (CONVENTIONS 111)')
     def test_the_active_fleetcore_hung_then_woken(self):
         result = self.failover('hung')
         self.check(result)

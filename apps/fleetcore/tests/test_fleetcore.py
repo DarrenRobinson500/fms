@@ -185,6 +185,29 @@ class OneActiveInstanceTest(TransactionTestCase):
         self.assertFalse(asyncio.run(go()))
 
 
+class HungInATransactionTest(TransactionTestCase):
+    """A fleetcore hung inside a transaction must not keep its row locks: its database thread's sessions end after
+    the idle timeout (CONVENTIONS 111)."""
+
+    def test_the_database_thread_runs_with_the_timeout(self):
+        from django.db import connection
+
+        def show():
+            with connection.cursor() as cursor:
+                cursor.execute('SHOW idle_in_transaction_session_timeout')
+                return cursor.fetchone()[0]
+
+        async def go():
+            db = DbWorker('test-db', session=["SET idle_in_transaction_session_timeout = '7s'"])
+            try:
+                first = await db.run(show)
+                await db.run(lambda: connection.close())   # a new connection gets it too (looked up on the thread)
+                return first, await db.run(show)
+            finally:
+                db.close()
+        self.assertEqual(asyncio.run(go()), ('7s', '7s'))
+
+
 class FencingTest(RedisMixin, TransactionTestCase):
     """An instance that hung and woke after another took over must not act alongside it (CONVENTIONS 110)."""
 
