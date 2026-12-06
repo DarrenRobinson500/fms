@@ -196,3 +196,22 @@ class ParkingTest(TestCase):
         h = charging_world([('CT01', 'G21', 100)])
         h.run(120)
         self.assertEqual(h.sim.robots['CT01'].last_node_id, 'P6')
+
+
+class FloorsFromOneLayoutTest(TestCase):
+    """Two floors of the week, built from one layout, so their node names are the same: a robot on one floor does
+    not take a charger or a parking space on the other (the first 7-day run, CONVENTIONS 113)."""
+
+    def test_each_floor_charges_and_parks_its_own_robots(self):
+        floors = [load(f'week_level{level}')[0].model_copy(update={'missions': [], 'script': []}) for level in (0, 1)]
+        h = FleetHarness(floors)
+        h.run(900)
+        for level in (0, 1):   # T3 to T5 start at 55, 40 and 25%: below the opportunistic level, three chargers each
+            for n in (3, 4, 5):
+                self.assertTrue(charges(f'L{level}T{n}').exists(), f'L{level}T{n} was never sent to charge')
+        h.run(1800)
+        for serial, robot in h.sim.robots.items():   # charged, then parked on a space of its own floor's six
+            self.assertRegex(robot.last_node_id, r'^P\d$', f'{serial} left at {robot.last_node_id}')
+        for level in (0, 1):
+            nodes = [r.last_node_id for s, r in h.sim.robots.items() if s.startswith(f'L{level}')]
+            self.assertEqual(len(set(nodes)), 5, nodes)
