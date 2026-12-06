@@ -63,6 +63,7 @@ PLAN_TAKE_S = 15.0              # a sent order the robot has not taken after thi
 CANCEL_RESEND_S = 2.0
 CANCEL_SETTLE_S = 5.0           # a cancelled order the robot never showed is taken as never received after this
 AT_NODE_M = 0.5
+FIRST_NODE_DEVIATION_M = 1.0    # a new order's first node: a robot stopped this far along an edge can still start
 REFUGE_SEARCH_S = 120.0
 REGISTRY_EVERY_S = 1.0
 NEAR_NODES = 4                  # failing a refuge off the others' whole routes, one off their next few nodes
@@ -153,6 +154,7 @@ class Traffic:
         self.stuck = set()                  # robots alerted as kept waiting STUCK_ALERT_S
         self.robots = {}
         self.narrowed = {}                  # floor id -> the dynamic layer (the dispatcher's, apps.map.changes)
+        self.stranded = set()               # robot keys: the way already released to them crosses a closed edge
         self._registry_at = -math.inf
         self.stats = {'deadlocks': 0, 'resolved': 0, 'unresolved_alerts': 0, 'stuck_alerts': 0, 'nudges': 0,
                       'max_wait_s': 0.0, 'corridor_grants': 0}
@@ -487,11 +489,17 @@ class Traffic:
         """Routes a plan whose part not yet released crosses an edge the dynamic layer has closed (an obstacle,
         a hazard: apps.map.changes) another way, from its last released node on to its remaining stops. Where
         there is no other way the plan stays, and _reserve releases nothing onto the closed edge."""
+        self.stranded = set()
         for key, plan in self.plans.items():
             entry = self.robots.get(key)
             if entry is None or not entry.routes.closed or plan.cancelled_at is not None:
                 continue
             r = plan.released
+            if any(tuple(sorted(plan.nodes[i:i + 2])) in entry.routes.closed for i in range(plan.progress, r)):
+                # Already released to the robot (it may be stopped in front of the obstacle): an order update
+                # cannot take that back. The dispatcher cancels the order and sends the work again (_turn_back, CONVENTIONS 120).
+                self.stranded.add(key)
+                continue
             if not any(tuple(sorted(plan.nodes[i:i + 2])) in entry.routes.closed for i in range(r, len(plan.nodes) - 1)):
                 continue
             stops = sorted({i for i in range(r + 1, len(plan.nodes)) if plan.actions.get(i)} | {len(plan.nodes) - 1})
@@ -562,8 +570,11 @@ class Traffic:
             x, y = tmap.position(plan.nodes[i - 1] if i > 0 else None, plan.nodes[i],
                                  plan.nodes[i + 1] if i < last else None)
             x, y = round(x, 3), round(y, 3)
+            position = {'x': x, 'y': y, 'mapId': map_id}
+            if i == 0:   # where it starts: it may have stopped a little way along an edge (VDA 5050: trivially reachable)
+                position['allowedDeviationXY'] = FIRST_NODE_DEVIATION_M
             nodes.append({'nodeId': plan.nodes[i], 'sequenceId': 2 * i, 'released': i <= plan.released,
-                          'nodePosition': {'x': x, 'y': y, 'mapId': map_id}, 'actions': plan.actions.get(i, [])})
+                          'nodePosition': position, 'actions': plan.actions.get(i, [])})
         edges = []
         for i in range(start, len(plan.nodes) - 1):
             a, b = plan.nodes[i], plan.nodes[i + 1]

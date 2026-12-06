@@ -178,7 +178,7 @@ class Charging:
             charging += 1
 
     def _free_charger(self, view, views, reserved):
-        # Robots on this floor only: floors built from one layout share node names.
+        # Robots on this floor only: floors built from one layout share node names (CONVENTIONS 121).
         floor = view.version.floor_id
         occupied = {v.node for v in views.values() if v.robot.pk != view.robot.pk and v.node
                     and v.version is not None and v.version.floor_id == floor}

@@ -55,7 +55,7 @@ from . import allocator, charging, energy, orders, routing, runs
 from .charging import Charging
 from .patrol import Patrol
 from .intake import HANDLING_S, needed_capabilities, transition
-from .models import CHARGE_ACTIVE, LOADED_OR_LATER, WITH_ROBOT, Mission, Status, Task
+from .models import CHARGE_ACTIVE, FINAL, LOADED_OR_LATER, WITH_ROBOT, Mission, Status, Task
 
 logger = logging.getLogger('fleet.dispatch')
 
@@ -150,6 +150,7 @@ class Dispatcher:
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
+        self._turn_back(views, now)
         self._replan_runs(views, now)
         self.map_push.step(views, busy, now, out)
         # A robot with a mission under way (unloading, irradiating, charging) is not asked to move aside.
@@ -377,6 +378,35 @@ class Dispatcher:
         if mission.order_id and Mission.objects.filter(robot_id=view.robot.pk, order_id=mission.order_id,
                                                        status__in=WITH_ROBOT).exclude(pk=mission.pk).exists():
             self.replan.add(view.robot.pk)
+
+    def _turn_back(self, views, now):
+        """A robot whose way already released to it has been closed (an obstacle in front of it long enough to be
+        semi-static, apps.map.changes) cannot be rerouted by an order update: its order is cancelled and its work
+        sent again another way. Transport: what is left of its run, once it has stopped (_replan_runs); a charge
+        ends (the next step sends it to a charger again); a patrol ends; a trip to park is forgotten, to be sent
+        again; a UV clean not yet begun goes back to the queue."""
+        by_key = {v.key: v for v in views.values()}
+        for key in sorted(self.traffic.stranded):
+            view, plan = by_key.get(key), self.traffic.plans.get(key)
+            if view is None or plan is None or plan.cancelled_at is not None:
+                continue
+            pk, at = view.robot.pk, _dt(now)
+            missions = list(Mission.objects.filter(robot_id=pk, order_id=plan.order_id).exclude(status__in=FINAL))
+            fleetlog.log(logger, logging.WARNING, 'way closed ahead: order cancelled, sent again another way',
+                         robot=key, order=plan.order_id, missions=[m.pk for m in missions])
+            self.traffic.cancel(key, now, plan.order_id)
+            self.parking.pop(pk, None)
+            for m in missions:
+                if m.kind == Mission.Kind.TRANSPORT and m.status in WITH_ROBOT:
+                    self.replan.add(pk)
+                elif m.kind == Mission.Kind.CHARGE and m.status in CHARGE_ACTIVE:
+                    self.charging.end_for(m, view, now, 'its way to the charger was closed')
+                elif m.kind == Mission.Kind.PATROL:
+                    self._end(m, Status.CLOSED, at, 'ended: its way was closed')
+                    self.patrol._active.pop(pk, None)
+                elif m.status in (Status.ASSIGNED, Status.TO_AREA):
+                    with transaction.atomic():
+                        self._requeue(m, at, f'{view.robot.name}: its way was closed')
 
     def _replan_runs(self, views, now):
         for pk in list(self.replan):
@@ -651,7 +681,7 @@ class Dispatcher:
             if view.node in spaces:
                 self.parking[pk] = (view.node, view.live.get('order_id'))
                 continue
-            # Robots on this floor only: floors built from one layout share node names.
+            # Robots on this floor only: floors built from one layout share node names (CONVENTIONS 121).
             floor = view.version.floor_id
             here = {v.robot.pk for v in views.values() if v.version is not None and v.version.floor_id == floor}
             taken = {v.node for v in views.values() if v.robot.pk != pk and v.robot.pk in here} | {

@@ -200,7 +200,7 @@ class ParkingTest(TestCase):
 
 class FloorsFromOneLayoutTest(TestCase):
     """Two floors of the week, built from one layout, so their node names are the same: a robot on one floor does
-    not take a charger or a parking space on the other (the first 7-day run, CONVENTIONS 113)."""
+    not take a charger or a parking space on the other (the first 7-day run, CONVENTIONS 121)."""
 
     def test_each_floor_charges_and_parks_its_own_robots(self):
         floors = [load(f'week_level{level}')[0].model_copy(update={'missions': [], 'script': []}) for level in (0, 1)]

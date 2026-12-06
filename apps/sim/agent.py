@@ -134,7 +134,8 @@ class VirtualRobot:
             return
         first = nodes[0]
         pos = first.get('nodePosition')
-        near = pos is not None and math.hypot(pos['x'] - self.x, pos['y'] - self.y) <= 0.5
+        near = pos is not None and math.hypot(pos['x'] - self.x, pos['y'] - self.y) <= (
+            pos.get('allowedDeviationXY') or 0.5)
         if first['nodeId'] != self.last_node_id and not near:
             self._error('noRouteError', 'WARNING', f'order {body["orderId"]} does not start where the robot is')
             return

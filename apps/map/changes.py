@@ -9,8 +9,9 @@ topic mapChanges, FMS spec 5.1). Here they are:
    evidence a person sees with a proposal, FMS-MCH-02).
 3. Classified by persistence, with the spec's defaults (all in settings.FLEET_MAP_CHANGES):
    - transient: seen clear within 60 s of being first seen (a person, a trolley going by): ignored;
-   - semi-static: seen on 2 or more passes over at least 10 minutes: the dynamic layer narrows or blocks the
-     edges it stands in, until a robot sees the place clear;
+   - semi-static: seen on 2 or more passes over at least 10 minutes, or without a break for 10 minutes (a robot
+     stopped in front of it): the dynamic layer narrows or blocks the edges it stands in, until a robot sees the
+     place clear;
    - static: 3 or more passes by 2 or more robots over at least 24 hours, every pass within 0.5 m: proposed
      for approval (apps.map.change_services; never approved automatically in this release, build spec 11);
    - localisation degradation: reported on 3 or more passes: an alert;
@@ -316,8 +317,12 @@ class MapChanges:
                 self._alert(c, 'warning', f'Robots localise poorly near ({c.x_m:.1f}, {c.y_m:.1f}) '
                             f'({c.passes} passes): the map there may need a re-survey')
         else:
-            if c.klass == MapChange.Class.PENDING and c.passes >= t['semi_static_passes'] \
-                    and span >= t['semi_static_s']:
+            # Two passes ten minutes apart, or one robot that has had it in front of it for ten minutes (stopped
+            # by it, it never makes a second pass).
+            unbroken = any(p.ended_at.timestamp() - p.started_at.timestamp() >= t['semi_static_s']
+                           for p in w.passes.values())
+            if c.klass == MapChange.Class.PENDING and span >= t['semi_static_s'] \
+                    and (c.passes >= t['semi_static_passes'] or unbroken):
                 c.klass = MapChange.Class.SEMI_STATIC
                 if c.kind == MapChange.Kind.OBSTACLE:
                     c.edges = self._edges_for(c)
