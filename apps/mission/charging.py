@@ -178,7 +178,10 @@ class Charging:
             charging += 1
 
     def _free_charger(self, view, views, reserved):
-        occupied = {v.node for v in views.values() if v.robot.pk != view.robot.pk and v.node}
+        # Robots on this floor only: floors built from one layout share node names.
+        floor = view.version.floor_id
+        occupied = {v.node for v in views.values() if v.robot.pk != view.robot.pk and v.node
+                    and v.version is not None and v.version.floor_id == floor}
         options = [(view.routes.seconds(view.node, n), n, station) for n, station in self.chargers(view).items()
                    if station not in reserved and n not in occupied]
         options = [o for o in options if o[0] < math.inf]

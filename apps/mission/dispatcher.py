@@ -651,8 +651,11 @@ class Dispatcher:
             if view.node in spaces:
                 self.parking[pk] = (view.node, view.live.get('order_id'))
                 continue
-            taken = {v.node for v in views.values() if v.robot.pk != pk} | {
-                node for other, (node, _) in self.parking.items() if other != pk}
+            # Robots on this floor only: floors built from one layout share node names.
+            floor = view.version.floor_id
+            here = {v.robot.pk for v in views.values() if v.version is not None and v.version.floor_id == floor}
+            taken = {v.node for v in views.values() if v.robot.pk != pk and v.robot.pk in here} | {
+                node for other, (node, _) in self.parking.items() if other != pk and other in here}
             demand = self._demand_at(view, now)
             options = []
             for n in spaces - taken:
