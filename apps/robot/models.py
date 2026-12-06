@@ -35,6 +35,11 @@ class RobotModel(models.Model):
     footprint_width_m = models.FloatField()
     max_speed_mps = models.FloatField()
     payload_kg = models.FloatField(default=0)
+    compartments = models.PositiveSmallIntegerField(
+        default=1, help_text='How many loads it carries at once, one in each: a run takes up to this many missions '
+                             'from one source to their destinations.')
+    compartments_lock = models.BooleanField(default=False, help_text='Its compartments lock: each opens only at its '
+                                                                     'own drop.')
     # Traversability profile (FMS-MAP-06).
     min_run_width_m = models.FloatField(help_text='Narrowest corridor the model can run through, clearance included.')
     max_gap_m = models.FloatField(default=0.0, help_text='Widest gap it can cross (lift doors, joints).')

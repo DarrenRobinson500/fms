@@ -11,6 +11,7 @@ class RobotModelSerializer(serializers.ModelSerializer):
     class Meta:
         model = RobotModel
         fields = ['id', 'name', 'footprint_length_m', 'footprint_width_m', 'max_speed_mps', 'payload_kg',
+                  'compartments', 'compartments_lock',
                   'min_run_width_m', 'max_gap_m', 'max_step_m', 'max_slope_deg', 'docking_precision_m', 'sensor_range_m',
                   'capabilities', *ENERGY_FIELDS, 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
@@ -24,6 +25,8 @@ class RobotModelSerializer(serializers.ModelSerializer):
                       'power_idle_w', 'power_drive_w', 'power_lamp_w'):
             if field in data and data[field] < 0:
                 raise serializers.ValidationError({field: ['Cannot be negative.']})
+        if 'compartments' in data and data['compartments'] < 1:
+            raise serializers.ValidationError({'compartments': ['At least one.']})
         width = data.get('footprint_width_m', getattr(self.instance, 'footprint_width_m', None))
         run = data.get('min_run_width_m', getattr(self.instance, 'min_run_width_m', None))
         if width and run and run < width:

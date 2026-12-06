@@ -58,4 +58,18 @@ describe('robot models', () => {
     expect(body).toMatchObject({ name: 'Small tug', battery_capacity_wh: 400, charge_opportunistic_pct: 60,
       charge_must_pct: 25, charge_critical_pct: 15, charge_reserve_pct: 15, power_idle_w: 20 })
   })
+
+  it('adds a model with locking compartments', async () => {
+    const fetchMock = serve()
+    render(<App />)
+    await screen.findByText('1200 Wh')
+    for (const [label, value] of [['Name', 'Four-bay tug'], ['Length (m)', '1'], ['Width (m)', '0.6'],
+      ['Min run width (m)', '0.9'], ['Max speed (m/s)', '1'], ['Compartments', '4']]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    }
+    fireEvent.click(screen.getByLabelText('Compartments lock'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+    await waitFor(() => expect(sent(fetchMock, 'POST')).toHaveLength(1))
+    expect(sent(fetchMock, 'POST')[0][1]).toMatchObject({ compartments: 4, compartments_lock: true })
+  })
 })

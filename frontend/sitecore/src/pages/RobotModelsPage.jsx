@@ -5,7 +5,8 @@ import * as api from '../api'
 // Robot models and what each can traverse (FMS-MAP-06). The map checks use min run width to find stations
 // a model cannot reach. Models are never deleted: robots and plans will refer to them.
 // Each model's battery and power draw predict what a mission costs (FMS-NRG-01), and its charge levels
-// decide when its robots charge (FMS-NRG-02, 03).
+// decide when its robots charge (FMS-NRG-02, 03). With several compartments a robot can carry several missions
+// from one source in one trip (CONVENTIONS 116, 117).
 
 const FIELDS = [
   ['name', 'Name', 'text'],
@@ -14,6 +15,7 @@ const FIELDS = [
   ['min_run_width_m', 'Min run width (m)', 'number'],
   ['max_speed_mps', 'Max speed (m/s)', 'number'],
   ['payload_kg', 'Payload (kg)', 'number'],
+  ['compartments', 'Compartments', 'number'],
 ]
 const ENERGY = [
   ['battery_capacity_wh', 'Battery (Wh)', '1000'],
@@ -31,7 +33,7 @@ const LEVELS = [
 const DEFAULTS = Object.fromEntries([...ENERGY, ...LEVELS].map(([k, , v]) => [k, v]))
 const CAPABILITIES = [['transport', 'Transport'], ['uv_surface', 'UV surface'], ['uv_air', 'UV air']]
 const EMPTY = { name: '', footprint_length_m: '', footprint_width_m: '', min_run_width_m: '', max_speed_mps: '',
-  payload_kg: '0', capabilities: [], ...DEFAULTS }
+  payload_kg: '0', compartments: '1', compartments_lock: false, capabilities: [], ...DEFAULTS }
 
 function LevelsEditor({ model, onDone }) {
   const [open, setOpen] = useState(false)
@@ -96,12 +98,13 @@ export default function RobotModelsPage({ editable }) {
       <h2 className="text-sm font-semibold text-primary uppercase tracking-wide">Robot models</h2>
       <table className="w-full text-sm text-primary">
         <thead className="text-left text-muted">
-          <tr>{FIELDS.map(([k, l]) => <th key={k}>{l}</th>)}<th>Can do</th><th>Battery</th><th>Charge levels</th><th /></tr>
+          <tr>{FIELDS.map(([k, l]) => <th key={k}>{l}</th>)}<th>Locks</th><th>Can do</th><th>Battery</th><th>Charge levels</th><th /></tr>
         </thead>
         <tbody>
           {models.map(m => (
             <tr key={m.id}>
               {FIELDS.map(([k]) => <td key={k} className="py-1">{m[k]}</td>)}
+              <td>{m.compartments_lock ? 'yes' : 'no'}</td>
               <td>{m.capabilities.join(', ')}</td>
               <td>{m.battery_capacity_wh} Wh</td>
               <td title="Idle below, must charge below, critical below; reserve at the charger">
@@ -127,6 +130,10 @@ export default function RobotModelsPage({ editable }) {
                 value={values[k]} onChange={e => setValues({ ...values, [k]: e.target.value })} />
             </label>
           ))}
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={values.compartments_lock}
+              onChange={() => setValues(v => ({ ...v, compartments_lock: !v.compartments_lock }))} />Compartments lock
+          </label>
           {CAPABILITIES.map(([k, l]) => (
             <label key={k} className="flex items-center gap-1">
               <input type="checkbox" checked={values.capabilities.includes(k)} onChange={() => toggle(k)} />{l}

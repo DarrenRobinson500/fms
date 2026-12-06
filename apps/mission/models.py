@@ -110,6 +110,10 @@ class Mission(models.Model):
     estimate = models.JSONField(default=dict, blank=True, help_text='The allocator\'s cost and ETA when assigned.')
     cancel_requested = models.BooleanField(default=False)
     irradiated_s = models.FloatField(default=0)
+    run = models.CharField(max_length=100, blank=True, db_index=True,
+                           help_text='The run it went in: the first order of its robot\'s trip, shared by every mission '
+                                     'carried together from its source (CONVENTIONS 116).')
+    compartment = models.PositiveSmallIntegerField(null=True, blank=True, help_text='Its compartment on the robot.')
 
     class Meta:
         db_table = 'mission_mission'

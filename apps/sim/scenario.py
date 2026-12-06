@@ -114,6 +114,8 @@ class RobotModelSpec(Strict):
     max_speed_mps: Positive
     min_run_width_m: Positive
     payload_kg: NonNegative = 0
+    compartments: int = Field(1, ge=1, le=12)
+    compartments_lock: bool = False
     docking_precision_m: NonNegative = 0.01
     capabilities: list[str] = ['transport']
     accel_mps2: Positive = 0.5

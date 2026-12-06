@@ -99,6 +99,7 @@ class VirtualRobot:
         # Ground truth (S10): what really happened, from the simulator's own physics rather than from what the
         # FMS was told, so the FMS's KPIs can be checked against it. drops: [(sim time, actionId)] as each
         # drop action finished; faults: how many times a FATAL error began.
+        self.loads = {}      # compartment -> loadId: what it carries (CONVENTIONS 116)
         self.truth = {'distance_m': 0.0, 'charging_s': 0.0, 'fatal_s': 0.0, 'faults': 0, 'drops': []}
         self._was_fatal = False
 
@@ -140,6 +141,11 @@ class VirtualRobot:
         self.order_id, self.order_update_id = body['orderId'], body['orderUpdateId']
         self.nodes, self.edges = nodes, edges
         self.next_i = 1
+        # A state an earlier order left under an id this one reuses is dropped (a mission sent again after a
+        # fault keeps its pick and drop ids): the old FAILED is not this order's.
+        for holder in nodes + list(edges.values()):
+            for action in holder.get('actions', []):
+                self.action_states.pop(action['actionId'], None)
         self.errors_extra = [e for e in self.errors_extra if e['errorType'] not in ('orderError', 'noRouteError')]
         self._arrive(first, now)
 
@@ -303,6 +309,9 @@ class VirtualRobot:
             self.lamp_on = on
             self.dirty = True
 
+    def _free_compartment(self):
+        return next(str(i) for i in range(1, self.model.compartments + 2) if str(i) not in self.loads)
+
     def _run_actions(self, now):
         if self.running:
             action, ends = self.running
@@ -313,8 +322,13 @@ class VirtualRobot:
                     error = self.rng.gauss(0, self.model.docking_precision_m / 2)
                     self.x += error * math.cos(self.theta)
                     self.y += error * math.sin(self.theta)
+                params = {p['key']: p['value'] for p in action.get('actionParameters', [])}
+                if action['actionType'] == 'pick':
+                    self.loads[params.get('lhd') or self._free_compartment()] = params.get('loadId') or action['actionId']
                 if action['actionType'] == 'drop':
                     self.truth['drops'].append((ends, action['actionId']))
+                    lhd = params.get('lhd') or next(iter(self.loads), None)
+                    self.loads.pop(lhd, None)
                 self._action_state(action['actionId'], action['actionType'], 'FINISHED')
             return
         while self.pending and not self.must_stop_now():
@@ -322,6 +336,13 @@ class VirtualRobot:
             kind = action['actionType']
             params = {p['key']: p['value'] for p in action.get('actionParameters', [])}
             seconds = ACTION_SECONDS.get(kind)
+            if kind == 'pick' and params.get('lhd') and (params['lhd'] in self.loads
+                                                         or len(self.loads) >= self.model.compartments):
+                # Nowhere to put it: the compartment asked for is full, or all of them are. (Without a compartment
+                # named, as for a one-compartment robot, a load is taken whatever: a cancelled mission's load is
+                # taken off by hand.)
+                self._action_state(action['actionId'], kind, 'FAILED')
+                continue
             if kind == 'wait':
                 seconds = float(params.get('duration_s', 1))
             if seconds:

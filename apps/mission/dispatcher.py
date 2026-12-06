@@ -51,7 +51,7 @@ from apps.site.models import Station
 
 from apps.traffic.manager import Plan, Traffic
 
-from . import allocator, charging, energy, orders, routing
+from . import allocator, charging, energy, orders, routing, runs
 from .charging import Charging
 from .patrol import Patrol
 from .intake import HANDLING_S, needed_capabilities, transition
@@ -115,6 +115,7 @@ class Dispatcher:
         self.map_push = MapPush(self)
         self.patrol = Patrol(self)
         self.current = {}      # floor id -> MapCurrent, for one step
+        self.replan = set()    # robots whose run lost a mission: re-sent once they have stopped (runs.py)
 
     # The step.
 
@@ -149,6 +150,7 @@ class Dispatcher:
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
+        self._replan_runs(views, now)
         self.map_push.step(views, busy, now, out)
         # A robot with a mission under way (unloading, irradiating, charging) is not asked to move aside.
         self.traffic.pinned = {views[pk].key for pk in busy if pk in views}
@@ -251,7 +253,7 @@ class Dispatcher:
             charge = mission.kind == Mission.Kind.CHARGE
             own = mission.kind in (Mission.Kind.CHARGE, Mission.Kind.PATROL)   # the FMS's own: never requeued
             if mission.cancel_requested:
-                self.traffic.cancel(view.key, now, mission.order_id)
+                self._leave_run(mission, view, now)
                 if mission.status == Status.IRRADIATING and view.live.get('online'):
                     out.append((view.key, 'instantActions', orders.instant(
                         orders.action('stopIrradiation', f'm{mission.pk}-uv-stop', 'NONE'))))
@@ -277,7 +279,7 @@ class Dispatcher:
                     return
                 if mission.order_sent_at and reported - mission.order_sent_at.timestamp() > ORDER_ACCEPT_TIMEOUT_S:
                     errors = ', '.join(e.get('description') or e['type'] for e in view.live.get('errors') or [])
-                    self.traffic.cancel(view.key, now, mission.order_id)
+                    self._leave_run(mission, view, now)
                     why = f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else '')
                     if own:
                         return self._end(mission, Status.FAILED, at, why)
@@ -365,12 +367,35 @@ class Dispatcher:
                 self._end(mission, Status.FAILED, at, f'{view.robot.name} was taken out of service with the '
                                                       f'mission under way')
             return   # it stays with its robot, which goes on when it recovers
-        self.traffic.cancel(view.key, now, mission.order_id)   # sent when the robot can hear it
+        self._leave_run(mission, view, now)   # sent when the robot can hear it
         self._requeue(mission, at, f'{view.robot.name}: {view.problem}')
+
+    def _leave_run(self, mission, view, now):
+        """A mission's order is cancelled. If others of its run are still on the robot, the robot is sent what is
+        left of the run once it has stopped (_replan_runs)."""
+        self.traffic.cancel(view.key, now, mission.order_id)
+        if mission.order_id and Mission.objects.filter(robot_id=view.robot.pk, order_id=mission.order_id,
+                                                       status__in=WITH_ROBOT).exclude(pk=mission.pk).exists():
+            self.replan.add(view.robot.pk)
+
+    def _replan_runs(self, views, now):
+        for pk in list(self.replan):
+            view = views.get(pk)
+            if view is None:
+                self.replan.discard(pk)
+                continue
+            if view.problem or view.stale or not view.order_done or self.traffic.busy(view.key):
+                continue   # once it has stopped and traffic has let go of its old order
+            self.replan.discard(pk)
+            left = list(Mission.objects.filter(robot_id=pk, kind=Mission.Kind.TRANSPORT, status__in=WITH_ROBOT)
+                        .select_related('source', 'destination'))
+            if left:
+                self._start_run(left, view, now, reason='the rest of its run, sent again')
 
     def _requeue(self, mission, at, reason):
         transition(mission, Status.QUEUED, at=at, reason=reason)
         mission.robot, mission.order_id, mission.order_sent_at, mission.assigned_at = None, '', None, None
+        mission.run, mission.compartment = '', None
         mission.tasks.update(status=Task.State.PENDING, started_at=None, ended_at=None)
         mission.save()
         fleetlog.log(logger, logging.WARNING, 'mission back in the queue', mission=mission.pk, reason=reason)
@@ -445,8 +470,45 @@ class Dispatcher:
 
         result = allocator.allocate(needs, offer_list, eta, reserve=emergency_reserve(in_service))
         self.last_allocation = result
+        taken = set(result.assignments)
         for mission_id, (robot_id, cost, eta_s) in result.assignments.items():
-            self._assign(missions[mission_id], offers[robot_id], cost, eta_s, result.method, now, out)
+            pool = [m for pk, m in missions.items() if pk not in taken]
+            run = self._fill(missions[mission_id], offers[robot_id], pool, now)
+            taken.update(m.pk for m in run)
+            self._assign(run, offers[robot_id], cost, eta_s, result.method, now, out)
+
+    def _fill(self, anchor, view, pool, now):
+        """The missions the robot takes from the anchor's source in one run, in drop order (runs.py)."""
+        model, r = view.robot.model, view.routes
+        if anchor.kind != Mission.Kind.TRANSPORT or model.compartments <= 1:
+            return [anchor]
+        source = r.station_node.get(anchor.source_id)
+        can = set(model.capabilities)
+        stops = {}
+        for m in [anchor] + pool:
+            node = r.station_node.get(m.destination_id)
+            if node is None or (m is not anchor and (
+                    m.kind != Mission.Kind.TRANSPORT or m.source_id != anchor.source_id or m.floor_id != anchor.floor_id
+                    or not needed_capabilities(m.kind, m.handling) <= can)):
+                continue
+            stops[m.pk] = runs.Stop(id=m.pk, node=node, priority=m.priority, mass_kg=m.mass_kg,
+                                    latest_s=(m.latest_delivery.timestamp() - now) if m.latest_delivery else None,
+                                    hard=m.window_hard, waited_s=max(0.0, now - m.requested_at.timestamp()))
+        if anchor.pk not in stops or source is None:
+            return [anchor]
+
+        def enough(run):
+            still = 2 * len(run.stops) * HANDLING_S
+            after = self.charging.to_nearest_s(view, run.stops[-1].node) if self.charging.chargers(view) else 0.0
+            return energy.enough(model, view.live.get('battery'), energy.wh(model, run.robot_s - still, still, 0.0),
+                                 energy.wh(model, after))
+
+        run = runs.fill(stops.pop(anchor.pk), list(stops.values()), model.compartments, model.payload_kg,
+                        r.seconds(view.node, source), source, r.seconds, HANDLING_S, enough)
+        if run is None:
+            return [anchor]
+        by_pk = {m.pk: m for m in [anchor] + pool}
+        return [by_pk[s.id] for s in run.stops]
 
     def _eta(self, mission, view):
         """Seconds until the robot would have done the mission; inf if it cannot, including when it would not
@@ -471,33 +533,39 @@ class Dispatcher:
             return allocator.INF
         return travel + still + lamp
 
-    def _assign(self, mission, view, cost, eta_s, method, now, out):
+    def _assign(self, run, view, cost, eta_s, method, now, out):
+        """run: the missions the robot takes, in drop order (one, unless it carries several, runs.py)."""
         r = view.routes
         with transaction.atomic():
-            mission = Mission.objects.select_for_update().get(pk=mission.pk)
-            if mission.status != Status.QUEUED or mission.cancel_requested:
+            run = list(Mission.objects.select_for_update(of=('self',)).filter(pk__in=[m.pk for m in run]).select_related(
+                'source', 'destination'))
+            order = {m.pk: i for i, m in enumerate(run)}
+            run = sorted((m for m in run if m.status == Status.QUEUED and not m.cancel_requested), key=lambda m: order[m.pk])
+            if not run:
                 return
+            mission = run[0]
             order_id = f'm{mission.pk}-{int(now * 1000)}'
-            avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node}
+            if len(run) > 1:   # numbered before the order is made: each pick and drop names its compartment
+                for i, m in enumerate(run):
+                    m.run, m.compartment = order_id, i + 1
             if mission.kind == Mission.Kind.TRANSPORT:
-                src, dst = r.station_node[mission.source_id], r.station_node[mission.destination_id]
-                first, second = r.path(view.node, src, avoid), r.path(src, dst, avoid)
-                path = first + second[1:]
-                plan = Plan(order_id, path, {len(first) - 1: [orders.action('pick', orders.pick_id(mission))],
-                                             len(path) - 1: [orders.action('drop', orders.drop_id(mission))]},
-                            priority=mission.priority)
+                plan = self._run_plan(order_id, run, view, picks=run)
             else:
+                avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node}
                 path = r.path(view.node, r.station_node[mission.destination_id], avoid)
                 plan = Plan(order_id, path, priority=mission.priority)
             at = _dt(now)
-            mission.robot = view.robot
-            transition(mission, Status.ASSIGNED, at=at, reason=f'{view.robot.name}, done in about {eta_s:.0f} s ({method})')
-            mission.order_id, mission.order_sent_at, mission.assigned_at = order_id, at, at
-            mission.map_version = view.version
-            mission.estimate = {'cost': round(cost, 1), 'eta_s': round(eta_s, 1), 'method': method,
-                                'done_by': (at.timestamp() + eta_s)}
-            mission.save()
-            self._tasks(mission, 1, None, at)
+            together = f' with {len(run) - 1} other mission(s) from {mission.source.name}' if len(run) > 1 else ''
+            for i, m in enumerate(run):
+                m.robot = view.robot
+                transition(m, Status.ASSIGNED, at=at,
+                           reason=f'{view.robot.name}, done in about {eta_s:.0f} s ({method}){together}')
+                m.order_id, m.order_sent_at, m.assigned_at = order_id, at, at
+                m.map_version = view.version
+                m.estimate = {'cost': round(cost, 1), 'eta_s': round(eta_s, 1), 'method': method,
+                              'done_by': (at.timestamp() + eta_s)}
+                m.save()
+                self._tasks(m, 1, None, at)
         session = getattr(self, '_charging_now', {}).get(view.robot.pk)
         if session is not None:
             self.charging.end_for(session, view, now, f'for mission {mission.pk}')
@@ -505,7 +573,61 @@ class Dispatcher:
         self.idle_since.pop(view.robot.pk, None)
         self.traffic.start(view.key, plan, now)
         fleetlog.log(logger, logging.INFO, 'mission assigned', robot=view.key, mission=mission.pk,
-                     eta_s=round(eta_s, 1), method=method)
+                     eta_s=round(eta_s, 1), method=method, **({'run': [m.pk for m in run]} if len(run) > 1 else {}))
+
+    def _run_plan(self, order_id, run, view, picks):
+        """The route and actions for transport missions in drop order: to their source and a pick for each in
+        picks (if any), then a drop at each destination in turn."""
+        r = view.routes
+        avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node}
+        many = view.robot.model.compartments > 1
+        secured = {'secured': True} if view.robot.model.compartments_lock else {}
+
+        def params(m):
+            return {'lhd': str(m.compartment or 1), 'loadId': f'mission-{m.pk}', **secured} if many else {}
+        path, actions = [view.node], {}
+        if picks:
+            path = r.path(view.node, r.station_node[run[0].source_id], avoid)
+            actions[len(path) - 1] = [orders.action('pick', orders.pick_id(m), **params(m)) for m in picks]
+        for m in run:
+            leg = r.path(path[-1], r.station_node[m.destination_id], avoid)
+            path += leg[1:]
+            actions.setdefault(len(path) - 1, []).append(orders.action('drop', orders.drop_id(m), **params(m)))
+        return Plan(order_id, path, actions, priority=min((m.priority for m in run), key=_rank))
+
+    def _start_run(self, left, view, now, reason):
+        """Sends a robot what is left of its run: loaded missions straight to their drops; any not yet picked to
+        the source first. Statuses an interrupted pick or drop had moved on are moved back."""
+        loaded = [m for m in left if m.status in LOADED_OR_LATER]
+        to_pick = [m for m in left if m not in loaded]
+        source = view.routes.station_node.get(left[0].source_id)
+        if to_pick and source is None:
+            for m in to_pick:   # its source is off the map now: back in the queue, to be checked again
+                with transaction.atomic():
+                    self._requeue(m, _dt(now), 'its source cannot be reached')
+            left, to_pick = loaded, []
+            if not left:
+                return
+        stops = [runs.Stop(id=m.pk, node=view.routes.station_node.get(m.destination_id), priority=m.priority,
+                           latest_s=(m.latest_delivery.timestamp() - now) if m.latest_delivery else None)
+                 for m in left]
+        start = source if to_pick else view.node
+        plan = runs.plan(stops, view.routes.seconds(view.node, source) if to_pick else 0.0, start,
+                         view.routes.seconds, HANDLING_S, loaded={m.pk for m in loaded})
+        order = {s.id: i for i, s in enumerate(plan.stops)} if plan else {m.pk: i for i, m in enumerate(left)}
+        left = sorted(left, key=lambda m: order[m.pk])
+        order_id = f'm{left[0].pk}-{int(now * 1000)}'
+        at = _dt(now)
+        with transaction.atomic():
+            for m in left:
+                if m.status == Status.AT_SOURCE:
+                    transition(m, Status.TO_SOURCE, at=at, reason=reason)
+                elif m.status == Status.AT_DESTINATION:
+                    transition(m, Status.IN_TRANSIT, at=at, reason=reason)
+                m.order_id, m.order_sent_at = order_id, at
+                m.save()
+        self.traffic.start(view.key, self._run_plan(order_id, left, view, picks=[m for m in left if m in to_pick]), now)
+        fleetlog.log(logger, logging.INFO, 'run sent again', robot=view.key, missions=[m.pk for m in left])
 
     # Parking.
 
@@ -579,6 +701,10 @@ class Dispatcher:
                                      is_active=True).values_list('pk', flat=True)
         self._spaces[floor] = {view.routes.station_node[i] for i in ids if i in view.routes.station_node}
         return self._spaces[floor]
+
+
+def _rank(priority):
+    return {'emergency': 0, 'high': 1, 'normal': 2, 'low': 3}.get(priority, 2)
 
 
 def _dt(ts):

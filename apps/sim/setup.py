@@ -173,6 +173,7 @@ def prepare(scenario):
         models[m.name] = _get_or_create(RobotModel, {'name': m.name}, {
             'footprint_length_m': m.footprint_length_m, 'footprint_width_m': m.footprint_width_m,
             'max_speed_mps': m.max_speed_mps, 'payload_kg': m.payload_kg, 'min_run_width_m': m.min_run_width_m,
+            'compartments': m.compartments, 'compartments_lock': m.compartments_lock,
             'docking_precision_m': m.docking_precision_m, 'capabilities': list(m.capabilities),
             'sensor_range_m': m.sensor_range_m,
             # The FMS predicts energy from what the model says it draws (FMS-NRG-01).

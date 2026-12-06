@@ -66,6 +66,8 @@ footprint_width_m: 0.6
 max_speed_mps: 1.2
 min_run_width_m: 0.9
 payload_kg: 100
+compartments: 1             # loads carried at once, one in each; a run takes that many from one source
+compartments_lock: false
 capabilities: [transport]
 accel_mps2: 0.5
 battery: {{capacity_wh: 1000, idle_w: 20, drive_w: 150, lamp_w: 0, charge_w: 500}}

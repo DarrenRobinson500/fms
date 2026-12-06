@@ -1,0 +1,11 @@
+name: pharmacy_round
+description: Multi-destination runs (FMS-TRN-02). Three four-compartment tugs on the one-way ring of hundred_missions; the pharmacy sends something to a ward or the theatres every 30 s for an hour. Batched, a tug takes up to four at once; the comparison test runs it again with one compartment each.
+seed: 12
+duration_min: 70
+speed: 10
+site: Sim runs
+floor: mission_hall
+robots:
+  - {count: 3, serial: 'RT{:02d}', model: tug_4bay, nodes: [TS0, TS1, TS2]}
+missions:
+  - {every_s: 30, until: 3600, routes: [{source: Pharmacy, destination: Ward 1}, {source: Pharmacy, destination: Ward 2}, {source: Pharmacy, destination: Ward 3}, {source: Pharmacy, destination: Theatres}], priorities: {normal: 8, high: 2}}

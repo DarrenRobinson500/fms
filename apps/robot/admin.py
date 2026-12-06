@@ -7,7 +7,7 @@ from .models import Robot, RobotEvent, RobotModel
 
 @admin.register(RobotModel)
 class RobotModelAdmin(ReadOnlyAdmin):
-    list_display = ['name', 'footprint_width_m', 'min_run_width_m', 'max_speed_mps', 'payload_kg']
+    list_display = ['name', 'footprint_width_m', 'min_run_width_m', 'max_speed_mps', 'payload_kg', 'compartments']
 
 
 @admin.register(Robot)
