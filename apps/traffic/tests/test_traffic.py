@@ -217,3 +217,32 @@ class MirrorTest(TestCase):
         h.run(30)
         self.assertFalse(h.traffic.busy(key('T1')), h.traffic.snapshot(h.now)['robots'][key('T1')])
         self.assertFalse(h.traffic.busy(key('T2')), h.traffic.snapshot(h.now)['robots'][key('T2')])
+
+
+class LostUpdateTest(TestCase):
+
+    def test_a_lost_order_update_is_sent_again_unchanged_until_the_robot_shows_it(self):
+        # Orders go at QoS 0 (ICD: Repeated commands). The first update to T1 is lost on the way: it is sent
+        # again, the same, and nothing newer goes before the robot shows it, so T1 still gets to B.
+        h = world(AISLE, {'T1': 'A'})
+        lost, deliver = [], h._send
+
+        def lossy(messages):
+            kept = []
+            for message in messages:
+                k, kind, body = message
+                if kind == 'order' and body['orderUpdateId'] == 1 and not lost:
+                    lost.append(body)
+                    continue
+                kept.append(message)
+            deliver(kept)
+        h._send = lossy
+        go(h, 'T1', ['A', 'L', 'M', 'R', 'B'])
+        done = h.run(120, until=lambda h: arrived(h, ('T1', 'B')))
+        self.assertTrue(lost, 'the route was released in one order: no update to lose')
+        self.assertTrue(done, h.traffic.snapshot(h.now)['robots'])
+        updates = [body for _, k, kind, body in h.sent if kind == 'order' and body['orderUpdateId'] >= 1]
+        self.assertEqual(updates[0], lost[0])                       # the first that got through is the lost one
+        ids = [body['orderUpdateId'] for body in updates]
+        self.assertEqual(ids, sorted(ids))                          # none newer before it was shown
+        self.assertEqual(len(set(ids)), len(ids))                   # each sent once once it got through

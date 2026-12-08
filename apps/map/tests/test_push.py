@@ -8,7 +8,8 @@ from django.utils import timezone
 from apps.core.tests.helpers import make_user
 from apps.map import change_services, services, signing
 from apps.map.models import MapChange, MapCurrent
-from apps.map.push import map_actions
+from apps.fleet.models import Alert
+from apps.map.push import RESEND_S, download_action, enable_action
 from apps.mission.models import Mission, Status
 from apps.mission.tests.harness import FleetHarness
 from apps.mission.tests.helpers import ask, at
@@ -50,20 +51,22 @@ class RobotRefusesTest(TestCase):
 
     def test_takes_a_signed_newer_map(self):
         r = self.robot()
-        self.assertEqual(self.send(r, map_actions(self.current, 'x')), {'downloadMap': 'FINISHED', 'enableMap': 'FINISHED'})
+        self.assertEqual(self.send(r, download_action(self.current, 'x')), {'downloadMap': 'FINISHED'})
+        self.assertEqual(self.send(r, enable_action(self.current, 'x')), {'enableMap': 'FINISHED'})
         self.assertEqual((r.map_id, r.map_sequence), (self.current.version.vda_map_id, self.current.sequence))
-        self.assertEqual(self.send(r, map_actions(self.current, 'y'))['downloadMap'], 'FAILED', 'not newer')
+        self.assertEqual(self.send(r, download_action(self.current, 'y'))['downloadMap'], 'FAILED', 'not newer')
 
     def test_refuses_a_map_not_signed_by_the_fms(self):
-        body = map_actions(self.current, 'x')
+        body = download_action(self.current, 'x')
         for p in body['actions'][0]['actionParameters']:
             if p['key'] == 'mapHash':
                 p['value'] = '0' * 64
         r = self.robot()
-        self.assertEqual(self.send(r, body), {'downloadMap': 'FAILED', 'enableMap': 'FAILED'})
+        self.assertEqual(self.send(r, body), {'downloadMap': 'FAILED'})
+        self.assertEqual(self.send(r, enable_action(self.current, 'x')), {'enableMap': 'FAILED'}, 'not downloaded')
         self.assertEqual(r.map_id, 'floor-old')
         self.assertIn('mapDownloadRefused', [e['errorType'] for e in r.errors()])
-        self.assertEqual(self.send(self.robot(key=''), map_actions(self.current, 'z'))['downloadMap'], 'FAILED',
+        self.assertEqual(self.send(self.robot(key=''), download_action(self.current, 'z'))['downloadMap'], 'FAILED',
                          'no key provisioned: nothing is trusted')
 
 
@@ -104,6 +107,47 @@ class PushTest(TestCase):
         self.assertEqual(MapCurrent.objects.get(floor=h.version.floor).sequence, 3)
         h.run(30)
         self.assertEqual({r.map_id for r in h.sim.robots.values()}, {h.version.vda_map_id})
+
+
+    def map_messages(self, h, serial):
+        key = robot_key('fleetsim', serial)
+        return [(t, a['actionType'], a['actionId']) for t, k, kind, b in h.sent if k == key and kind == 'instantActions'
+                for a in b['actions'] if a['actionType'] in ('downloadMap', 'enableMap')]
+
+    def test_enable_goes_only_once_the_download_is_finished(self):
+        # ICD Maps: a real robot takes time to fetch the package, so enableMap waits for downloadMap FINISHED.
+        h = shelf_world()
+        user, _ = make_user(functions=['SITE_ADMIN'])
+        v2, _ = change_services.approve(user, propose(h), acknowledge_warnings=True)
+        h.run(30)
+        self.assertEqual({r.map_id for r in h.sim.robots.values()}, {v2.vda_map_id})
+        for serial in h.sim.robots:
+            sent = self.map_messages(h, serial)
+            self.assertEqual([kind for _, kind, _ in sent], ['downloadMap', 'enableMap'], sent)
+            self.assertGreater(sent[1][0], sent[0][0], 'in a later message')
+
+    def test_a_refused_map_is_shown_and_tried_again(self):
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'}])
+        h.run(3)
+        h.sim.robots['MS01'].map_key = ''   # provisioned without the FMS's key: it trusts no map
+        user, _ = make_user(functions=['SITE_ADMIN'])
+        change_services.approve(user, propose(h), acknowledge_warnings=True)
+        h.run(10)
+        alert = Alert.objects.get(kind=Alert.Kind.FAULT, key__startswith='map:')
+        self.assertIn('refused map', alert.message)
+        self.assertIn('not signed', alert.message)
+        h.run(RESEND_S + 5)
+        ids = [aid for _, kind, aid in self.map_messages(h, 'MS01') if kind == 'downloadMap']
+        self.assertEqual(len(ids), len(set(ids)), 'a refused actionId is not sent again: the robot would not rerun it')
+        self.assertGreaterEqual(len(ids), 2, 'tried again')
+        self.assertEqual(Alert.objects.filter(key__startswith='map:', cleared_at__isnull=True).count(), 1, 'one alert')
+
+    def test_a_robot_on_no_map_of_its_floor_is_sent_it(self):
+        h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'}])
+        robot = h.sim.robots['MS01']
+        robot.map_id, robot.map_sequence = 'floor999-v1', 0   # as a robot set up elsewhere, or new
+        h.run(10)
+        self.assertEqual(robot.map_id, h.version.vda_map_id)
 
 
 class DynamicLayerTest(TestCase):

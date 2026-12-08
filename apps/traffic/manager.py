@@ -61,6 +61,7 @@ UNRESOLVED_ALERT_S = 60.0
 STUCK_ALERT_S = 600.0           # a robot kept waiting this long, deadlock or not, is an alert
 PLAN_TAKE_S = 15.0              # a sent order the robot has not taken after this (by its reports) is dropped
 CANCEL_RESEND_S = 2.0
+UPDATE_RESEND_S = 2.0          # an order update the robot's state does not show yet is sent again (ICD: Repeated commands)
 CANCEL_SETTLE_S = 5.0           # a cancelled order the robot never showed is taken as never received after this
 AT_NODE_M = 0.5
 FIRST_NODE_DEVIATION_M = 1.0    # a new order's first node: a robot stopped this far along an edge can still start
@@ -89,6 +90,8 @@ class Plan:
     update_id: int = 0
     sent_upto: int = -1                            # the last released node the robot has been sent
     sent_at: float | None = None
+    update_pending: dict | None = None            # the last update sent, until the robot's state shows it
+    update_sent_at: float | None = None
     cancelled_at: float | None = None
     cancel_sent_at: float | None = None
     yield_to: list = field(default_factory=list)   # robots it moved aside for, after a deadlock
@@ -238,7 +241,7 @@ class Traffic:
         would make every 'now - then >= limit' wait until the clock caught up, so a cancelled plan would
         never settle, an order never taken never be dropped, and the robot stay busy to the dispatcher."""
         for plan in self.plans.values():
-            for name in ('created', 'sent_at', 'cancelled_at', 'cancel_sent_at'):
+            for name in ('created', 'sent_at', 'update_sent_at', 'cancelled_at', 'cancel_sent_at'):
                 value = getattr(plan, name)
                 if value is not None and value > now:
                     setattr(plan, name, now)
@@ -553,10 +556,27 @@ class Traffic:
             plan.map_id = on if on.startswith(f'floor{view.entry.floor}-v') else None
             out.append((key, 'order', self._order(view.entry, plan, 0)))
             plan.sent_upto, plan.sent_at = plan.released, now
-        elif plan.released > plan.sent_upto and view.live.get('order_id') == plan.order_id:
-            plan.update_id += 1
-            out.append((key, 'order', self._order(view.entry, plan, plan.sent_upto)))
-            plan.sent_upto = plan.released
+        elif view.live.get('order_id') == plan.order_id:
+            if plan.update_pending is not None:
+                if (view.live.get('order_update_id') or 0) >= plan.update_id:
+                    plan.update_pending = None   # the robot has it
+                else:
+                    # Not shown yet: lost (QoS 0), or the robot's state is still on its way. The same update,
+                    # unchanged: a robot that has it already ignores a repeat, so one with more released would
+                    # be lost. Nothing newer until it is shown, as a newer one would start where the robot
+                    # was never released to (orderUpdateError).
+                    if now - plan.update_sent_at >= UPDATE_RESEND_S:
+                        fleetlog.log(logger, logging.INFO, 'order update not shown: sent again', robot=key,
+                                     order=plan.order_id, update=plan.update_id)
+                        out.append((key, 'order', plan.update_pending))
+                        plan.update_sent_at = now
+                    return
+            if plan.released > plan.sent_upto:
+                plan.update_id += 1
+                plan.update_pending = self._order(view.entry, plan, plan.sent_upto)
+                plan.update_sent_at = now
+                out.append((key, 'order', plan.update_pending))
+                plan.sent_upto = plan.released
 
     @staticmethod
     def _order(entry, plan, start):

@@ -83,6 +83,7 @@ class RobotView:
     reported_at: float | None = None   # the robot's timestamp on its newest message (FMS clock seconds)
     stale: str = ''             # why its live state is not to be acted on now ('' if it is)
     map_behind: bool = False    # on an earlier map of its floor (the new one goes to it when it is idle)
+    map_missing: str = ''       # on no map, or another floor's: why it gets no work until it has its floor's
 
     @property
     def order_done(self):
@@ -187,10 +188,11 @@ class Dispatcher:
             view.problem = view.problem or 'no current map for its floor'
             return view
         if not view.problem and state.get('map_id') != view.version.vda_map_id:
-            if str(state.get('map_id') or '').startswith(f'floor{view.version.floor_id}-v'):
-                view.map_behind = True   # an earlier map of its floor: it gets the new one when idle (push.py)
-            else:
-                view.problem = f'on map {state.get("map_id")}, not {view.version.vda_map_id}'
+            # An earlier map of its floor: it gets the new one when idle, carrying on meanwhile (push.py). No
+            # map, or another floor's: it gets its floor's map the same way, and no work until it has it.
+            view.map_behind = True
+            if not str(state.get('map_id') or '').startswith(f'floor{view.version.floor_id}-v'):
+                view.map_missing = f'on map {state.get("map_id") or "none"}, not {view.version.vda_map_id}'
         view.routes = routing.routes(view.version, robot.model, self._narrowed(view.version))
         last = state.get('last_node_id')
         if last and view.routes.has(last):

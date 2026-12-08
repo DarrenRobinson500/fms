@@ -9,6 +9,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from apps.core import audit
+from apps.core.models import AuditLog
 from apps.site.models import Floor
 
 from . import checks, graph, grid
@@ -169,11 +170,70 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
     return version
 
 
+# Zones whose area restricts robots: a rollback that leaves any part of one uncovered loosens the rules.
+RESTRICTING = (MapZone.Kind.KEEP_OUT, MapZone.Kind.UV_PROHIBITED, MapZone.Kind.NO_STOP, MapZone.Kind.ONE_WAY)
+COVER_TOLERANCE_M2 = 0.01   # a sliver this small, from rounding, is not a loosening
+
+
+def loosened(current, target):
+    """What making target current instead of current would loosen, in words ('' if nothing): a restricting zone
+    removed or shrunk (one-way: also its direction changed), a slow zone's speed raised or area shrunk, or the
+    UV-permitted area grown. Tightening is not reported."""
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+
+    def zones(version, kind):
+        return [z for z in version.zones.all() if z.kind == kind]
+
+    def area(zs):
+        return unary_union([shape(z.polygon) for z in zs]) if zs else None
+
+    found = []
+    for kind in RESTRICTING:
+        before, after = zones(current, kind), zones(target, kind)
+        if kind == MapZone.Kind.ONE_WAY:
+            for z in before:   # the same way through the same place, or the rule is not the same rule
+                if not any(t.parameters == z.parameters and shape(t.polygon).buffer(1e-6).covers(shape(z.polygon))
+                           for t in after):
+                    found.append(f'one-way zone {z.name} removed or changed')
+            continue
+        lost = area(before)
+        if lost is not None:
+            kept = area(after)
+            if kept is not None:
+                lost = lost.difference(kept)
+            if lost.area > COVER_TOLERANCE_M2:
+                found.append(f'{MapZone.Kind(kind).label.lower()} area reduced by {lost.area:.1f} m²')
+    for z in zones(current, MapZone.Kind.SLOW):
+        limit = z.parameters.get('max_speed_mps')
+        cover = area([t for t in zones(target, MapZone.Kind.SLOW)
+                      if limit is None or (t.parameters.get('max_speed_mps') or 1e9) <= limit])
+        left = shape(z.polygon) if cover is None else shape(z.polygon).difference(cover)
+        if left.area > COVER_TOLERANCE_M2:
+            found.append(f'slow zone {z.name} removed, shrunk or made faster')
+    allowed_before, allowed_after = area(zones(current, MapZone.Kind.UV_PERMITTED)), area(zones(target, MapZone.Kind.UV_PERMITTED))
+    if allowed_after is not None:
+        grown = allowed_after if allowed_before is None else allowed_after.difference(allowed_before)
+        if grown.area > COVER_TOLERANCE_M2:
+            found.append(f'UV-permitted area grown by {grown.area:.1f} m²')
+    return '; '.join(found)
+
+
+class SecondPersonNeeded(MapError):
+    """A rollback that loosens zones, recorded as asked for: someone else must confirm it."""
+
+
 def rollback(user, floor, version, reason):
     """Makes an earlier published version the floor's current one again (FMS-MAP-04). Nothing is copied or
-    changed but the pointer, so it takes as long as one row update."""
+    changed but the pointer, so it takes as long as one row update.
+
+    A rollback that loosens zones (loosened) needs a second person, as publishing a zone change does
+    (FMS-SAF-10): the first person's rollback is recorded as asked for (audit action rollback_requested) and
+    refused; someone else rolling back the same floor to the same version, while the floor's map has not
+    moved since, confirms it. A rollback that only tightens, or leaves zones alone, goes through at once."""
     if not reason or not reason.strip():
         raise MapError('Say why the map is being rolled back.')
+    asked = None
     with transaction.atomic():
         Floor.objects.select_for_update().get(pk=floor.pk)
         if version.floor_id != floor.pk:
@@ -185,11 +245,25 @@ def rollback(user, floor, version, reason):
             raise MapError('This floor has no current map to roll back from.')
         if current.version_id == version.pk:
             raise MapError('That version is already the current one.')
-        previous = current.version_id
-        current.version, current.since, current.set_by = version, timezone.now(), user
-        current.sequence += 1
-        current.save()
-        audit.record(user, 'rollback', current, {'version': previous}, {'version': version.pk}, reason=reason)
+        looser = loosened(current.version, version)
+        if looser:
+            requests = AuditLog.objects.filter(action='rollback_requested', object_type='map.mapcurrent',
+                                               object_id=str(current.pk), at__gte=current.since,
+                                               after__version=version.pk)
+            if not requests.exclude(user=user).exclude(user__isnull=True).exists():
+                asked = looser
+        if asked is None:
+            previous = current.version_id
+            current.version, current.since, current.set_by = version, timezone.now(), user
+            current.sequence += 1
+            current.save()
+            audit.record(user, 'rollback', current, {'version': previous}, {'version': version.pk}, reason=reason)
+    if asked is not None:
+        with transaction.atomic():
+            audit.record(user, 'rollback_requested', current, {'version': current.version_id},
+                         {'version': version.pk, 'loosens': asked}, reason=reason)
+        raise SecondPersonNeeded(f'This rollback loosens zones ({asked}), so a second person must confirm it: '
+                                 f'someone else rolls back to the same version. Your request is recorded.')
     return current
 
 

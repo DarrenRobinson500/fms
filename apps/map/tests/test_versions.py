@@ -356,3 +356,81 @@ class EveryMapChangeIsAuditedTest(TempMediaMixin, ApiMixin, APITestCase):
         self.assertEqual(res.status_code, 200, res.data)
         row = AuditLog.objects.order_by('-id').first()
         self.assertEqual((AuditLog.objects.count(), row.action, row.after['origin_x_m']), (count + 1, 'replace_grid', 1.0))
+
+
+class RollbackLooseningZonesTest(TempMediaMixin, ApiMixin, APITestCase):
+    """FMS-SAF-10 for rollbacks: one that loosens zones needs a second person, as a publish does; one that
+    only tightens goes through at once."""
+
+    def setUp(self):
+        self.floor, _ = make_floor()
+        self.first, self.first_token = make_user(email='one@fleet.test', functions=['SITE_ADMIN'])
+        self.second, self.second_token = make_user(email='two@fleet.test', functions=['SITE_ADMIN'])
+        self.open = published_version(self.first, self.floor)
+        theatre = {'name': 'Theatre', 'kind': 'uv_prohibited', 'polygon': square(2, 2, 4, 4)}
+        self.guarded = published_version(self.first, self.floor, graph_document(zones=[theatre]), reason='theatre')
+
+    def roll(self, token, version):
+        self.as_user(token)
+        return self.post(f'/api/map/floors/{self.floor.pk}/rollback/', {'version': version.pk, 'reason': 'bad map'})
+
+    def current(self):
+        return MapCurrent.objects.get(floor=self.floor).version
+
+    def test_loosening_needs_someone_else_to_confirm(self):
+        res = self.roll(self.first_token, self.open)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('second person', res.data['detail'])
+        self.assertIn('uv prohibited area reduced by 4.0 m²', res.data['detail'])
+        self.assertEqual(self.current(), self.guarded)
+        self.assertEqual(AuditLog.objects.filter(action='rollback_requested', user=self.first).count(), 1)
+        res = self.roll(self.first_token, self.open)
+        self.assertEqual(res.status_code, 400, 'asking twice is not a second person')
+        self.assertEqual(self.current(), self.guarded)
+        res = self.roll(self.second_token, self.open)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.current(), self.open)
+        self.assertEqual(AuditLog.objects.get(action='rollback').user, self.second)
+
+    def test_a_request_lapses_once_the_map_moves(self):
+        self.roll(self.first_token, self.open)
+        later = published_version(self.first, self.floor, graph_document(zones=[
+            {'name': 'Theatre', 'kind': 'uv_prohibited', 'polygon': square(2, 2, 4, 4)}]), reason='redrawn')
+        self.assertEqual(self.current(), later)
+        res = self.roll(self.second_token, self.open)
+        self.assertEqual(res.status_code, 400, 'the request was for a map no longer current')
+        self.assertEqual(self.current(), later)
+
+    def test_tightening_goes_through_at_once(self):
+        self.roll(self.first_token, self.open)
+        self.roll(self.second_token, self.open)
+        res = self.roll(self.first_token, self.guarded)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self.current(), self.guarded)
+
+    def test_what_counts_as_loosening(self):
+        def version(*zones):
+            return published_version(self.first, self.floor, graph_document(zones=list(zones)), reason='z')
+
+        slow = {'name': 'Ward', 'kind': 'slow', 'polygon': square(2, 2, 4, 4), 'parameters': {'max_speed_mps': 0.5}}
+        faster = {**slow, 'parameters': {'max_speed_mps': 0.8}}
+        bigger = {**slow, 'polygon': square(1, 1, 5, 5)}
+        uv = {'name': 'Bay', 'kind': 'uv_permitted', 'polygon': square(2, 2, 4, 4)}
+        uv_big = {**uv, 'polygon': square(2, 2, 6, 4)}
+        keep = {'name': 'Store', 'kind': 'keep_out', 'polygon': square(5, 2, 6, 3)}
+        cases = [
+            ((slow,), (faster,), 'slow zone Ward'),
+            ((slow,), (bigger,), ''),
+            ((slow,), (), 'slow zone Ward'),
+            ((uv,), (uv_big,), 'UV-permitted area grown by 4.0'),
+            ((uv_big,), (uv,), ''),
+            ((keep,), (keep, slow), ''),
+            ((keep,), (), 'keep out area reduced by 1.0'),
+        ]
+        for before, after, expected in cases:
+            with self.subTest(before=before, after=after):
+                found = services.loosened(version(*before), version(*after))
+                if expected:
+                    self.assertIn(expected, found)
+                else:
+                    self.assertEqual(found, '')
