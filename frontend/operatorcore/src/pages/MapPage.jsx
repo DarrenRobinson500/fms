@@ -4,6 +4,7 @@ import useTitle from '../../../shared/useTitle'
 import { getCurrentMap, getGraph, getOpenChanges } from '../api'
 import CancelAll from '../components/CancelAll'
 import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
+import SetPosition from '../components/SetPosition'
 import StopSimulation from '../components/StopSimulation'
 import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
 
@@ -114,11 +115,23 @@ function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }
   )
 }
 
-export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation }) {
+export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation, canSetPosition }) {
   useTitle('Map')
   const { version, graph, error, changes } = useFloorMap(floorId)
   const feed = useFleetFeed(floorId)
   const [selected, setSelected] = useState(null)
+  // Setting a robot's position: off, place (next click puts it) or face (next click points its heading).
+  const [step, setStep] = useState('off')
+  const [pose, setPose] = useState(null)
+  useEffect(() => setStep('off'), [selected, floorId])
+  const pick = (x, y) => {
+    if (step === 'place') {
+      setPose(p => ({ ...p, x, y }))
+      setStep('face')
+    } else if (step === 'face') {
+      setPose(p => ({ ...p, theta: Math.atan2(y - p.y, x - p.x) }))   // facing the second click
+    }
+  }
   const names = useMemo(() => Object.fromEntries(feed.robots.map(r => [r.key, r.name])), [feed.robots])
   const missionOf = useMemo(() => {
     const out = {}
@@ -146,7 +159,8 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
         <div className="flex-1 min-w-0">
           {version
             ? <LiveMap version={version} graph={graph} robots={feed.robots} traffic={feed.traffic}
-              changes={changes} selected={selected} onSelect={setSelected} />
+              changes={changes} selected={selected} onSelect={setSelected} picking={step !== 'off'} onPick={pick}
+              pose={step !== 'off' ? pose : null} />
             : !error && <p className="text-sm text-muted">Loading the map…</p>}
         </div>
         <aside className="w-80 shrink-0 flex flex-col gap-3 overflow-y-auto">
@@ -158,6 +172,10 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
                   selected={selected === r.key} onSelect={setSelected} />
               ))}
             </ul>
+            {canSetPosition && (
+              <SetPosition robot={feed.robots.find(r => r.key === selected)} pose={pose} onPose={setPose} step={step}
+                onStep={setStep} onDone={() => setStep('off')} />
+            )}
           </section>
           <section className="bg-surface border border-border rounded-lg p-2">
             <div className="flex items-center justify-between gap-2">

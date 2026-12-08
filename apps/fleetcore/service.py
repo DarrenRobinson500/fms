@@ -39,7 +39,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import EPOCH, FLEETCORE, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import EPOCH, FLEETCORE, POSITIONS, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -182,8 +182,15 @@ class Fleetcore:
         async with self.store.r.pipeline(transaction=False) as pipe:
             pipe.spop(RESUME, 1000)
             pipe.hkeys(STOPPED)
-            resumes, stopped = await pipe.execute()
+            pipe.spop(POSITIONS, 100)
+            resumes, stopped, positions = await pipe.execute()
         resumes = resumes or []
+        from apps.fleet.position import init_position_message
+        for raw in positions or []:   # set on the live map by an operator (apps.fleet.position)
+            pose = json.loads(raw)
+            await self.store.send(pose['robot'], 'instantActions', init_position_message(pose, now), created=now)
+            fleetlog.log(logger, logging.WARNING, 'position set by an operator', robot=pose['robot'],
+                         x=pose['x'], y=pose['y'], theta=pose['theta'])
         for key in resumes:
             if await self.store.r.hdel(STOPPED, key):
                 await self.store.send(key, 'instantActions', {'actions': [{

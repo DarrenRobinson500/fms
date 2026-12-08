@@ -53,7 +53,9 @@ export function robotState(r) {
   if (r.e_stop && r.e_stop !== 'NONE') return { label: 'E-stop', tone: 'danger' }
   if ((r.errors || []).some(e => e.level === 'FATAL')) return { label: 'Fault', tone: 'danger' }
   if (r.stopped) return { label: 'Stopped (fleet stop)', tone: 'danger' }
-  if (r.paused) return { label: 'Paused', tone: 'warning' }
+  // A person at the robot is in charge of it (ICD Draft 3): the FMS gives it no work until they hand it back.
+  if (r.operating_mode && r.operating_mode !== 'AUTOMATIC') return { label: `${r.operating_mode[0]}${r.operating_mode.slice(1).toLowerCase().replaceAll('_', '-')} mode`, tone: 'warning' }
+  if (r.paused) return { label: r.pause_button ? 'Paused at the robot' : 'Paused', tone: 'warning' }
   if (r.charging) return { label: 'Charging', tone: 'accent' }
   if (r.driving) return { label: 'Driving', tone: 'success' }
   return { label: 'Idle', tone: 'muted' }

@@ -9,6 +9,7 @@ urlpatterns = [
     path('status/', views.StatusView.as_view()),
     path('robots/<int:pk>/resume/', views.ResumeRobotView.as_view()),
     path('floors/<int:pk>/resume/', views.ResumeFloorView.as_view()),
+    path('robots/<int:pk>/position/', views.SetPositionView.as_view()),
     path('alerts/', views.AlertListView.as_view()),
     path('alerts/<int:pk>/acknowledge/', views.AcknowledgeView.as_view()),
     path('overview/', OverviewView.as_view()),

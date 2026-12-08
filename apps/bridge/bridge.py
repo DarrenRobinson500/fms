@@ -65,10 +65,16 @@ def live_fields(message):
             nodes_left=len(message.nodeStates),
             actions={a.actionId: a.actionStatus.value for a in message.actionStates
                      if a.actionType != 'fmsHeartbeat'},
+            # What the robot carries, by compartment (ICD Draft 3): a load left on after a failed drop keeps its
+            # compartment from new picks (apps.mission.dispatcher).
+            loads=[{'id': load.loadId, 'position': load.loadPosition} for load in message.loads],
             connection='ONLINE')
+        fields['pause_button'] = False
         for info in message.information:
             refs = {r.referenceKey: r.referenceValue for r in info.infoReferences}
-            if info.infoType == INFO_LAMP:
+            if info.infoType == 'pause':   # ICD Draft 3: which pause holds the robot
+                fields['pause_button'] = refs.get('button') == 'true'
+            elif info.infoType == INFO_LAMP:
                 fields['lamp_on'] = refs.get('lamp') == 'ON'
             elif info.infoType == INFO_UV_SENSOR:
                 try:

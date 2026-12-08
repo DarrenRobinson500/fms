@@ -97,3 +97,21 @@ class FleetcoreStopTest(RedisMixin, TransactionTestCase):
         self.redis.sadd(RESUME, 'acme/R1')
         self.run_core(steps)
         self.assertFalse(Alert.objects.filter(kind='fleet_stop', cleared_at__isnull=True).exists())
+
+
+class FleetcorePositionTest(FleetcoreStopTest):
+
+    def test_a_position_an_operator_set_goes_as_init_position(self):
+        from apps.robot.live import POSITIONS
+        self.redis.sadd(POSITIONS, json.dumps({'robot': 'acme/R1', 'x': 4.3, 'y': 2.4, 'theta': 1.57,
+                                               'mapId': 'floor1-v3', 'lastNodeId': 'N1', 'at': self.clock.t}))
+
+        async def steps(core, store):
+            await core.fleet_stop()
+        self.run_core(steps)
+        [(_, fields)] = [(i, f) for i, f in self.redis.xrange(OUTBOUND)]
+        [action] = json.loads(fields['body'])['actions']
+        self.assertEqual((fields['robot'], action['actionType']), ('acme/R1', 'initPosition'))
+        self.assertEqual({p['key']: p['value'] for p in action['actionParameters']},
+                         {'x': 4.3, 'y': 2.4, 'theta': 1.57, 'mapId': 'floor1-v3', 'lastNodeId': 'N1'})
+        self.assertFalse(self.redis.smembers(POSITIONS), 'sent once')

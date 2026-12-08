@@ -1,0 +1,288 @@
+{
+  "about": "mapHash = SHA-256 (hex) of hash_text, the UTF-8 bytes of json.dumps({\"grid_sha256\", \"resolution_m\", \"origin\", \"graph\"}, sort_keys=True) with Python's defaults: separators \", \" and \": \", ensure_ascii, floats as repr. grid_sha256 = SHA-256 (hex) of the PNG bytes.",
+  "vectors": [
+    {
+      "grid_sha256": "8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657",
+      "hash_text": "{\"graph\": {\"edges\": [{\"from\": \"A\", \"max_speed_mps\": 1.0, \"one_way\": false, \"to\": \"B\", \"width_m\": 1.2}], \"format\": \"fleet-route-graph/1\", \"nodes\": [{\"key\": \"A\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 0.0, \"y_m\": 0.0}, {\"key\": \"B\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 5.0, \"y_m\": 0.0}], \"zones\": []}, \"grid_sha256\": \"8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657\", \"origin\": [0.0, 0.0, 0.0], \"resolution_m\": 0.05}",
+      "mapHash": "a67212690f39dfe061f720c36d4f1950e1a28b374eba8b4b2a85ac34c33dfb7c",
+      "name": "minimal",
+      "note": "Two waypoints and one edge, no zones, no stations.",
+      "package": {
+        "graph": {
+          "edges": [
+            {
+              "from": "A",
+              "max_speed_mps": 1.0,
+              "one_way": false,
+              "to": "B",
+              "width_m": 1.2
+            }
+          ],
+          "format": "fleet-route-graph/1",
+          "nodes": [
+            {
+              "key": "A",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 0.0,
+              "y_m": 0.0
+            },
+            {
+              "key": "B",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 5.0,
+              "y_m": 0.0
+            }
+          ],
+          "zones": []
+        },
+        "grid": {
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEANl9ngAAAAABJRU5ErkJggg==",
+          "resolution_m": 0.05
+        }
+      }
+    },
+    {
+      "grid_sha256": "8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657",
+      "hash_text": "{\"graph\": {\"edges\": [{\"from\": \"A\", \"max_speed_mps\": 0.3, \"one_way\": true, \"to\": \"B\", \"width_m\": 0.9}], \"format\": \"fleet-route-graph/1\", \"nodes\": [{\"key\": \"A\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 0.1, \"y_m\": 1e-05}, {\"key\": \"B\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 12345678.9, \"y_m\": -3.0}], \"zones\": []}, \"grid_sha256\": \"8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657\", \"origin\": [-12.5, 0.1, -0.0], \"resolution_m\": 0.025}",
+      "mapHash": "2e2725f187d60b1b00ad50d744de02cd3bc4b789fa2b74ec0b4f8c9d6b4c818d",
+      "name": "floats",
+      "note": "Floats as Python repr: 0.1 stays 0.1, 1e-05 and 12345678.9 as written, -0.0 kept, whole numbers as 5.0 not 5.",
+      "package": {
+        "graph": {
+          "edges": [
+            {
+              "from": "A",
+              "max_speed_mps": 0.3,
+              "one_way": true,
+              "to": "B",
+              "width_m": 0.9
+            }
+          ],
+          "format": "fleet-route-graph/1",
+          "nodes": [
+            {
+              "key": "A",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 0.1,
+              "y_m": 1e-05
+            },
+            {
+              "key": "B",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 12345678.9,
+              "y_m": -3.0
+            }
+          ],
+          "zones": []
+        },
+        "grid": {
+          "origin": [
+            -12.5,
+            0.1,
+            -0.0
+          ],
+          "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEANl9ngAAAAABJRU5ErkJggg==",
+          "resolution_m": 0.025
+        }
+      }
+    },
+    {
+      "grid_sha256": "8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657",
+      "hash_text": "{\"graph\": {\"edges\": [{\"from\": \"C1\", \"max_speed_mps\": 1.0, \"one_way\": false, \"to\": \"W\", \"width_m\": 1.2}, {\"from\": \"W\", \"max_speed_mps\": 0.8, \"one_way\": false, \"to\": \"P\", \"width_m\": 1.5}], \"format\": \"fleet-route-graph/1\", \"nodes\": [{\"key\": \"C1\", \"kind\": \"station\", \"station\": \"Charger 1\", \"x_m\": 2.0, \"y_m\": 3.0}, {\"key\": \"P\", \"kind\": \"station\", \"station\": \"Pharmacy \\u00e9\", \"x_m\": 8.0, \"y_m\": 3.0}, {\"key\": \"W\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 5.0, \"y_m\": 3.0}], \"stations\": [{\"kind\": \"charger\", \"name\": \"Charger 1\", \"node\": \"C1\", \"theta_rad\": -1.5707963267948966, \"x_m\": 2.0, \"y_m\": 2.6}, {\"kind\": \"pickup\", \"name\": \"Pharmacy \\u00e9\", \"node\": \"P\", \"theta_rad\": 3.141592653589793, \"x_m\": 8.0, \"y_m\": 3.4}], \"zones\": []}, \"grid_sha256\": \"8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657\", \"origin\": [1.0, 2.0, 1.5707963267948966], \"resolution_m\": 0.05}",
+      "mapHash": "e3ad8c131d46ce8fb597968e8866058f47e9fd9e4f0a2137403cc87a7eda7645",
+      "name": "stations_unicode",
+      "note": "Stations with docking poses; a non-ASCII name escaped as \\uXXXX; null for a node without a station; keys sorted at every level.",
+      "package": {
+        "graph": {
+          "edges": [
+            {
+              "from": "C1",
+              "max_speed_mps": 1.0,
+              "one_way": false,
+              "to": "W",
+              "width_m": 1.2
+            },
+            {
+              "from": "W",
+              "max_speed_mps": 0.8,
+              "one_way": false,
+              "to": "P",
+              "width_m": 1.5
+            }
+          ],
+          "format": "fleet-route-graph/1",
+          "nodes": [
+            {
+              "key": "C1",
+              "kind": "station",
+              "station": "Charger 1",
+              "x_m": 2.0,
+              "y_m": 3.0
+            },
+            {
+              "key": "P",
+              "kind": "station",
+              "station": "Pharmacy é",
+              "x_m": 8.0,
+              "y_m": 3.0
+            },
+            {
+              "key": "W",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 5.0,
+              "y_m": 3.0
+            }
+          ],
+          "stations": [
+            {
+              "kind": "charger",
+              "name": "Charger 1",
+              "node": "C1",
+              "theta_rad": -1.5707963267948966,
+              "x_m": 2.0,
+              "y_m": 2.6
+            },
+            {
+              "kind": "pickup",
+              "name": "Pharmacy é",
+              "node": "P",
+              "theta_rad": 3.141592653589793,
+              "x_m": 8.0,
+              "y_m": 3.4
+            }
+          ],
+          "zones": []
+        },
+        "grid": {
+          "origin": [
+            1.0,
+            2.0,
+            1.5707963267948966
+          ],
+          "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEANl9ngAAAAABJRU5ErkJggg==",
+          "resolution_m": 0.05
+        }
+      }
+    },
+    {
+      "grid_sha256": "8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657",
+      "hash_text": "{\"graph\": {\"edges\": [{\"from\": \"A\", \"max_speed_mps\": 1.0, \"one_way\": false, \"to\": \"B\", \"width_m\": 1.2}], \"format\": \"fleet-route-graph/1\", \"nodes\": [{\"key\": \"A\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 0.0, \"y_m\": 0.0}, {\"key\": \"B\", \"kind\": \"waypoint\", \"station\": null, \"x_m\": 10.0, \"y_m\": 0.0}], \"zones\": [{\"kind\": \"slow\", \"name\": \"Lobby\", \"parameters\": {\"max_speed_mps\": 0.5}, \"polygon\": {\"coordinates\": [[[1.0, -1.0], [4.0, -1.0], [4.0, 1.0], [1.0, 1.0], [1.0, -1.0]]], \"type\": \"Polygon\"}}, {\"kind\": \"keep_out\", \"name\": \"Theatre\", \"parameters\": {}, \"polygon\": {\"coordinates\": [[[6.0, 2.0], [9.0, 2.0], [9.0, 5.0], [6.0, 2.0]]], \"type\": \"Polygon\"}}]}, \"grid_sha256\": \"8a1aa08f4f37376067b0ccf4ab55093cd55a8a7c73f59bfee1d778cbda5ba657\", \"origin\": [0.0, 0.0, 0.0], \"resolution_m\": 0.05}",
+      "mapHash": "e10229c4d218740dbaf1067337bd40fea81118b1ae16da81199342a139f8b3de",
+      "name": "zones",
+      "note": "Zones with GeoJSON polygons (lists of [x, y]) and parameters, in name order.",
+      "package": {
+        "graph": {
+          "edges": [
+            {
+              "from": "A",
+              "max_speed_mps": 1.0,
+              "one_way": false,
+              "to": "B",
+              "width_m": 1.2
+            }
+          ],
+          "format": "fleet-route-graph/1",
+          "nodes": [
+            {
+              "key": "A",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 0.0,
+              "y_m": 0.0
+            },
+            {
+              "key": "B",
+              "kind": "waypoint",
+              "station": null,
+              "x_m": 10.0,
+              "y_m": 0.0
+            }
+          ],
+          "zones": [
+            {
+              "kind": "slow",
+              "name": "Lobby",
+              "parameters": {
+                "max_speed_mps": 0.5
+              },
+              "polygon": {
+                "coordinates": [
+                  [
+                    [
+                      1.0,
+                      -1.0
+                    ],
+                    [
+                      4.0,
+                      -1.0
+                    ],
+                    [
+                      4.0,
+                      1.0
+                    ],
+                    [
+                      1.0,
+                      1.0
+                    ],
+                    [
+                      1.0,
+                      -1.0
+                    ]
+                  ]
+                ],
+                "type": "Polygon"
+              }
+            },
+            {
+              "kind": "keep_out",
+              "name": "Theatre",
+              "parameters": {},
+              "polygon": {
+                "coordinates": [
+                  [
+                    [
+                      6.0,
+                      2.0
+                    ],
+                    [
+                      9.0,
+                      2.0
+                    ],
+                    [
+                      9.0,
+                      5.0
+                    ],
+                    [
+                      6.0,
+                      2.0
+                    ]
+                  ]
+                ],
+                "type": "Polygon"
+              }
+            }
+          ]
+        },
+        "grid": {
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEANl9ngAAAAABJRU5ErkJggg==",
+          "resolution_m": 0.05
+        }
+      }
+    }
+  ]
+}

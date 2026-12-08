@@ -126,3 +126,67 @@ class RunLosesAMissionTest(TestCase):
                                 list(after[m.pk].log.values_list('to_status', 'reason')))
                 self.assertEqual(after[m.pk].status, Status.CLOSED)
         self.assertEqual(self.h.sim.stats()['collisions'], 0)
+
+
+class LoadsAboardTest(TestCase):
+    """ICD Draft 3: the robot's state.loads. A load left on after a failed drop keeps its compartment from new
+    picks, and is an alert until someone takes it off."""
+
+    def harness(self):
+        h = FleetHarness(scenario_with(4))
+        self.aboard = {}   # serial -> {compartment: loadId} the robot reports
+
+        def reporting(robot):
+            plain = robot.state
+
+            def state(now):
+                body = plain(now)
+                body['loads'] = [{'loadId': i, 'loadPosition': c} for c, i in self.aboard.get(robot.serial, {}).items()]
+                return body
+            robot.state = state
+        for robot in h.sim.robots.values():
+            reporting(robot)
+        return h
+
+    def picks(self, h):
+        return [(key, {p['key']: p['value'] for p in a['actionParameters']}) for _, key, kind, body in h.sent
+                if kind == 'order' for n in body['nodes'] for a in n['actions'] if a['actionType'] == 'pick']
+
+    def test_a_compartment_with_a_load_left_aboard_takes_no_new_pick(self):
+        h = self.harness()
+        for serial in h.sim.robots:
+            self.aboard[serial] = {'1': 'left-over'}
+        h.run(900)
+        picks = self.picks(h)
+        self.assertTrue(picks, 'nothing was picked')
+        self.assertNotIn('1', {p['lhd'] for _, p in picks})
+        self.assertLessEqual(max(Counter(m.run for m in Mission.objects.filter(pk__in=h.missions) if m.run).values(),
+                                 default=0), 3, 'three compartments free, so runs of three at most')
+        self.assertEqual({p['confirmTimeout_s'] for _, p in picks}, {300}, 'the site default, with every pick')
+
+    def test_a_failed_drop_is_an_alert_until_the_load_is_taken_off(self):
+        from apps.fleet.models import Alert
+        h = self.harness()
+        serial = sorted(h.sim.robots)[0]
+        robot = h.sim.robots[serial]
+        report = robot._action_state
+
+        def nobody_takes_it(action_id, kind, status):
+            if kind == 'drop' and status == 'FINISHED' and not self.aboard.get(serial):
+                status = 'FAILED'   # the first drop: nobody pressed the confirm button in time
+                mission = Mission.objects.get(pk=int(action_id.split('-')[0][1:]))
+                self.aboard[serial] = {str(mission.compartment or 1): f'mission-{mission.pk}'}
+            report(action_id, kind, status)
+        robot._action_state = nobody_takes_it
+        h.run(1200, until=lambda h: bool(self.aboard.get(serial)))
+        [alert] = Alert.objects.filter(key__startswith=f'aboard:fleetsim/{serial}:')
+        self.assertEqual(alert.severity, 'critical')
+        self.assertIn('Someone must take it off', alert.message)
+        where = next(iter(self.aboard[serial]))
+        h.run(300)
+        later = [p for key, p in self.picks(h) if key == f'fleetsim/{serial}']
+        self.assertNotIn(where, {p['lhd'] for p in later[-3:]}, 'not picked into while the load is aboard')
+        self.aboard[serial] = {}   # taken off, as the robot's service mode reports it
+        h.run(5)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.cleared_at)

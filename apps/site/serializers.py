@@ -8,7 +8,7 @@ from .models import Floor, Site, Station
 class SiteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Site
-        fields = ['id', 'name', 'time_zone', 'created_at', 'updated_at']
+        fields = ['id', 'name', 'time_zone', 'confirm_timeout_s', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
 

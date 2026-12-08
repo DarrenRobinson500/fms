@@ -84,12 +84,25 @@ class RobotView:
     stale: str = ''             # why its live state is not to be acted on now ('' if it is)
     map_behind: bool = False    # on an earlier map of its floor (the new one goes to it when it is idle)
     map_missing: str = ''       # on no map, or another floor's: why it gets no work until it has its floor's
+    held: str = ''              # why it takes no new work though it keeps what it has ('' if it would)
 
     @property
     def order_done(self):
         live = self.live
         return (not live.get('nodes_left') and not live.get('driving')
                 and not any(s in NOT_DONE for s in (live.get('actions') or {}).values()))
+
+
+def left_aboard(view):
+    """Compartments (as strings) holding a load no mission of the robot's is for: left on after a failed drop
+    (ICD Draft 3, state.loads). Read only when the robot has no transport under way, so every load is left over."""
+    return {str(load.get('position') or '1') for load in view.live.get('loads') or []}
+
+
+def free_compartments(view):
+    """The robot's compartments with nothing left aboard, numbered from 1."""
+    aboard = left_aboard(view)
+    return [c for c in range(1, view.robot.model.compartments + 1) if str(c) not in aboard]
 
 
 def emergency_reserve(in_service):
@@ -114,6 +127,7 @@ class Dispatcher:
         self.map_changes = MapChanges()
         self.reports = ReportReader()
         self.map_push = MapPush(self)
+        self.aboard = {}   # robot key -> compartments with a load left on after a failed drop (alerts open)
         self.patrol = Patrol(self)
         self.current = {}      # floor id -> MapCurrent, for one step
         self.replan = set()    # robots whose run lost a mission: re-sent once they have stopped (runs.py)
@@ -128,7 +142,7 @@ class Dispatcher:
             live = read_live([robot_key(r.manufacturer, r.serial) for r in robots.values()])
         if reports is None:
             reports = self.reports.read()
-        self.current = {c.floor_id: c for c in MapCurrent.objects.select_related('version')}
+        self.current = {c.floor_id: c for c in MapCurrent.objects.select_related('version__floor__site')}
         current = {floor: c.version for floor, c in self.current.items()}
         views = {pk: self._view(robot, live, current, now) for pk, robot in robots.items()}
         self.map_changes.step(now, views, reports)
@@ -137,6 +151,7 @@ class Dispatcher:
                 if view.version is not None and view.routes is not None:
                     view.routes = routing.routes(view.version, view.robot.model, self._narrowed(view.version))
         self.traffic.narrowed = self.map_changes.narrowed
+        self._loads_taken_off(views, now)
         out = []
         self._spaces = {}
         self._demand = {}
@@ -165,6 +180,22 @@ class Dispatcher:
         self.pending_out = []
         return out
 
+    def _loads_taken_off(self, views, now):
+        """Clears the alert for a load left aboard once the robot's state.loads no longer shows it."""
+        if not self.aboard:
+            return
+        by_key = {v.key: v for v in views.values()}
+        for key, where in list(self.aboard.items()):
+            view = by_key.get(key)
+            if view is None or view.stale:
+                continue
+            gone = where - left_aboard(view)
+            if gone:
+                alerts.clear_alerts([f'aboard:{key}:{c}' for c in gone], at=now)
+                where -= gone
+            if not where:
+                del self.aboard[key]
+
     def _narrowed(self, version):
         return self.map_changes.narrowed.get(version.floor_id, frozenset())
 
@@ -182,6 +213,12 @@ class Dispatcher:
             view.problem = f'e-stop {state["e_stop"]}'
         elif state.get('position_initialized') is False:
             view.problem = 'not localised'
+        elif state.get('operating_mode') not in (None, 'AUTOMATIC'):
+            # A person has it (ICD Draft 3, Recovery): no new work, missions as for a fatal error. Traffic keeps
+            # holding the nodes under it as it moves, so others keep clear.
+            view.problem = f'in {state["operating_mode"].lower()} mode'
+        elif state.get('pause_button'):
+            view.held = 'paused at the robot'   # ICD Draft 3: only its button resumes it; its missions wait with it
         if robot.current_map_version_id:
             view.version = current.get(robot.current_map_version.floor_id)
         if view.version is None:
@@ -302,6 +339,15 @@ class Dispatcher:
         pick, drop = actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission))
         if 'FAILED' in (pick, drop):
             which = 'load' if pick == 'FAILED' else 'unload'
+            if drop == 'FAILED':
+                # Nobody took the load (ICD Draft 3): it is still aboard, and its compartment takes no new pick
+                # until the robot's state.loads shows it gone.
+                where = mission.compartment or 1
+                self.aboard.setdefault(view.key, set()).add(str(where))
+                alerts.raise_alert(f'aboard:{view.key}:{where}', Alert.Kind.MISSION_FAILED, Alert.Severity.CRITICAL,
+                                   f'The load for mission {mission.pk} is still on {view.robot.name} (compartment '
+                                   f'{where}): nobody took it at {mission.destination.name}. Someone must take it off.',
+                                   robot=view.robot, mission=mission, at=at)
             return self._end(mission, Status.FAILED, at, f'{view.robot.name} could not {which}')
         started, done = ('RUNNING', 'FINISHED'), 'FINISHED'
         # (from, condition, to, task finished, task started): followed as far as the robot has got.
@@ -472,7 +518,7 @@ class Dispatcher:
             kind=Mission.Kind.CHARGE, status=Status.CHARGING)}
         offered = {pk for pk, m in self._charging_now.items() if pk in views and
                    (views[pk].live.get('battery') or 0) >= views[pk].robot.model.charge_opportunistic_pct}
-        free = [v for v in views.values() if not v.problem and not v.stale
+        free = [v for v in views.values() if not v.problem and not v.stale and not v.held
                 and (v.robot.pk not in busy or v.robot.pk in offered)
                 and v.order_done and not self.traffic.busy(v.key)]
         if not free:
@@ -512,7 +558,8 @@ class Dispatcher:
     def _fill(self, anchor, view, pool, now):
         """The missions the robot takes from the anchor's source in one run, in drop order (runs.py)."""
         model, r = view.robot.model, view.routes
-        if anchor.kind != Mission.Kind.TRANSPORT or model.compartments <= 1:
+        free = len(free_compartments(view))
+        if anchor.kind != Mission.Kind.TRANSPORT or free <= 1:
             return [anchor]
         source = r.station_node.get(anchor.source_id)
         can = set(model.capabilities)
@@ -535,7 +582,7 @@ class Dispatcher:
             return energy.enough(model, view.live.get('battery'), energy.wh(model, run.robot_s - still, still, 0.0),
                                  energy.wh(model, after))
 
-        run = runs.fill(stops.pop(anchor.pk), list(stops.values()), model.compartments, model.payload_kg,
+        run = runs.fill(stops.pop(anchor.pk), list(stops.values()), free, model.payload_kg,
                         r.seconds(view.node, source), source, r.seconds, HANDLING_S, enough)
         if run is None:
             return [anchor]
@@ -549,8 +596,8 @@ class Dispatcher:
         r, model = view.routes, view.robot.model
         if mission.kind == Mission.Kind.TRANSPORT:
             src, dst = r.station_node.get(mission.source_id), r.station_node.get(mission.destination_id)
-            if src is None or dst is None:
-                return allocator.INF
+            if src is None or dst is None or not free_compartments(view):
+                return allocator.INF   # (no compartment free: a load is still aboard from a failed drop)
             travel, still, lamp, end = r.seconds(view.node, src) + r.seconds(src, dst), 2 * HANDLING_S, 0.0, dst
         else:
             end = r.station_node.get(mission.destination_id)
@@ -577,9 +624,12 @@ class Dispatcher:
                 return
             mission = run[0]
             order_id = f'm{mission.pk}-{int(now * 1000)}'
+            free = free_compartments(view)
             if len(run) > 1:   # numbered before the order is made: each pick and drop names its compartment
                 for i, m in enumerate(run):
-                    m.run, m.compartment = order_id, i + 1
+                    m.run, m.compartment = order_id, free[i]
+            elif mission.kind == Mission.Kind.TRANSPORT and free and free[0] != 1:
+                mission.compartment = free[0]   # compartment 1 still holds a load from a failed drop
             if mission.kind == Mission.Kind.TRANSPORT:
                 plan = self._run_plan(order_id, run, view, picks=run)
             else:
@@ -614,9 +664,13 @@ class Dispatcher:
         avoid = self.traffic.idle_nodes(view.version.floor_id) - {view.node}
         many = view.robot.model.compartments > 1
         secured = {'secured': True} if view.robot.model.compartments_lock else {}
+        # How long the robot waits for its confirm button, set per site (ICD Draft 3: pick and drop).
+        wait = {'confirmTimeout_s': view.version.floor.site.confirm_timeout_s}
 
         def params(m):
-            return {'lhd': str(m.compartment or 1), 'loadId': f'mission-{m.pk}', **secured} if many else {}
+            if not many:
+                return wait
+            return {'lhd': str(m.compartment or 1), 'loadId': f'mission-{m.pk}', **secured, **wait}
         path, actions = [view.node], {}
         if picks:
             path = r.path(view.node, r.station_node[run[0].source_id], avoid)
@@ -666,7 +720,8 @@ class Dispatcher:
     def _park(self, views, busy, now, out):
         for view in views.values():
             pk = view.robot.pk
-            if view.problem or view.stale or pk in busy or not view.order_done or self.traffic.busy(view.key):
+            if (view.problem or view.stale or view.held or pk in busy or not view.order_done
+                    or self.traffic.busy(view.key)):
                 self.idle_since.pop(pk, None)
                 continue
             trip = self.parking.get(pk)

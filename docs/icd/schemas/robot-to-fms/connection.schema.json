@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "ConnectionState": {
+      "enum": [
+        "ONLINE",
+        "OFFLINE",
+        "CONNECTIONBROKEN"
+      ],
+      "title": "ConnectionState",
+      "type": "string"
+    }
+  },
+  "$id": "robot-to-fms/connection.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "connectionState": {
+      "$ref": "#/$defs/ConnectionState"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber",
+    "connectionState"
+  ],
+  "title": "Connection",
+  "type": "object"
+}

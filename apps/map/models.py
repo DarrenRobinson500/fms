@@ -52,6 +52,10 @@ class MapVersion(models.Model):
     published_at = models.DateTimeField(null=True, blank=True)
     # Fingerprint of everything robots receive (grid and graph export); the package's signature comes with S3.
     content_sha256 = models.CharField(max_length=64, blank=True)
+    # The stations robots dock at, as they stood when this version was published (ICD Draft 3: name, kind, node,
+    # docking pose). Stations are not versioned, so they are fixed here: what robots receive must match the hash.
+    # None: published before stations were sent to robots (hashed without them).
+    stations = models.JSONField(null=True, blank=True)
 
     @property
     def vda_map_id(self):

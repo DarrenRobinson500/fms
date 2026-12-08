@@ -119,10 +119,18 @@ def zones_changed(version):
     return _zones_key(version) != (_zones_key(current.version) if current else [])
 
 
+def hash_text(grid_sha256, resolution_m, origin, robot_graph):
+    """The JSON text mapHash is the SHA-256 of (ICD, The map package): Python's json.dumps with sorted keys
+    and its default spacing (', ' and ': '), ASCII only (other characters as \\uXXXX), floats as repr.
+    grid_sha256 is the SHA-256 (hex) of the package's PNG bytes. docs/icd/map-hash-vectors.json has worked
+    examples."""
+    return json.dumps({'grid_sha256': grid_sha256, 'resolution_m': resolution_m, 'origin': list(origin),
+                       'graph': robot_graph}, sort_keys=True)
+
+
 def content_hash(version):
-    body = json.dumps({'grid_sha256': version.grid_sha256, 'resolution_m': version.resolution_m,
-                       'origin': [version.origin_x_m, version.origin_y_m, version.origin_theta_rad],
-                       'graph': graph.export(version)}, sort_keys=True)
+    body = hash_text(version.grid_sha256, version.resolution_m,
+                     [version.origin_x_m, version.origin_y_m, version.origin_theta_rad], graph.for_robots(version))
     return hashlib.sha256(body.encode()).hexdigest()
 
 
@@ -152,6 +160,7 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
         version.number = (MapVersion.objects.filter(floor_id=version.floor_id).aggregate(n=Max('number'))['n'] or 0) + 1
         version.status = MapVersion.Status.PUBLISHED
         version.published_by, version.published_at = user, now
+        version.stations = graph.stations_export(version)   # before the hash: robots receive them as hashed
         version.content_sha256 = content_hash(version)
         if reason:
             version.reason = reason

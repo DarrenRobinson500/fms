@@ -64,7 +64,7 @@ function Operator({ user }) {
       <StopBanner status={status} floors={floors} canResume={canResume} onChange={reloadStatus} />
       <Routes>
         <Route path="/map" element={<MapPage floors={floors} floorId={floorId} onFloor={chooseFloor}
-          canStopSimulation={can(user, 'site.simulations')}
+          canStopSimulation={can(user, 'site.simulations')} canSetPosition={can(user, 'operator.robot_status')}
           canCancelAll={can(user, 'operator.mission_control')} />} />
         <Route path="/missions" element={<MissionsPage floorId={floorId} canAsk={can(user, 'operator.missions')}
           canCancelAll={can(user, 'operator.mission_control')} />} />

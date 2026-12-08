@@ -1,0 +1,832 @@
+{
+  "$defs": {
+    "ActionState": {
+      "properties": {
+        "actionDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actiondescription"
+        },
+        "actionId": {
+          "title": "Actionid",
+          "type": "string"
+        },
+        "actionStatus": {
+          "$ref": "#/$defs/ActionStatus"
+        },
+        "actionType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actiontype"
+        },
+        "resultDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resultdescription"
+        }
+      },
+      "required": [
+        "actionId",
+        "actionStatus"
+      ],
+      "title": "ActionState",
+      "type": "object"
+    },
+    "ActionStatus": {
+      "enum": [
+        "WAITING",
+        "INITIALIZING",
+        "RUNNING",
+        "PAUSED",
+        "FINISHED",
+        "FAILED"
+      ],
+      "title": "ActionStatus",
+      "type": "string"
+    },
+    "AgvPosition": {
+      "properties": {
+        "deviationRange": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviationrange"
+        },
+        "localizationScore": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Localizationscore"
+        },
+        "mapDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapdescription"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "positionInitialized": {
+          "title": "Positioninitialized",
+          "type": "boolean"
+        },
+        "theta": {
+          "maximum": 3.141592653589793,
+          "minimum": -3.141592653589793,
+          "title": "Theta",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "theta",
+        "mapId",
+        "positionInitialized"
+      ],
+      "title": "AgvPosition",
+      "type": "object"
+    },
+    "BatteryState": {
+      "properties": {
+        "batteryCharge": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Batterycharge",
+          "type": "number"
+        },
+        "batteryHealth": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batteryhealth"
+        },
+        "batteryVoltage": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batteryvoltage"
+        },
+        "charging": {
+          "title": "Charging",
+          "type": "boolean"
+        },
+        "reach": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reach"
+        }
+      },
+      "required": [
+        "batteryCharge",
+        "charging"
+      ],
+      "title": "BatteryState",
+      "type": "object"
+    },
+    "EStop": {
+      "enum": [
+        "AUTOACK",
+        "MANUAL",
+        "REMOTE",
+        "NONE"
+      ],
+      "title": "EStop",
+      "type": "string"
+    },
+    "EdgeState": {
+      "properties": {
+        "edgeDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edgedescription"
+        },
+        "edgeId": {
+          "title": "Edgeid",
+          "type": "string"
+        },
+        "released": {
+          "title": "Released",
+          "type": "boolean"
+        },
+        "sequenceId": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Sequenceid",
+          "type": "integer"
+        },
+        "trajectory": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trajectory"
+        }
+      },
+      "required": [
+        "edgeId",
+        "sequenceId",
+        "released"
+      ],
+      "title": "EdgeState",
+      "type": "object"
+    },
+    "Error": {
+      "properties": {
+        "errorDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errordescription"
+        },
+        "errorLevel": {
+          "$ref": "#/$defs/ErrorLevel"
+        },
+        "errorReferences": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Reference"
+          },
+          "title": "Errorreferences",
+          "type": "array"
+        },
+        "errorType": {
+          "title": "Errortype",
+          "type": "string"
+        }
+      },
+      "required": [
+        "errorType",
+        "errorLevel"
+      ],
+      "title": "Error",
+      "type": "object"
+    },
+    "ErrorLevel": {
+      "enum": [
+        "WARNING",
+        "FATAL"
+      ],
+      "title": "ErrorLevel",
+      "type": "string"
+    },
+    "InfoReference": {
+      "properties": {
+        "referenceKey": {
+          "title": "Referencekey",
+          "type": "string"
+        },
+        "referenceValue": {
+          "title": "Referencevalue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "referenceKey",
+        "referenceValue"
+      ],
+      "title": "InfoReference",
+      "type": "object"
+    },
+    "Information": {
+      "properties": {
+        "infoDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Infodescription"
+        },
+        "infoLevel": {
+          "enum": [
+            "INFO",
+            "DEBUG"
+          ],
+          "title": "Infolevel",
+          "type": "string"
+        },
+        "infoReferences": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/InfoReference"
+          },
+          "title": "Inforeferences",
+          "type": "array"
+        },
+        "infoType": {
+          "title": "Infotype",
+          "type": "string"
+        }
+      },
+      "required": [
+        "infoType",
+        "infoLevel"
+      ],
+      "title": "Information",
+      "type": "object"
+    },
+    "Load": {
+      "properties": {
+        "loadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loadid"
+        },
+        "loadPosition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loadposition"
+        },
+        "loadType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loadtype"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weight"
+        }
+      },
+      "title": "Load",
+      "type": "object"
+    },
+    "NodePosition": {
+      "properties": {
+        "allowedDeviationTheta": {
+          "anyOf": [
+            {
+              "maximum": 3.141592653589793,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alloweddeviationtheta"
+        },
+        "allowedDeviationXY": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alloweddeviationxy"
+        },
+        "mapDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapdescription"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "theta": {
+          "anyOf": [
+            {
+              "maximum": 3.141592653589793,
+              "minimum": -3.141592653589793,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theta"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "mapId"
+      ],
+      "title": "NodePosition",
+      "type": "object"
+    },
+    "NodeState": {
+      "properties": {
+        "nodeDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nodedescription"
+        },
+        "nodeId": {
+          "title": "Nodeid",
+          "type": "string"
+        },
+        "nodePosition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "released": {
+          "title": "Released",
+          "type": "boolean"
+        },
+        "sequenceId": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Sequenceid",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nodeId",
+        "sequenceId",
+        "released"
+      ],
+      "title": "NodeState",
+      "type": "object"
+    },
+    "OperatingMode": {
+      "enum": [
+        "AUTOMATIC",
+        "SEMIAUTOMATIC",
+        "MANUAL",
+        "SERVICE",
+        "TEACHIN"
+      ],
+      "title": "OperatingMode",
+      "type": "string"
+    },
+    "Reference": {
+      "properties": {
+        "referenceKey": {
+          "title": "Referencekey",
+          "type": "string"
+        },
+        "referenceValue": {
+          "title": "Referencevalue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "referenceKey",
+        "referenceValue"
+      ],
+      "title": "Reference",
+      "type": "object"
+    },
+    "SafetyState": {
+      "properties": {
+        "eStop": {
+          "$ref": "#/$defs/EStop"
+        },
+        "fieldViolation": {
+          "title": "Fieldviolation",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eStop",
+        "fieldViolation"
+      ],
+      "title": "SafetyState",
+      "type": "object"
+    },
+    "Velocity": {
+      "properties": {
+        "omega": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Omega"
+        },
+        "vx": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vx"
+        },
+        "vy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vy"
+        }
+      },
+      "title": "Velocity",
+      "type": "object"
+    }
+  },
+  "$id": "robot-to-fms/state.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "actionStates": {
+      "items": {
+        "$ref": "#/$defs/ActionState"
+      },
+      "title": "Actionstates",
+      "type": "array"
+    },
+    "agvPosition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgvPosition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "batteryState": {
+      "$ref": "#/$defs/BatteryState"
+    },
+    "distanceSinceLastNode": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Distancesincelastnode"
+    },
+    "driving": {
+      "title": "Driving",
+      "type": "boolean"
+    },
+    "edgeStates": {
+      "items": {
+        "$ref": "#/$defs/EdgeState"
+      },
+      "title": "Edgestates",
+      "type": "array"
+    },
+    "errors": {
+      "items": {
+        "$ref": "#/$defs/Error"
+      },
+      "title": "Errors",
+      "type": "array"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "information": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Information"
+      },
+      "title": "Information",
+      "type": "array"
+    },
+    "lastNodeId": {
+      "title": "Lastnodeid",
+      "type": "string"
+    },
+    "lastNodeSequenceId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Lastnodesequenceid",
+      "type": "integer"
+    },
+    "loads": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Load"
+      },
+      "title": "Loads",
+      "type": "array"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "newBaseRequest": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Newbaserequest"
+    },
+    "nodeStates": {
+      "items": {
+        "$ref": "#/$defs/NodeState"
+      },
+      "title": "Nodestates",
+      "type": "array"
+    },
+    "operatingMode": {
+      "$ref": "#/$defs/OperatingMode"
+    },
+    "orderId": {
+      "title": "Orderid",
+      "type": "string"
+    },
+    "orderUpdateId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Orderupdateid",
+      "type": "integer"
+    },
+    "paused": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Paused"
+    },
+    "safetyState": {
+      "$ref": "#/$defs/SafetyState"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "velocity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Velocity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    },
+    "zoneSetId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Zonesetid"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber",
+    "orderId",
+    "orderUpdateId",
+    "lastNodeId",
+    "lastNodeSequenceId",
+    "driving",
+    "operatingMode",
+    "nodeStates",
+    "edgeStates",
+    "actionStates",
+    "batteryState",
+    "errors",
+    "safetyState"
+  ],
+  "title": "State",
+  "type": "object"
+}

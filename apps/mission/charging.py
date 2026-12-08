@@ -151,7 +151,7 @@ class Charging:
         candidates = []
         for view in views.values():
             pk = view.robot.pk
-            if (view.problem or view.stale or pk in busy or pk in sessions or not view.order_done
+            if (view.problem or view.stale or view.held or pk in busy or pk in sessions or not view.order_done
                     or self.d.traffic.busy(view.key) or view.routes is None):
                 continue
             need = energy.level(view.robot.model, view.live.get('battery'))
@@ -257,7 +257,11 @@ class Charging:
             mission.order_id, mission.order_sent_at, mission.assigned_at = order_id, at, at
             mission.map_version = view.version
             mission.save()
-        plan = Plan(order_id, path, {len(path) - 1: [orders.action('finePositioning', dock_id(mission)),
+        # VDA 5050's own finePositioning parameters (ICD Draft 3): the robot docks at that station's docking pose,
+        # sent in the map package's graph.stations.
+        dock = orders.action('finePositioning', dock_id(mission), stationType='charger',
+                             stationName=mission.destination.name)
+        plan = Plan(order_id, path, {len(path) - 1: [dock,
                                                      orders.action('startCharging', charge_id(mission))]},
                     priority=PRIORITY[need], kind='charge')
         self.d.parking.pop(view.robot.pk, None)

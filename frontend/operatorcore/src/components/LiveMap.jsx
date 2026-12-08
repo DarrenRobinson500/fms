@@ -104,7 +104,22 @@ export function MapKey() {
   )
 }
 
-export default function LiveMap({ version, graph, robots, traffic, changes = [], selected, onSelect }) {
+// Where a click on the SVG falls on the map, in metres (y up); null where the browser cannot say (jsdom).
+function mapPoint(event) {
+  const svg = event.currentTarget
+  const matrix = svg.getScreenCTM?.()
+  if (!matrix || typeof svg.createSVGPoint !== 'function') return null
+  const p = svg.createSVGPoint()
+  p.x = event.clientX
+  p.y = event.clientY
+  const at = p.matrixTransform(matrix.inverse())
+  return { x: at.x, y: -at.y }
+}
+
+// picking: clicks on the map go to onPick(x, y) instead of selecting robots; pose: where a robot is being put,
+// drawn as an outline over the map until it is sent.
+export default function LiveMap({ version, graph, robots, traffic, changes = [], selected, onSelect, picking = false,
+  onPick, pose }) {
   const src = useGridImage(version)
   const nodes = useMemo(() => graph?.nodes || [], [graph])
   const byKey = useMemo(() => Object.fromEntries(nodes.map(n => [n.key, n])), [nodes])
@@ -124,7 +139,8 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
   const widthOf = (a, b) => (graph?.edges || []).find(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))?.width_m || 0
   return (
     <svg role="img" aria-label="Live map" className="w-full h-full bg-background border border-border rounded"
-      viewBox={`${minX} ${-maxY} ${maxX - minX} ${maxY - minY}`}>
+      viewBox={`${minX} ${-maxY} ${maxX - minX} ${maxY - minY}`} style={picking ? { cursor: 'crosshair' } : undefined}
+      onClick={picking ? (e) => { const at = mapPoint(e); if (at) onPick?.(at.x, at.y) } : undefined}>
       {src && <image href={src} x={version.origin_x_m} y={-(version.origin_y_m + gh)} width={gw} height={gh}
         preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} opacity="0.6" />}
       {(graph?.zones || []).map(z => (
@@ -220,6 +236,19 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
           </g>
         )
       })}
+      {pose && (() => {
+        const rb = robots.find(x => x.key === selected) || {}
+        const length = rb.length_m || 1
+        const width = rb.width_m || 0.6
+        return (
+          <g data-testid="new-pose" pointerEvents="none"
+            transform={`translate(${pose.x},${-pose.y}) rotate(${-((pose.theta || 0) * 180) / Math.PI})`}>
+            <rect x={-length / 2} y={-width / 2} width={length} height={width} rx={width * 0.15} fill="none"
+              stroke="#0f172a" strokeWidth={r} strokeDasharray={`${r * 2} ${r}`} />
+            <line x1="0" y1="0" x2={length / 2} y2="0" stroke="#0f172a" strokeWidth={r} />
+          </g>
+        )
+      })()}
     </svg>
   )
 }

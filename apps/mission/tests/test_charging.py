@@ -85,6 +85,10 @@ class ChargingTest(TestCase):
         self.assertEqual(mission.requested_via, 'fms')
         self.assertTrue(h.sim.robots['CT01'].charging)
         self.assertEqual(mission.status, Status.CHARGING)
+        docks = [a for _, _, kind, body in h.sent if kind == 'order' for n in body['nodes'] for a in n['actions']
+                 if a['actionType'] == 'finePositioning']
+        self.assertEqual(docks[0]['actionParameters'], [{'key': 'stationName', 'value': 'Charger 1'},
+                                                        {'key': 'stationType', 'value': 'charger'}])
         h.run(2400)   # 50% to 98% of 300 Wh at 575 W net: about 15 minutes
         mission.refresh_from_db()
         self.assertEqual(statuses(mission), ['requested', 'assigned', 'to_charger', 'charging', 'closed'])

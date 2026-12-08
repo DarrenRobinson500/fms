@@ -1,0 +1,339 @@
+{
+  "$defs": {
+    "Action": {
+      "properties": {
+        "actionDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actiondescription"
+        },
+        "actionId": {
+          "title": "Actionid",
+          "type": "string"
+        },
+        "actionParameters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ActionParameter"
+          },
+          "title": "Actionparameters",
+          "type": "array"
+        },
+        "actionType": {
+          "title": "Actiontype",
+          "type": "string"
+        },
+        "blockingType": {
+          "$ref": "#/$defs/BlockingType"
+        }
+      },
+      "required": [
+        "actionType",
+        "actionId",
+        "blockingType"
+      ],
+      "title": "Action",
+      "type": "object"
+    },
+    "ActionParameter": {
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "ActionParameter",
+      "type": "object"
+    },
+    "BlockingType": {
+      "enum": [
+        "NONE",
+        "SOFT",
+        "HARD"
+      ],
+      "title": "BlockingType",
+      "type": "string"
+    },
+    "NodePosition": {
+      "properties": {
+        "allowedDeviationTheta": {
+          "anyOf": [
+            {
+              "maximum": 3.141592653589793,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alloweddeviationtheta"
+        },
+        "allowedDeviationXY": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alloweddeviationxy"
+        },
+        "mapDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapdescription"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "theta": {
+          "anyOf": [
+            {
+              "maximum": 3.141592653589793,
+              "minimum": -3.141592653589793,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theta"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "mapId"
+      ],
+      "title": "NodePosition",
+      "type": "object"
+    },
+    "OrderEdge": {
+      "properties": {
+        "actions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "title": "Actions",
+          "type": "array"
+        },
+        "edgeId": {
+          "title": "Edgeid",
+          "type": "string"
+        },
+        "endNodeId": {
+          "title": "Endnodeid",
+          "type": "string"
+        },
+        "maxSpeed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maxspeed"
+        },
+        "orientation": {
+          "anyOf": [
+            {
+              "maximum": 3.141592653589793,
+              "minimum": -3.141592653589793,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Orientation"
+        },
+        "released": {
+          "title": "Released",
+          "type": "boolean"
+        },
+        "sequenceId": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Sequenceid",
+          "type": "integer"
+        },
+        "startNodeId": {
+          "title": "Startnodeid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "edgeId",
+        "sequenceId",
+        "released",
+        "startNodeId",
+        "endNodeId"
+      ],
+      "title": "OrderEdge",
+      "type": "object"
+    },
+    "OrderNode": {
+      "properties": {
+        "actions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "title": "Actions",
+          "type": "array"
+        },
+        "nodeId": {
+          "title": "Nodeid",
+          "type": "string"
+        },
+        "nodePosition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "released": {
+          "title": "Released",
+          "type": "boolean"
+        },
+        "sequenceId": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Sequenceid",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nodeId",
+        "sequenceId",
+        "released"
+      ],
+      "title": "OrderNode",
+      "type": "object"
+    }
+  },
+  "$id": "fms-to-robot/order.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/OrderEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/OrderNode"
+      },
+      "minItems": 1,
+      "title": "Nodes",
+      "type": "array"
+    },
+    "orderId": {
+      "title": "Orderid",
+      "type": "string"
+    },
+    "orderUpdateId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Orderupdateid",
+      "type": "integer"
+    },
+    "serialNumber": {
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "version": {
+      "default": "2.1.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "zoneSetId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Zonesetid"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "manufacturer",
+    "serialNumber",
+    "orderId",
+    "orderUpdateId",
+    "nodes",
+    "edges"
+  ],
+  "title": "Order",
+  "type": "object"
+}

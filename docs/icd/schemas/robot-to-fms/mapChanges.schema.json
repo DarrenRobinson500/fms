@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "Candidate": {
+      "description": "One thing a robot saw that is not on its map (FMS spec 5.1). geometry is a GeoJSON Point in the map\nframe and extentM its radius. kind hazard is a spill, a drop-off, a cable on the floor or a door that no\nlonger opens: the FMS blocks the way at once (FMS spec 5.2).",
+      "properties": {
+        "candidateId": {
+          "title": "Candidateid",
+          "type": "string"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "extentM": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extentm"
+        },
+        "geometry": {
+          "additionalProperties": true,
+          "title": "Geometry",
+          "type": "object"
+        },
+        "kind": {
+          "default": "obstacle",
+          "enum": [
+            "obstacle",
+            "free_space",
+            "localisation",
+            "hazard"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "observedAt": {
+          "format": "date-time",
+          "title": "Observedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidateId",
+        "observedAt",
+        "mapId",
+        "geometry",
+        "confidence"
+      ],
+      "title": "Candidate",
+      "type": "object"
+    }
+  },
+  "$id": "robot-to-fms/mapChanges.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Custom topic mapChanges (ICD): change candidates from robots, about once a second while something\ndiffers (FMS spec 5.1). The bridge queues them for fleetcore (apps.map.changes).",
+  "properties": {
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/Candidate"
+      },
+      "minItems": 1,
+      "title": "Candidates",
+      "type": "array"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber",
+    "candidates"
+  ],
+  "title": "MapChanges",
+  "type": "object"
+}

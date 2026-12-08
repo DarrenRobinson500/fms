@@ -143,7 +143,7 @@ class FleetConsumer(AsyncJsonWebsocketConsumer):
                     state = live.get(key, {})
                     rows.append({**record, 'key': key, 'stopped': key in stopped, **{
                         f: state.get(f) for f in ('online', 'x', 'y', 'theta', 'battery', 'charging', 'driving',
-                                                  'paused', 'operating_mode', 'e_stop', 'errors', 'lamp_on',
+                                                  'paused', 'pause_button', 'operating_mode', 'e_stop', 'errors', 'lamp_on',
                                                   'order_id', 'last_node_id', 'silent_for_s')}})
                 await self.send_json({'type': 'robots', 'at': clock.now(), 'robots': rows})
                 await self._if_changed(sent, 'fleet', {'stopped': sorted(k for k in stopped if k in robots)})

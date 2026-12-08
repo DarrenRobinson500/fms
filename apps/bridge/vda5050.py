@@ -309,7 +309,7 @@ class OrderEdge(Model):
 class Outbound(Model):
     headerId: Counter
     timestamp: datetime
-    version: str = '2.0.0'
+    version: str = '2.1.0'   # ICD Draft 3: VDA 5050 2.1 throughout (robots may send any 2.x)
     manufacturer: str
     serialNumber: str
 

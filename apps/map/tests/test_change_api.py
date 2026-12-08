@@ -133,3 +133,24 @@ class PackageTest(ApiMixin, APITestCase):
         Image.open(io.BytesIO(png)).verify()
         self.assertEqual(len(body['graph']['edges']), self.version.edges.count())
 
+
+    def test_stations_go_with_their_docking_pose_as_published(self):
+        # ICD Draft 3: robots dock at a station's docking pose, sent in graph.stations and covered by the hash.
+        import json
+        body = self.client.get(f'/api/map/versions/{self.version.pk}/package/').data
+        stations = {s['name']: s for s in body['graph']['stations']}
+        on_nodes = {n.station.name: n for n in self.version.nodes.select_related('station').filter(station__isnull=False)}
+        self.assertEqual(set(stations), set(on_nodes))
+        name, node = sorted(on_nodes.items())[0]
+        self.assertEqual(stations[name], {'name': name, 'kind': node.station.kind, 'node': node.key,
+                                          'x_m': node.station.x_m, 'y_m': node.station.y_m,
+                                          'theta_rad': node.station.theta_rad})
+        # The hash rule, as a robot team would rebuild it from the package.
+        rebuilt = json.dumps({'grid_sha256': hashlib.sha256(base64.b64decode(body['grid']['png_base64'])).hexdigest(),
+                              'resolution_m': body['grid']['resolution_m'], 'origin': body['grid']['origin'],
+                              'graph': body['graph']}, sort_keys=True)
+        self.assertEqual(hashlib.sha256(rebuilt.encode()).hexdigest(), body['mapHash'])
+        # Moved after publishing: robots get the move with the next published map, not this one's package.
+        Station.objects.filter(name=name, floor=self.version.floor).update(theta_rad=1.0)
+        again = self.client.get(f'/api/map/versions/{self.version.pk}/package/').data
+        self.assertEqual(again['graph']['stations'], body['graph']['stations'])

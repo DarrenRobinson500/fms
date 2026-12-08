@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "AgvPosition": {
+      "properties": {
+        "deviationRange": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviationrange"
+        },
+        "localizationScore": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Localizationscore"
+        },
+        "mapDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapdescription"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "positionInitialized": {
+          "title": "Positioninitialized",
+          "type": "boolean"
+        },
+        "theta": {
+          "maximum": 3.141592653589793,
+          "minimum": -3.141592653589793,
+          "title": "Theta",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "theta",
+        "mapId",
+        "positionInitialized"
+      ],
+      "title": "AgvPosition",
+      "type": "object"
+    },
+    "Velocity": {
+      "properties": {
+        "omega": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Omega"
+        },
+        "vx": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vx"
+        },
+        "vy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vy"
+        }
+      },
+      "title": "Velocity",
+      "type": "object"
+    }
+  },
+  "$id": "robot-to-fms/visualization.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "agvPosition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgvPosition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "velocity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Velocity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber"
+  ],
+  "title": "Visualization",
+  "type": "object"
+}

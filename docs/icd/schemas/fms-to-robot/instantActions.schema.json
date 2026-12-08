@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "Action": {
+      "properties": {
+        "actionDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actiondescription"
+        },
+        "actionId": {
+          "title": "Actionid",
+          "type": "string"
+        },
+        "actionParameters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ActionParameter"
+          },
+          "title": "Actionparameters",
+          "type": "array"
+        },
+        "actionType": {
+          "title": "Actiontype",
+          "type": "string"
+        },
+        "blockingType": {
+          "$ref": "#/$defs/BlockingType"
+        }
+      },
+      "required": [
+        "actionType",
+        "actionId",
+        "blockingType"
+      ],
+      "title": "Action",
+      "type": "object"
+    },
+    "ActionParameter": {
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "ActionParameter",
+      "type": "object"
+    },
+    "BlockingType": {
+      "enum": [
+        "NONE",
+        "SOFT",
+        "HARD"
+      ],
+      "title": "BlockingType",
+      "type": "string"
+    }
+  },
+  "$id": "fms-to-robot/instantActions.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "actions": {
+      "items": {
+        "$ref": "#/$defs/Action"
+      },
+      "minItems": 1,
+      "title": "Actions",
+      "type": "array"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "serialNumber": {
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "version": {
+      "default": "2.1.0",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "manufacturer",
+    "serialNumber",
+    "actions"
+  ],
+  "title": "InstantActions",
+  "type": "object"
+}

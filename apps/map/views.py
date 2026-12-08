@@ -545,7 +545,7 @@ class PackageView(MapView):
         body = {'mapId': version.vda_map_id, 'mapVersion': str(version.number), 'mapHash': version.content_sha256,
                 'grid': {'png_base64': grid_png, 'resolution_m': version.resolution_m,
                          'origin': [version.origin_x_m, version.origin_y_m, version.origin_theta_rad]},
-                'graph': graph.export(version)}
+                'graph': graph.for_robots(version)}
         if current and current.version_id == version.pk:
             body['sequence'] = current.sequence
             body['signature'] = signing.sign(version.vda_map_id, current.sequence, version.content_sha256)

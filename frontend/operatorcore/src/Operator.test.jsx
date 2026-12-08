@@ -141,6 +141,50 @@ describe('operator screen', () => {
       expect(screen.getByTestId('feed').textContent).toContain("don't include Operator")
     })
 
+    it("sets a lost robot's position, with a reason", async () => {
+      const me = { ...OPERATOR, capabilities: [...OPERATOR.capabilities, 'operator.robot_status'] }
+      const fetchMock = api({ me, extra: { 'POST /api/fleet/robots/3/position/': [{ detail: 'Position sent.' }, 202] } })
+      at('/map')
+      render(<App />)
+      await waitFor(() => expect(FakeSocket.last()).toBeTruthy())
+      act(() => FakeSocket.last().receive({ type: 'robots', robots: [{ ...ROBOT, driving: false }] }))
+      fireEvent.click(await screen.findByTestId('robot-Tug 1'))
+      fireEvent.click(screen.getByText("Set Tug 1's position"))
+      expect(screen.getByTestId('new-pose').getAttribute('transform')).toBe('translate(1,0) rotate(0)')
+      fireEvent.change(screen.getByLabelText('x (m)'), { target: { value: '5' } })
+      fireEvent.change(screen.getByLabelText('Heading (°)'), { target: { value: '90' } })
+      expect(screen.getByTestId('new-pose').getAttribute('transform')).toBe('translate(5,0) rotate(-90)')
+      expect(screen.getByText('Send position').disabled).toBe(true)   // not without a reason
+      fireEvent.change(screen.getByLabelText('Reason for setting the position'), { target: { value: 'pushed by hand' } })
+      fireEvent.click(screen.getByText('Send position'))
+      await waitFor(() => expect(posts(fetchMock)).toEqual([['/api/fleet/robots/3/position/',
+        { x: 5, y: 0, theta: Math.PI / 2, reason: 'pushed by hand' }]]))
+      expect(await screen.findByText('Position sent to Tug 1.')).toBeTruthy()
+      expect(screen.queryByTestId('new-pose')).toBeNull()
+    })
+
+    it('says when a person at the robot has it', async () => {
+      api()
+      at('/map')
+      render(<App />)
+      await waitFor(() => expect(FakeSocket.last()).toBeTruthy())
+      act(() => FakeSocket.last().receive({ type: 'robots', robots: [
+        { ...ROBOT, paused: true, pause_button: true, operating_mode: 'AUTOMATIC' },
+        { ...ROBOT, id: 4, key: 'acme/R2', name: 'Tug 2', operating_mode: 'MANUAL' }] }))
+      expect(await screen.findByText('Paused at the robot')).toBeTruthy()
+      expect(screen.getByText('Manual mode')).toBeTruthy()
+    })
+
+    it('offers setting a position only to those allowed', async () => {
+      api()
+      at('/map')
+      render(<App />)
+      await waitFor(() => expect(FakeSocket.last()).toBeTruthy())
+      act(() => FakeSocket.last().receive({ type: 'robots', robots: [ROBOT] }))
+      fireEvent.click(await screen.findByTestId('robot-Tug 1'))
+      expect(screen.queryByText("Set Tug 1's position")).toBeNull()
+    })
+
     it('switches floor and remembers it', async () => {
       api({ extra: { 'GET /api/map/floors/8/current/': { floor: 8, version: { ...VERSION, id: 31 } } } })
       at('/map')

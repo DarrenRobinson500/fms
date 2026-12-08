@@ -60,7 +60,7 @@ class OutboundTest(SimpleTestCase):
             'actions': [{'actionType': 'fmsHeartbeat', 'actionId': 'hb-1', 'blockingType': 'NONE'}]})
         self.assertEqual(topic, 'uagv/v2/acme/R1/instantActions')
         body = json.loads(raw)
-        self.assertEqual((body['serialNumber'], body['version'], body['actions'][0]['actionType']), ('R1', '2.0.0', 'fmsHeartbeat'))
+        self.assertEqual((body['serialNumber'], body['version'], body['actions'][0]['actionType']), ('R1', '2.1.0', 'fmsHeartbeat'))
 
     def test_a_malformed_outbound_message_is_never_encoded(self):
         from pydantic import ValidationError

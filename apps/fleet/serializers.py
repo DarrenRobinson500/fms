@@ -1,3 +1,5 @@
+import math
+
 from rest_framework import serializers
 
 from .models import Alert
@@ -19,6 +21,13 @@ class AlertSerializer(serializers.ModelSerializer):
 
 class StopSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+
+
+class PositionSerializer(serializers.Serializer):
+    x = serializers.FloatField()
+    y = serializers.FloatField()
+    theta = serializers.FloatField(min_value=-math.pi, max_value=math.pi)
+    reason = serializers.CharField(max_length=500)
 
 
 class ReasonSerializer(serializers.Serializer):

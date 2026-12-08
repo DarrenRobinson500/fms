@@ -1,0 +1,54 @@
+{
+  "$id": "robot-to-fms/factsheet.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "What a robot says it is. Only the parts the FMS reads are checked; the rest is kept as sent.",
+  "properties": {
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "physicalParameters": {
+      "additionalProperties": true,
+      "title": "Physicalparameters",
+      "type": "object"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "typeSpecification": {
+      "additionalProperties": true,
+      "title": "Typespecification",
+      "type": "object"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber",
+    "typeSpecification",
+    "physicalParameters"
+  ],
+  "title": "Factsheet",
+  "type": "object"
+}

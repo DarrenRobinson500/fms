@@ -101,3 +101,51 @@ class AlertApiTest(RedisMixin, ApiMixin, APITestCase):
         self.assertEqual(ids(), {self.offline.pk})
         self.assertEqual(ids('?state=all'), {self.offline.pk, self.failed.pk})
         self.assertEqual(AuditLog.objects.filter(action='acknowledge').count(), 2)
+
+
+class SetPositionApiTest(RedisMixin, ApiMixin, APITestCase):
+    """ICD Draft 3, Recovery: an operator sets a robot's position on the live map; fleetcore sends initPosition."""
+
+    def setUp(self):
+        super().setUp()
+        from django.utils import timezone
+
+        from apps.core import clock
+        from apps.map.models import MapCurrent, MapNode
+        from apps.robot.live import ONLINE
+        site = Site.objects.create(name='Hospital')
+        self.floor = Floor.objects.create(site=site, name='Ground', level=0)
+        version = MapVersion.objects.create(floor=self.floor)
+        MapNode.objects.create(version=version, key='N1', x_m=4.0, y_m=2.0)   # while a draft: published ones are fixed
+        MapVersion.objects.filter(pk=version.pk).update(status='published', number=3, published_at=timezone.now())
+        version.refresh_from_db()
+        MapCurrent.objects.create(floor=self.floor, version=version, since=timezone.now())
+        self.robot = make_robot(current_map_version=version)
+        self.state = {'received_at': clock.now(), 'driving': False}
+        self.redis.set(state_key('acme/R1'), json.dumps(self.state))
+        self.redis.sadd(ONLINE, 'acme/R1')
+        _, token = make_user(email='maint@fleet.test', functions=['MAINTENANCE'])
+        self.as_user(token)
+
+    def test_a_position_goes_to_fleetcore_with_the_floor_map_and_the_nearest_node(self):
+        from apps.robot.live import POSITIONS
+        res = self.post(f'/api/fleet/robots/{self.robot.pk}/position/',
+                        {'x': 4.3, 'y': 2.4, 'theta': 1.57, 'reason': 'lost after being pushed'})
+        self.assertEqual(res.status_code, 202, res.data)
+        [raw] = self.redis.smembers(POSITIONS)
+        pose = json.loads(raw)
+        self.assertEqual({k: pose[k] for k in ('robot', 'x', 'y', 'theta', 'mapId', 'lastNodeId')},
+                         {'robot': 'acme/R1', 'x': 4.3, 'y': 2.4, 'theta': 1.57,
+                          'mapId': f'floor{self.floor.pk}-v3', 'lastNodeId': 'N1'})
+        self.assertTrue(AuditLog.objects.filter(action='set_position', reason='lost after being pushed').exists())
+
+    def test_refused_while_moving_without_a_reason_or_the_permission(self):
+        self.redis.set(state_key('acme/R1'), json.dumps({**self.state, 'driving': True}))
+        url = f'/api/fleet/robots/{self.robot.pk}/position/'
+        res = self.post(url, {'x': 1, 'y': 1, 'theta': 0, 'reason': 'x'})
+        self.assertEqual((res.status_code, res.data['detail']), (409, 'Tug 1 is moving: stop it first.'))
+        self.assertEqual(self.post(url, {'x': 1, 'y': 1, 'theta': 0}).status_code, 400)
+        self.assertEqual(self.post(url, {'x': 1, 'y': 1, 'theta': 4, 'reason': 'x'}).status_code, 400)
+        _, token = make_user(email='req@fleet.test', functions=['REQUESTER'])
+        self.as_user(token)
+        self.assertEqual(self.post(url, {'x': 1, 'y': 1, 'theta': 0, 'reason': 'x'}).status_code, 403)

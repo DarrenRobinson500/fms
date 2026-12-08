@@ -7,6 +7,7 @@ from zoneinfo import available_timezones
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -21,6 +22,9 @@ class Site(models.Model):
     time_zone = models.CharField(max_length=64, default='Australia/Sydney', validators=[validate_time_zone])
     is_simulated = models.BooleanField(default=False, help_text='Made by the simulator for a scenario. The '
                                        'simulator changes only sites it made (apps.sim.setup).')
+    confirm_timeout_s = models.PositiveIntegerField(
+        default=300, validators=[MinValueValidator(10), MaxValueValidator(3600)],
+        help_text='How long a robot waits at a pick or drop for someone to press its confirm button (ICD).')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)

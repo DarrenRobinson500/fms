@@ -43,6 +43,23 @@ def export(version):
     }
 
 
+def stations_export(version):
+    """The stations on the version's nodes as robots receive them: where each robot docks (ICD, The map package)."""
+    return [{'name': n.station.name, 'kind': n.station.kind, 'node': n.key, 'x_m': n.station.x_m,
+             'y_m': n.station.y_m, 'theta_rad': n.station.theta_rad}
+            for n in version.nodes.select_related('station').filter(station__isnull=False).order_by('station__name')]
+
+
+def for_robots(version):
+    """The graph as robots receive it in the map package, and as its hash covers it: the graph with the stations
+    fixed when the version was published (a draft: as they stand now)."""
+    doc = export(version)
+    stations = version.stations if version.is_published else stations_export(version)
+    if stations is not None:
+        doc['stations'] = stations
+    return doc
+
+
 def polygon_problem(polygon):
     """Why a zone polygon cannot be used, or None if it can."""
     if not isinstance(polygon, dict) or polygon.get('type') != 'Polygon':

@@ -27,9 +27,10 @@ from apps.robot.models import Robot
 from apps.site import scope
 from apps.site.models import Floor
 
+from . import position as fleet_position
 from . import stop as fleet_stop
 from .models import Alert
-from .serializers import AlertSerializer, ReasonSerializer, StopSerializer
+from .serializers import AlertSerializer, PositionSerializer, ReasonSerializer, StopSerializer
 
 READ = [IsAuthenticated, HasAppAccess('operator')]
 EVENT_KINDS = (Alert.Kind.MISSION_FAILED,)
@@ -87,6 +88,25 @@ class ResumeRobotView(_ResumeView):
         if not scope.allows_robot(request.user, robot):
             return Response(status=status.HTTP_404_NOT_FOUND)
         return self.resume(request, robot=robot)
+
+
+class SetPositionView(APIView):
+    """POST {x, y, theta, reason}: tell a robot where it is (ICD Draft 3: initPosition, by way of fleetcore)."""
+    permission_classes = READ + [HasCapability('operator', 'robot_status')]
+
+    def post(self, request, pk):
+        robot = get_object_or_404(Robot.objects.select_related('current_map_version'), pk=pk)
+        if not scope.allows_robot(request.user, robot):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = PositionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            pose = fleet_position.set_position(request.user, robot, data['x'], data['y'], data['theta'], data['reason'])
+        except fleet_position.PositionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        return Response({**{k: v for k, v in pose.items() if k != 'at'},
+                         'detail': f'Position sent to {robot.name}.'}, status=status.HTTP_202_ACCEPTED)
 
 
 class ResumeFloorView(_ResumeView):

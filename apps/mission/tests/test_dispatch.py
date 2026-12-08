@@ -6,6 +6,7 @@ import collections
 
 from django.test import TestCase
 
+from apps.map.models import MapCurrent
 from apps.mission.models import Mission, StatusLog
 from apps.robot.models import Robot
 
@@ -60,6 +61,11 @@ class FaultTest(TestCase):
     def harness(self, robots=2, **kwargs):
         return FleetHarness(scenario(robots=robots, **kwargs))
 
+    def problem(self, h, serial):
+        """Why the dispatcher would give the robot no work now ('' if it would)."""
+        current = {c.floor_id: c.version for c in MapCurrent.objects.select_related('version__floor__site')}
+        return h.dispatcher._view(Robot.objects.get(serial=serial), h.live_view(), current, h.now).problem
+
     def assigned(self, h, mission):
         mission.refresh_from_db()
         return mission.robot.serial if mission.robot else None
@@ -90,6 +96,63 @@ class FaultTest(TestCase):
         mission.refresh_from_db()
         self.assertEqual((mission.status, mission.robot.serial), ('closed', robot))
         self.assertFalse(StatusLog.objects.filter(mission=mission, to_status='queued').exclude(from_status='validated').exists())
+
+    def test_a_robot_a_person_takes_over_loses_unloaded_work_and_gets_none(self):
+        # ICD Draft 3, Recovery: MANUAL (or SERVICE) is treated as a fatal error; back in AUTOMATIC, it works again.
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(3)
+        first = self.assigned(h, mission)
+        robot = h.sim.robots[first]
+        plain = robot.state
+        mode = {'now': 'MANUAL'}
+
+        def state(now):
+            return {**plain(now), 'operatingMode': mode['now']}
+        robot.state = state
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertNotEqual(mission.robot.serial, first)
+        requeued = StatusLog.objects.get(mission=mission, to_status='queued', from_status__in=['assigned', 'to_source'])
+        self.assertIn('in manual mode', requeued.reason)
+        later = ask(h.stations, now=at(h.now))
+        h.missions.append(later.pk)
+        h.run(3)
+        self.assertNotEqual(self.assigned(h, later), first, 'no work while a person has it')
+        self.assertEqual(self.problem(h, first), 'in manual mode')
+        mode['now'] = 'AUTOMATIC'
+        h.run(3)
+        self.assertEqual(self.problem(h, first), '')
+
+    def test_a_robot_paused_at_its_button_keeps_its_mission_and_gets_no_new_work(self):
+        # ICD Draft 3, Pause button: someone beside the robot paused it, so its work waits with it.
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(3)
+        first = self.assigned(h, mission)
+        robot = h.sim.robots[first]
+        plain = robot.state
+        pause = {'button': True}
+
+        def state(now):
+            body = plain(now)
+            if pause['button']:
+                body['information'] = body['information'] + [{'infoType': 'pause', 'infoLevel': 'INFO', 'infoReferences': [
+                    {'referenceKey': 'fms', 'referenceValue': 'false'}, {'referenceKey': 'button', 'referenceValue': 'true'}]}]
+            return body
+        robot.state = state
+        h.run(3)
+        self.assertEqual(self.assigned(h, mission), first, 'not taken away from it')
+        self.assertEqual(h.dispatcher._view(Robot.objects.get(serial=first), h.live_view(), {
+            c.floor_id: c.version for c in MapCurrent.objects.select_related('version__floor__site')}, h.now).held,
+            'paused at the robot')
+        pause['button'] = False
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('closed', first))
 
     def test_maintenance_under_way_fails_the_mission(self):
         h = self.harness()
