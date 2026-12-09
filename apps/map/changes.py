@@ -158,7 +158,9 @@ class MapChanges:
         self._now = now
         by_key = {v.key: v for v in views.values()}
         touched = set()
-        with transaction.atomic():
+        # No savepoint: nothing calls this inside a transaction it could roll back to (only a test's), and one
+        # costs two round trips a second.
+        with transaction.atomic(savepoint=False):
             for key, candidate in reports:
                 view = by_key.get(key)
                 if view is None or view.version is None:

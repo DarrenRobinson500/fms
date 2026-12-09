@@ -129,6 +129,9 @@ if 'test' in sys.argv:
     # Real password hashing is slow by design and most tests create users.
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
+# Parallel workers each get their own Redis database too (fleet/testrunner.py).
+TEST_RUNNER = 'fleet.testrunner.Runner'
+
 # Redis: live robot state, and the stream fleetcore sends outbound messages on (S3).
 REDIS_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 if 'test' in sys.argv:

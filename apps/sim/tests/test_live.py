@@ -11,7 +11,7 @@ import asyncio
 import sys
 
 from django.db import connection
-from django.test import TransactionTestCase, override_settings
+from django.test import TransactionTestCase, override_settings, tag
 
 from apps.bridge import bridge
 from apps.core import clock
@@ -35,6 +35,7 @@ def refused():
         connection.close()
 
 
+@tag('serial')   # real processes, MQTT and wall-clock timing: not run in parallel (fleet/testrunner.py)
 @override_settings(VDA_INTERFACE='uagvsim', FLEET_CLOCK='shared')
 class TwentyRobotsLiveTest(RedisMixin, TransactionTestCase):
 

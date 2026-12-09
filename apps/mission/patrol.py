@@ -153,14 +153,16 @@ class Patrol:
         fleetlog.log(logger, logging.INFO, 'patrol sent', robot=view.key, mission=mission.pk, edges=len(edges),
                      oldest_h=round(oldest / 3600, 1))
 
-    def new_step(self, now):
-        self._active = self.patrolling()
+    def new_step(self, now, active=None):
+        """active: the dispatcher's missions with a robot, read this step (read here if not given)."""
+        self._active = self.patrolling() if active is None else {
+            m.robot_id: m for m in active
+            if m.kind == Mission.Kind.PATROL and m.status in (Status.ASSIGNED, Status.PATROLLING)}
         self._waiting_floors = set()
 
     def pre_empt(self, views, now):
         """After allocation: a real mission still waiting on a floor ends the patrol there."""
-        waiting = set(Mission.objects.filter(status=Status.QUEUED, cancel_requested=False)
-                      .exclude(kind=Mission.Kind.PATROL).values_list('floor_id', flat=True))
+        waiting = {m.floor_id for m in self.d.queued() if m.kind != Mission.Kind.PATROL}
         self._waiting_floors = waiting
         for robot_id, mission in list(self._active.items()):
             if mission.floor_id not in waiting:

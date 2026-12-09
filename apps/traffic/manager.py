@@ -159,6 +159,7 @@ class Traffic:
         self.narrowed = {}                  # floor id -> the dynamic layer (the dispatcher's, apps.map.changes)
         self.stranded = set()               # robot keys: the way already released to them crosses a closed edge
         self._registry_at = -math.inf
+        self.registry = None                # (now, robots, {floor id: current version}) the dispatcher read this tick
         self.stats = {'deadlocks': 0, 'resolved': 0, 'unresolved_alerts': 0, 'stuck_alerts': 0, 'nudges': 0,
                       'max_wait_s': 0.0, 'corridor_grants': 0}
         self.changed = True
@@ -266,8 +267,12 @@ class Traffic:
         if 0 <= now - self._registry_at < REGISTRY_EVERY_S:
             return
         self._registry_at = now
-        robots = list(Robot.objects.select_related('model', 'current_map_version'))
-        current = {c.floor_id: c.version for c in MapCurrent.objects.select_related('version')}
+        if self.registry is not None and self.registry[0] == now:
+            _, robots, current = self.registry   # the dispatcher's, read moments ago in the same tick
+        else:
+            robots = list(Robot.objects.select_related('model', 'current_map_version'))
+            current = {c.floor_id: c.version for c in MapCurrent.objects.select_related('version')}
+        self.registry = None
         widest = max((r.model.footprint_width_m for r in robots), default=0.6)
         passing = round(2 * widest + PASSING_CLEARANCE_M, 3)
         self.robots = {}

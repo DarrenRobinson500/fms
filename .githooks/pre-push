@@ -17,7 +17,10 @@ else
   PYTHON="python"
 fi
 $PYTHON manage.py makemigrations --check --dry-run > /dev/null || { echo "  Missing migrations: run makemigrations"; exit 1; }
-$PYTHON manage.py test --verbosity=0 --durations 25
+# In parallel, each worker with its own test database and Redis database (fleet/testrunner.py); then the
+# live tests, which start real processes and time against the wall clock, one at a time.
+$PYTHON manage.py test --verbosity=0 --durations 25 --exclude-tag serial --parallel "${FLEET_TEST_PARALLEL:-8}"
+$PYTHON manage.py test --verbosity=0 --tag serial
 echo "  Django: OK"
 echo ""
 

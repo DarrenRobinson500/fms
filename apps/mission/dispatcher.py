@@ -131,6 +131,8 @@ class Dispatcher:
         self.patrol = Patrol(self)
         self.current = {}      # floor id -> MapCurrent, for one step
         self.replan = set()    # robots whose run lost a mission: re-sent once they have stopped (runs.py)
+        self._queued = None    # this step's queued missions (queued()), read once a step
+        self._assigned = set()   # mission ids assigned this step
 
     # The step.
 
@@ -144,6 +146,7 @@ class Dispatcher:
             reports = self.reports.read()
         self.current = {c.floor_id: c for c in MapCurrent.objects.select_related('version__floor__site')}
         current = {floor: c.version for floor, c in self.current.items()}
+        self.traffic.registry = (now, list(robots.values()), current)   # traffic's step follows in the same tick
         views = {pk: self._view(robot, live, current, now) for pk, robot in robots.items()}
         self.map_changes.step(now, views, reports)
         if self.map_changes.changed:
@@ -155,9 +158,11 @@ class Dispatcher:
         out = []
         self._spaces = {}
         self._demand = {}
+        self._queued = None
+        self._assigned = set()
         self.charging.new_step()
-        self.patrol.new_step(now)
         active = list(Mission.objects.filter(status__in=WITH_ROBOT).select_related('source', 'destination', 'robot'))
+        self.patrol.new_step(now, active)
         busy = set()
         for mission in active:
             view = views.get(mission.robot_id)
@@ -502,9 +507,22 @@ class Dispatcher:
             mission.tasks.filter(sequence=start, status=Task.State.PENDING).update(status=Task.State.RUNNING,
                                                                                     started_at=at)
 
+    def queued(self):
+        """This step's queued missions not marked for cancelling, oldest first, less those assigned since. Read
+        once a step (in _cancel_queued_requests), for allocating, patrol and charging."""
+        if self._queued is None:
+            self._queued = list(Mission.objects.filter(status=Status.QUEUED, cancel_requested=False)
+                                .select_related('source', 'destination').order_by('requested_at', 'id'))
+        return [m for m in self._queued if m.pk not in self._assigned]
+
     def _cancel_queued_requests(self, now):
         """Missions the API marked for cancelling between being queued and assigned."""
-        for mission in Mission.objects.filter(status=Status.QUEUED, cancel_requested=True):
+        queued = list(Mission.objects.filter(status=Status.QUEUED).select_related('source', 'destination')
+                      .order_by('requested_at', 'id'))
+        self._queued = [m for m in queued if not m.cancel_requested]
+        for mission in queued:
+            if not mission.cancel_requested:
+                continue
             with transaction.atomic():
                 mission = Mission.objects.select_for_update().get(pk=mission.pk)
                 if mission.status == Status.QUEUED:
@@ -524,8 +542,7 @@ class Dispatcher:
         if not free:
             self.last_allocation = None
             return
-        queued = list(Mission.objects.filter(status=Status.QUEUED, cancel_requested=False)
-                      .select_related('source', 'destination').order_by('requested_at', 'id')[:200])
+        queued = self.queued()[:200]
         queued = [m for m in queued if not m.earliest_pickup or m.earliest_pickup.timestamp() <= now + EARLY_DISPATCH_S]
         in_service = sum(1 for v in views.values() if v.robot.status == Robot.Status.ACTIVE and v.version is not None)
         if not queued or not free:
@@ -622,6 +639,7 @@ class Dispatcher:
             run = sorted((m for m in run if m.status == Status.QUEUED and not m.cancel_requested), key=lambda m: order[m.pk])
             if not run:
                 return
+            self._assigned.update(m.pk for m in run)
             mission = run[0]
             order_id = f'm{mission.pk}-{int(now * 1000)}'
             free = free_compartments(view)

@@ -21,7 +21,7 @@ import unittest
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
-from django.test import TestCase
+from django.test import TransactionTestCase
 
 from apps.map.models import MapChange
 from apps.mission.models import Mission, Status, StatusLog
@@ -57,7 +57,9 @@ def rss_mb():
         return int(handle.read().split()[1]) * resource.getpagesize() / 2 ** 20
 
 
-class WeekTest(TestCase):
+class WeekTest(TransactionTestCase):
+    """Committing as it goes, as the FMS does: in one test transaction nothing a week of updates leaves behind
+    could be cleaned away (autovacuum), and the dispatcher's read of the missions under way took 40 times longer six hours in."""
 
     def run_for(self, seconds, chunk_s):
         scenarios = [load(f'week_level{level}')[0] for level in range(4)]

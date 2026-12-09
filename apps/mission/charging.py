@@ -146,7 +146,7 @@ class Charging:
         reserved = {m.destination_id for m in sessions.values()}
         self._battery_alerts(views, sessions, now)
         in_service = sum(1 for v in views.values() if not v.problem and v.version is not None)
-        demand = Mission.objects.filter(status=Status.QUEUED, cancel_requested=False).exists()
+        demand = bool(self.d.queued())
         limit = max(1, math.floor(peak_fraction() * in_service)) if demand else math.inf
         candidates = []
         for view in views.values():

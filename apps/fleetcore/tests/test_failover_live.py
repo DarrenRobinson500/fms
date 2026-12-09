@@ -27,7 +27,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import connection
-from django.test import TransactionTestCase, override_settings
+from django.test import TransactionTestCase, override_settings, tag
 
 from apps.bridge import bridge
 from apps.fleetcore import service
@@ -98,6 +98,7 @@ class Watch:
             self.nodes_while_lost[serial] = max(self.nodes_while_lost.get(serial, 0), reached)
 
 
+@tag('serial')   # real processes, MQTT and wall-clock timing: not run in parallel (fleet/testrunner.py)
 @override_settings(VDA_INTERFACE=INTERFACE, FLEET_CLOCK='wall')
 class FailoverLiveTest(RedisMixin, TransactionTestCase):
 
