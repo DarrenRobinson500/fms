@@ -1,0 +1,26 @@
+[
+  {
+    "markdown": "# Board reporting\n\nThe **Board** meets *four* times a\nyear, and ~~never~~ `always` keeps _minutes_.\n",
+    "text": "Board reporting\nThe Board meets four times a year, and never always keeps minutes."
+  },
+  {
+    "markdown": "## Steps\n\n1. The CRO [drafts](https://example.com/a) the report.\n2. The BRC reviews it.\n   - Sub point one\n   - Sub point two\n\n- Bullet after\n",
+    "text": "Steps\nThe CRO drafts the report.\nThe BRC reviews it.\nSub point one\nSub point two\nBullet after"
+  },
+  {
+    "markdown": "| Risk | Rating | Owner |\n|---|:---:|---|\n| Lapse | {bg:red} High | CRO |\n| Claims \\| expenses | {bg:green} Low | COO |\n",
+    "text": "Risk\nRating\nOwner\nLapse\nHigh\nCRO\nClaims | expenses\nLow\nCOO"
+  },
+  {
+    "markdown": "Escapes: 1\\. not a list, \\*not bold\\*, snake_case_name, AT&amp;T, a <br> tag and <spreadsheet> kept.\n",
+    "text": "Escapes: 1. not a list, *not bold*, snake_case_name, AT&T, a <br> tag and <spreadsheet> kept."
+  },
+  {
+    "markdown": "First line with a hard break  \nsecond line.\n\n> A quoted\n> passage.\n\n---\n\nAfter the rule.\n",
+    "text": "First line with a hard break￼second line.\nA quoted passage.\nAfter the rule."
+  },
+  {
+    "markdown": "### Heading three\n\nParagraph one.\n\n\n\nParagraph two after blank lines.\n\n* star bullet\n+ plus bullet\n",
+    "text": "Heading three\nParagraph one.\nParagraph two after blank lines.\nstar bullet\nplus bullet"
+  }
+]

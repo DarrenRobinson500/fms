@@ -4,7 +4,8 @@ open, and every count keeps to their scope (apps.site.scope).
 
 - `works_on`: the person's scope in words ("Everywhere", or sites and site / floor names).
 - `counts`: operator (robots online, open alerts, robots stopped), site (map changes waiting for a person),
-  people (active people), robots (real and simulated: for everyone).
+  people (active people), docs (documents, and how many have a published version), robots (real and simulated:
+  for everyone).
 - `processes`: whether each part of the fleet engine is up, from what each last wrote to Redis: web (this
   answer), fleetcore (its tick), vdabridge and the broker (the bridge's mark, apps.bridge.bridge), workers
   (each Celery worker's mark, fleet.celery). Each is {state: running|halted|down|unknown, detail}."""
@@ -96,6 +97,10 @@ def counts(user, apps):
             MapChange.objects.filter(status=MapChange.Status.PROPOSED), user).count()}
     if 'people' in apps:
         out['people'] = {'active': User.objects.filter(is_active=True).count()}
+    if 'docs' in apps:
+        from apps.docs.models import Document, Version
+        out['docs'] = {'documents': Document.objects.count(),
+                       'published': Version.objects.filter(status=Version.Status.PUBLISHED).count()}
     return out
 
 

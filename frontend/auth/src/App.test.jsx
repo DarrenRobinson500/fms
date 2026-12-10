@@ -103,24 +103,29 @@ describe('overview', () => {
   it('shows who is signed in, where they work, and opens only their apps', async () => {
     serve(async () => ({ ok: false, json: async () => ({}) }))
     render(<App />)
-    expect((await screen.findByTestId('works-on')).textContent).toBe('North (all floors)')
+    await screen.findByText('● Halted')
+    expect(screen.queryByText(/Works on/)).toBeNull()
     expect(screen.getByText(/Signed in as Olive · Fleet operator/)).toBeTruthy()
     const operator = screen.getByRole('link', { name: 'Open Operator' })
     expect(operator.getAttribute('href')).toContain('/operator/')
     expect(operator.textContent).toContain('4 online · 1 open alert · 2 stopped')
-    // Built but not theirs: no link, and said so. Planned: its date.
+    // Built but not theirs: drawn as built, with no link and nothing said about functions.
     expect(screen.queryByRole('link', { name: 'Open People' })).toBeNull()
-    expect(screen.getByTestId('card-People').textContent).toContain('Not in your functions')
-    expect(screen.getByTestId('card-Reports').textContent).toContain('Jun 27 (S10)')
+    expect(screen.getByTestId('card-People').textContent).not.toMatch(/not in your functions/i)
+    expect(screen.getByTestId('card-People').className).toContain('bg-primary')
   })
 
   it('shows whether each part of the fleet engine is up, and what is wrong', async () => {
     serve(async () => ({ ok: false, json: async () => ({}) }))
     render(<App />)
-    await screen.findByTestId('works-on')
+    await screen.findByText('● Halted')
     await waitFor(() => expect(screen.getByTestId('card-fleetcore').textContent).toContain('● Halted'))
     expect(screen.getByTestId('card-vdabridge').textContent).toContain('● Running')
-    expect(screen.getByTestId('card-Robots').textContent).toContain('3 real · 2 simulated')
+    expect(screen.queryByTestId('card-Robots')).toBeNull()
+    // The broker runs on the fleet server, in the engine, and the frame says so.
+    expect(screen.getByTestId('card-MQTT broker').textContent).toContain('● Running')
+    expect(screen.getByText('FLEET SERVER · ON SITE')).toBeTruthy()
+    expect(screen.getByText('FLEET ENGINE · RUNS IN THE BACKGROUND')).toBeTruthy()
     const problems = screen.getByTestId('process-problems').textContent
     expect(problems).toContain('fleetcore: halted, No new work is being released')
     expect(problems).toContain('workers: down, No worker running')
@@ -129,12 +134,69 @@ describe('overview', () => {
   it('draws the flow and a key, with no switch to hide it', async () => {
     serve(async () => ({ ok: false, json: async () => ({}) }))
     render(<App />)
-    await screen.findByTestId('works-on')
+    await screen.findByText('● Halted')
     expect(screen.getByText('requests, commands')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /flow/i })).toBeNull()
-    for (const key of ['You can open it', 'Built, not in your functions', 'Planned', 'Runs on its own']) {
+    expect(screen.queryByText('Built, not in your functions')).toBeNull()
+    expect(screen.queryByText('Runs on its own')).toBeNull()
+    expect(screen.getByTestId('card-fleetcore').className).toContain('bg-primary')
+    for (const key of ['Built', 'Planned']) {
       expect(screen.getByText(key)).toBeTruthy()
     }
+  })
+
+  it('shows the ICD between the FMS and the robots, and the robot software under it', async () => {
+    serve(async () => ({ ok: false, json: async () => ({}) }))
+    render(<App />)
+    await screen.findByText('● Halted')
+    // Without Documents in their functions, the ICD is shown the same but is not a link.
+    expect(screen.queryByRole('link', { name: 'Open Interface Control Document (ICD)' })).toBeNull()
+    expect(screen.getByTestId('card-Interface Control Document (ICD)').textContent).not.toMatch(/not in your functions/i)
+    // The layers show when they start, not who builds them.
+    expect(screen.getByTestId('card-Autonomy · ROS 2 and Nav2').textContent).toContain('From Feb 2027')
+    expect(screen.getByTestId('card-VDA 5050 adapter').textContent).not.toContain('Claude Code')
+    expect(screen.queryByText('Planned, no owner yet')).toBeNull()
+    expect(screen.getByTestId('card-Robot simulation · Gazebo').textContent).toContain('desktop PC')
+  })
+
+  it('says what each box is when the pointer is over it', async () => {
+    serve(async () => ({ ok: false, json: async () => ({}) }))
+    render(<App />)
+    await screen.findByText('● Halted')
+    const boxes = document.querySelectorAll('[data-testid^="card-"]')
+    expect(boxes.length).toBe(20)
+    for (const box of boxes) {
+      fireEvent.mouseOver(box)
+      expect(screen.getByRole('tooltip').textContent, box.dataset.testid).toBe(box.dataset.hint)
+    }
+    fireEvent.mouseOver(screen.getByTestId('card-MQTT broker'))
+    expect(screen.getByRole('tooltip').textContent).toContain('post office')
+    fireEvent.mouseOver(screen.getByTestId('card-vdabridge'))
+    expect(screen.getByRole('tooltip').textContent).toContain('Translates between the robots and the FMS')
+    // Off the boxes, it goes.
+    fireEvent.mouseOver(screen.getByTestId('fleet-server'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('opens the ICD and the robot computer specification in Documents for those who may', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ ...OVERVIEW, apps: ['operator', 'docs'] }) })
+    render(<App />)
+    const icd = await screen.findByRole('link', { name: 'Open Interface Control Document (ICD)' })
+    expect(icd.getAttribute('href')).toContain('/docs/ref/DOC-0002')
+    expect(screen.getByRole('link', { name: 'AMR Onboard Compute Specification' }).getAttribute('href')).toContain('/docs/ref/DOC-0003')
+    expect(screen.queryByTestId('card-Robot computer')).toBeNull()
+    expect(screen.queryByTestId('card-Robot software plan')).toBeNull()
+  })
+
+  it('splits Site setup from Site testing, which opens at the simulator', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200,
+      json: async () => ({ ...OVERVIEW, apps: ['site'], counts: { ...OVERVIEW.counts, site: { map_changes_to_review: 2 } } }) })
+    render(<App />)
+    const setup = await screen.findByRole('link', { name: 'Open Site setup' })
+    expect(setup.textContent).toContain('2 map changes to review')
+    const testing = screen.getByRole('link', { name: 'Open Site testing' })
+    expect(testing.getAttribute('href')).toContain('/site/simulator')
+    expect(testing.textContent).not.toContain('map change')
   })
 
   it('signs out back to the sign-in form', async () => {

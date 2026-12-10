@@ -130,7 +130,7 @@ class FunctionsTest(ApiMixin, APITestCase):
         self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'description': 'Ward staff'}).status_code, 200)
         self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'capabilities': ['site.sites']}).status_code, 403)
         # Sending the grants unchanged (as a form does) is not a change.
-        self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'app_access': ['operator'],
+        self.assertEqual(self.patch(f'/api/core/functions/{pk}/', {'app_access': ['operator', 'docs'],
                                                                    'capabilities': ['operator.missions'],
                                                                    'name': 'Requester'}).status_code, 200)
 
@@ -145,7 +145,7 @@ class FunctionsTest(ApiMixin, APITestCase):
         self.as_user(self.manager_token)
         data = self.client.get('/api/core/registry/').data
         self.assertIn('site.sites', [c['key'] for c in data['capabilities']])
-        self.assertEqual([a['key'] for a in data['apps']], ['operator', 'site', 'people'])
+        self.assertEqual([a['key'] for a in data['apps']], ['operator', 'site', 'people', 'docs'])
 
 
 class SeedTest(APITestCase):

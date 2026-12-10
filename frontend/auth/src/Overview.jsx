@@ -2,69 +2,122 @@ import { useEffect, useState } from 'react'
 import { APPS, clearAuth, request, withHandoff } from '../../shared/auth'
 
 // The home page after sign-in, as blue's system map: the whole FMS in one picture. Apps the person may open
-// are dark links; apps built but not in their functions are grey; planned ones are dashed with their date.
-// Below them, the fleet engine (server processes, each with whether it is up) and what lies outside the FMS,
-// with the main flow drawn between them. Figures come from /api/fleet/overview/, kept to the person's scope,
-// and refresh every OVERVIEW_REFRESH_MS. Coordinates are the design's, in one SVG that scales to the window.
+// are dark links; built apps they may not open look the same but are not links; planned ones are dashed.
+// Below them, the fleet engine (server processes, each with whether it is up), all three in one frame: the
+// fleet server, which serves the apps to the browser and runs the engine. Then what lies outside the FMS,
+// with the main flow drawn between them. The Interface Control Document (ICD) sits on the line between the
+// FMS and the robots, and under it the robot software, layer by layer, with who owns each and when (from the
+// Robot software plan). The ICD and the robot computer's specification open in Documents. Figures come from
+// /api/fleet/overview/, kept to the person's scope, and refresh every OVERVIEW_REFRESH_MS. Coordinates are
+// the design's, in one SVG that scales to the window.
 
 export const OVERVIEW_REFRESH_MS = 10000
 const WIDTH = 1152
-const HEIGHT = 920
+// Everything below is drawn FRAME_TOP lower, under the fleet server frame's label; the frame holds the first
+// three bands, which are inset (INSET) inside it.
+const FRAME_TOP = 48
+const FRAME_BOTTOM = 672
+const INSET = 16
+const HEIGHT = 1304 + FRAME_TOP
 const ACCENT = '#0f766e'
+// The width of the summary shown when the pointer is over a box, in screen pixels.
+const HINT_WIDTH = 280
 
 const BANDS = [
-  { label: 'Run the fleet', y: 0, h: 184, fill: '#f1f5f9' },
-  { label: 'Set up and review', y: 208, h: 184, fill: '#f1f5f9' },
-  { label: 'Fleet engine · on the fleet server', y: 488, h: 168, stroke: '#cbd5e1' },
+  { label: 'Run the fleet', y: 208, h: 184, fill: '#f1f5f9', inset: true },
+  { label: 'Set up', y: 0, h: 184, fill: '#f1f5f9', inset: true },
+  { label: 'Fleet engine · runs in the background', y: 488, h: 168, stroke: '#cbd5e1', inset: true },
   { label: 'Outside the FMS', y: 752, h: 168, stroke: '#cbd5e1', dashed: true },
+  { label: 'Planned AMR', y: 1096, h: 208, stroke: '#cbd5e1', dashed: true },
+]
+
+// Documents the picture links to, by reference (a reference keeps working when a document is renamed).
+const ICD_REF = 'DOC-0002'
+const COMPUTE_SPEC_REF = 'DOC-0003'
+
+const ICD_CARD = {
+  ref: ICD_REF, title: 'Interface Control Document (ICD)', x: 48, y: 952, w: 1056, h: 96,
+  hint: 'The agreement between the robots and the FMS: every VDA 5050 message, its timing and what each side does. Both sides are built and tested against it.',
+  desc: 'VDA 5050 2.1 over MQTT: every message, timing and behaviour between the robots and the FMS',
+  status: 'The contract both sides build and test against · version 1 frozen January 2027',
+}
+
+// The robot's software from the top (the FMS's side) down to the hardware, then what it runs on. Dates are
+// the Robot software plan's.
+const ROBOT_CARDS = [
+  { title: 'VDA 5050 adapter', hint: "The robot's side of the ICD. It turns FMS orders into Nav2 goals and actions, reports the robot's state twice a second, and stops the robot if the FMS heartbeat stops.", desc: 'Orders to Nav2 goals, state at 2 Hz, heartbeat stop', status: 'From Dec 2026', x: 876, y: 1144 },
+  { title: 'Autonomy · ROS 2 and Nav2', hint: 'How the robot gets around on its own: it knows where it is on the map, plans a path, avoids obstacles and docks to charge. Built on ROS 2 and Nav2.', desc: 'Localisation, paths, obstacles, docking', status: 'From Feb 2027', x: 600, y: 1144 },
+  { title: 'Firmware · STM32H7', hint: "The small program on the robot's microcontroller: drives the motors, measures wheel travel, reads the IMU and battery, and stops the robot if the main computer goes quiet for 200 ms.", desc: 'Drives, odometry, IMU, battery, 200 ms watchdog', status: 'From Feb 2027', x: 324, y: 1144 },
+  { title: 'Safety · hardwired', hint: 'Safety done in wiring, not software: E-stops, bumpers, a speed cap and the UV-C lamp cut-off act directly, whatever the software does.', desc: 'E-stops, bumpers, speed cap, UV-C lamp cut-off', status: 'Apr 2027', x: 48, y: 1144 },
+]
+// Under the layers, a plain link to the AMR Onboard Compute Specification.
+const COMPUTER_LINK = { ref: COMPUTE_SPEC_REF, lead: 'Robot computer:', text: 'AMR Onboard Compute Specification', x: 48, y: 1256 }
+
+// Between the robot's layers: planned, so drawn dashed. [x1, y1, x2, y2, what it carries].
+const ROBOT_FLOWS = [
+  [875, 1176, 829, 1176, 'From the VDA 5050 adapter to Nav2: goals and actions'],
+  [829, 1208, 875, 1208, 'From Nav2 to the VDA 5050 adapter: progress and position'],
+  [599, 1176, 553, 1176, 'From Nav2 to the firmware: velocity commands'],
+  [553, 1208, 599, 1208, 'From the firmware to Nav2: odometry, IMU and battery'],
+  [277, 1192, 323, 1192, 'From the safety chain to the firmware: its state, mirrored'],
 ]
 
 const APP_CARDS = [
-  { app: 'operator', title: 'Operator', desc: 'Live map, missions, robots, alerts', x: 48, y: 48 },
-  { title: 'Infection control', desc: 'UV cleaning plans and dose records', planned: 'Later release', x: 416, y: 48 },
-  { title: 'Maintenance', desc: 'Robot health, faults and service history', planned: 'Later release', x: 784, y: 48 },
-  { app: 'site', title: 'Site setup', desc: 'Sites, floors, stations, maps, robots, simulator', x: 48, y: 256 },
-  { app: 'people', title: 'People', desc: 'Users, functions, where they work, audit log', x: 416, y: 256 },
-  { title: 'Reports', desc: 'Daily KPIs by floor, Snowflake export', planned: 'Jun 27 (S10)', x: 784, y: 256 },
+  { app: 'operator', title: 'Operator', hint: "Where the fleet is run day to day: the live map of every robot, sending and cancelling missions, stopping robots, and the alerts that need someone's attention.", desc: 'Live map, missions, robots, alerts', x: 48, y: 256 },
+  { title: 'Infection control', hint: 'Planned: plan UV-C cleaning of rooms by the UV Sentinel robots, and keep a record of the dose each room received, for infection-control audits.', desc: 'UV cleaning plans and dose records', planned: 'Later release', x: 416, y: 256 },
+  { title: 'Maintenance', hint: "Planned: each robot's health, battery wear and faults over time, with its service history, so problems are fixed before they stop a robot.", desc: 'Robot health, faults and service history', planned: 'Later release', x: 784, y: 256 },
+  // Four to a row here, so narrower. Site testing is a part of the Site setup app (`path` within it).
+  { app: 'site', title: 'Site setup', hint: 'Describes each site for the FMS: its floors, maps, stations, charging docks and which robots work there. Map changes the robots notice come here for review.', desc: 'Sites, floors, stations, maps, robots', x: 48, y: 48, w: 240 },
+  { app: 'site', path: 'simulator', hint: "Tries the fleet out without real robots: virtual robots on the site's real maps run scenarios, and the results are kept as reports.", title: 'Site testing', desc: 'Simulator, scenarios, reports', x: 320, y: 48, w: 240 },
+  { app: 'people', title: 'People', hint: 'Who can sign in, the functions that decide what each person may open and do, the sites they work at, and the audit log of every change.', desc: 'Users, functions, where they work, audit log', x: 592, y: 48, w: 240 },
+  { app: 'docs', title: 'Documents', hint: "The FMS's document library: write and edit documents, publish versions, compare them, and comment. Links by reference keep working after a rename.", desc: 'Procedures and instructions, versions, comments', x: 864, y: 48, w: 240 },
 ]
 
+// The engine's five processes share one row, so narrower (w); the broker runs on the fleet server too.
 const SERVICE_CARDS = [
-  { process: 'workers', title: 'Workers', desc: 'Map changes, KPIs (Celery)', x: 48, y: 536 },
-  { process: 'web', title: 'Web and API', desc: 'REST, live feed, these pages', x: 324, y: 536 },
-  { process: 'fleetcore', title: 'fleetcore', desc: 'Dispatch, traffic, watchdog', x: 600, y: 536 },
-  { process: 'vdabridge', title: 'vdabridge', desc: 'VDA 5050 to and from robots', x: 876, y: 536 },
-  { title: 'Snowflake', desc: 'Analytics export', planned: 'Jun 27 (S10)', x: 48, y: 800 },
-  { title: 'Building systems', desc: 'Lifts, doors, fire alarm', planned: 'Later release', x: 324, y: 800 },
-  { robots: true, title: 'Robots', desc: 'Real and simulated, one interface', x: 600, y: 800 },
-  { process: 'broker', title: 'MQTT broker', desc: 'Mosquitto, a certificate per robot', x: 876, y: 800 },
+  { process: 'workers', title: 'Workers', hint: "Background jobs (Celery) that should not hold anything else up: checking and applying map changes, and working out the fleet's KPIs.", desc: 'Map changes, KPIs (Celery)', x: 48, y: 536, w: 192 },
+  { process: 'web', title: 'Web and API', hint: "The fleet server's front door. It serves these pages and the REST API they use, and streams live robot positions and alerts to the browser. Commands from people go through here to fleetcore.", desc: 'REST, live feed, these pages', x: 264, y: 536, w: 192 },
+  { process: 'fleetcore', title: 'fleetcore', hint: "The brain of the fleet. It decides which robot does each mission, plans routes and keeps robots out of each other's way, and stops any robot that goes quiet. It sends its orders through vdabridge.", desc: 'Dispatch, traffic, watchdog', x: 480, y: 536, w: 192 },
+  { process: 'vdabridge', title: 'vdabridge', hint: "Translates between the robots and the FMS. Incoming, it checks each VDA 5050 message, drops bad ones and unknown robots, and updates live state and history. Outgoing, it checks fleetcore's orders and publishes them, dropping any over 2 s old rather than send them late.", desc: 'VDA 5050 to and from robots', x: 696, y: 536, w: 192 },
+  { process: 'broker', title: 'MQTT broker', hint: 'A message post office (Mosquitto). Programs never talk directly: robots publish their state to topics and vdabridge subscribes; vdabridge publishes orders and each robot subscribes to its own. It copes with patchy Wi-Fi, says when a robot drops out, and a certificate per robot proves which is which.', desc: 'Mosquitto, a certificate per robot', x: 912, y: 536, w: 192 },
+  { title: 'Snowflake', hint: "Planned: each night the workers send the fleet's KPIs to Snowflake, the analytics database, for reports outside the FMS.", desc: 'Analytics export', planned: 'Jun 27 (S10)', x: 48, y: 800 },
+  { title: 'Building systems', hint: 'Planned: the FMS talks to lifts, automatic doors and the fire alarm, so robots can change floors, pass doors and clear the way in an alarm.', desc: 'Lifts, doors, fire alarm', planned: 'Later release', x: 324, y: 800 },
+  // Not on the robot: our robot's software driving a simulated one, on a desktop PC, against this FMS.
+  { title: 'Robot simulation · Gazebo', hint: "Planned: our robot's real software driving a simulated robot in Gazebo on a desktop PC, against this FMS, so it is tested before the first robot is built.", desc: "Our robot's own software, on a desktop PC", planned: 'Feb–Mar 2027', x: 600, y: 800 },
 ]
 
 // [x1, y1, x2, y2, what it carries]: the tip is at (x2, y2).
 const FLOWS = [
-  [400, 392, 400, 535, 'From the apps to Web and API: requests and commands'],
-  [476, 536, 476, 393, 'From Web and API to the apps: live map and alerts'],
-  [552, 568, 599, 568, 'From Web and API to fleetcore: missions and stops'],
-  [600, 600, 553, 600, 'From fleetcore to Web and API: live state'],
-  [828, 568, 875, 568, 'From fleetcore to vdabridge: order segments'],
-  [876, 600, 829, 600, 'From vdabridge to fleetcore: robot state'],
-  [952, 632, 952, 799, 'From vdabridge to the MQTT broker: VDA 5050 orders'],
-  [1028, 800, 1028, 633, 'From the MQTT broker to vdabridge: robot state'],
-  [876, 832, 829, 832, 'From the MQTT broker to Robots: orders'],
-  [828, 864, 875, 864, 'From Robots to the MQTT broker: state'],
+  [320, 392, 320, 535, 'From the apps to Web and API: requests and commands'],
+  [400, 536, 400, 393, 'From Web and API to the apps: live map and alerts'],
+  [456, 568, 479, 568, 'From Web and API to fleetcore: missions and stops'],
+  [480, 600, 457, 600, 'From fleetcore to Web and API: live state'],
+  [672, 568, 695, 568, 'From fleetcore to vdabridge: order segments'],
+  [696, 600, 673, 600, 'From vdabridge to fleetcore: robot state'],
+  [888, 568, 911, 568, 'From vdabridge to the MQTT broker: VDA 5050 orders'],
+  [912, 600, 889, 600, 'From the MQTT broker to vdabridge: robot state'],
+]
+// Between the broker and the robots, through the ICD card: drawn after it, so on top.
+const ICD_FLOWS = [
+  [960, 632, 960, 1143, 'From the MQTT broker to each robot, as the ICD sets out: orders and instant actions'],
+  [1040, 1144, 1040, 633, 'From each robot to the MQTT broker, as the ICD sets out: state and map changes'],
+]
+const ICD_LABELS = [
+  { x: 968, y: 1004, text: 'orders' },
+  { x: 1052, y: 1004, text: 'state' },
 ]
 const FLOW_LABELS = [
-  { x: 388, y: 460, anchor: 'end', text: 'requests, commands' },
-  { x: 488, y: 460, text: 'live map, alerts' },
-  { x: 940, y: 720, anchor: 'end', text: 'orders' },
-  { x: 1040, y: 720, text: 'state' },
-  { x: 174, y: 720, text: 'nightly KPIs', muted: true },
+  { x: 308, y: 460, anchor: 'end', text: 'requests, commands' },
+  { x: 412, y: 460, text: 'live map, alerts' },
+  { x: 156, y: 720, text: 'nightly KPIs', muted: true },
 ]
 
+// Light tones: the engine's cards are dark, as everything built is.
 const PROCESS_TONE = {
-  running: { colour: ACCENT, label: 'Running' },
-  halted: { colour: '#b45309', label: 'Halted' },
-  down: { colour: '#b91c1c', label: 'Down' },
-  unknown: { colour: '#64748b', label: 'Unknown' },
+  running: { colour: '#5eead4', label: 'Running' },
+  halted: { colour: '#fcd34d', label: 'Halted' },
+  down: { colour: '#fca5a5', label: 'Down' },
+  unknown: { colour: '#cbd5e1', label: 'Unknown' },
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -82,19 +135,21 @@ function appStatus(app, counts) {
     return n ? `${plural(n, 'map change')} to review` : 'No map changes to review'
   }
   if (app === 'people' && counts.people) return plural(counts.people.active, 'person', 'people')
+  if (app === 'docs' && counts.docs) return `${plural(counts.docs.documents, 'document')} · ${counts.docs.published} published`
   return ''
 }
 
-function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label }) {
+// `hint` is what the box is: Overview shows it under the box while the pointer is over it or it has focus.
+function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label, hint }) {
   const styles = {
     open: 'bg-primary text-white hover:brightness-125',
-    locked: 'bg-slate-300 text-slate-700',
     planned: 'bg-white text-slate-600 border-[1.5px] border-dashed border-slate-400',
-    service: 'bg-white text-slate-600 border border-slate-400',
+    service: 'bg-primary text-white',
+    doc: 'bg-white text-slate-600 border-2 border-primary hover:bg-slate-50',
   }
   const body = (
     <>
-      <span className={`block font-semibold ${w > 300 ? 'text-[17px] leading-6' : 'text-[15px] leading-5'} ${kind === 'open' ? '' : 'text-slate-800'}`}>{title}</span>
+      <span className={`block font-semibold ${w > 300 ? 'text-[17px] leading-6' : 'text-[15px] leading-5'} ${kind === 'open' || kind === 'service' ? '' : 'text-slate-800'}`}>{title}</span>
       <span className="block">{desc}</span>
       {status && <span className="block" style={statusColour ? { color: statusColour } : undefined}>{status}</span>}
     </>
@@ -103,8 +158,8 @@ function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label
   return (
     <foreignObject x={x} y={y} width={w} height={h}>
       {href
-        ? <a href={href} aria-label={label} className={cls} data-testid={`card-${title}`}>{body}</a>
-        : <div className={cls} data-testid={`card-${title}`}>{body}</div>}
+        ? <a href={href} aria-label={label} data-hint={hint} aria-description={hint} className={cls} data-testid={`card-${title}`}>{body}</a>
+        : <div data-hint={hint} aria-description={hint} className={cls} data-testid={`card-${title}`}>{body}</div>}
     </foreignObject>
   )
 }
@@ -126,10 +181,9 @@ function Legend() {
   const swatch = 'inline-block w-6 h-4 rounded box-border'
   return (
     <ul className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-muted list-none p-0 m-0">
-      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} bg-primary`} />You can open it</li>
-      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} bg-slate-300`} />Built, not in your functions</li>
+      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} bg-primary`} />Built</li>
       <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border-[1.5px] border-dashed border-slate-400`} />Planned</li>
-      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border border-slate-400`} />Runs on its own</li>
+      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border-2 border-primary`} />A document</li>
     </ul>
   )
 }
@@ -137,6 +191,7 @@ function Legend() {
 export default function Overview({ user, onSignedOut }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [hint, setHint] = useState(null)       // { box, text, left, top }: the summary showing, if any
   useEffect(() => {
     let live = true
     const load = async () => {
@@ -165,6 +220,27 @@ export default function Overview({ user, onSignedOut }) {
   const counts = data?.counts || {}
   const processes = data?.processes || {}
   const functions = (user?.functions || []).map(f => f.name).join(', ')
+  // A document card opens it in Documents for those who may; for others it says so and is not a link.
+  const docHref = ref => apps.includes('docs') ? withHandoff(`${APPS.find(a => a.key === 'docs').href}ref/${ref}`) : null
+  const docCard = c => {
+    const href = docHref(c.ref)
+    return (
+      <Card key={c.title} x={c.x} y={c.y} w={c.w} h={c.h} href={href} kind="doc" title={c.title}
+        desc={c.desc} status={c.status}
+        label={href ? `Open ${c.title}` : undefined} hint={c.hint} />
+    )
+  }
+
+  // The box under the pointer (or focused) shows its summary just below it, kept inside the picture's width.
+  function showHint(e) {
+    const box = e.target.closest?.('[data-hint]')
+    if (!box) { setHint(null); return }
+    if (hint?.box === box) return
+    const wrap = e.currentTarget.getBoundingClientRect()
+    const r = box.getBoundingClientRect()
+    const left = Math.max(0, Math.min(r.left - wrap.left + r.width / 2 - HINT_WIDTH / 2, wrap.width - HINT_WIDTH))
+    setHint({ box, text: box.dataset.hint, left, top: r.bottom - wrap.top + 8 })
+  }
 
   return (
     <div className="min-h-screen bg-white px-6 py-10 sm:px-16 text-slate-800">
@@ -174,14 +250,15 @@ export default function Overview({ user, onSignedOut }) {
             <h1 className="m-0 text-[32px] leading-10 font-bold text-primary">Fleet</h1>
           </div>
           <div className="text-sm leading-[22px] text-slate-700 sm:text-right">
-            <div>Signed in as {user?.display_name || user?.email}{functions && ` · ${functions}`}</div>
             <div>
-              Works on: <span data-testid="works-on">{data?.works_on || '…'}</span> ·{' '}
+              Signed in as {user?.display_name || user?.email}{functions && ` · ${functions}`} ·{' '}
               <button onClick={signOut} className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-sm">Sign out</button>
             </div>
           </div>
         </header>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        <div className="relative" onMouseOver={showHint} onFocus={showHint} onMouseLeave={() => setHint(null)}
+          onBlur={() => setHint(null)}>
         <svg role="group" aria-label="The fleet management system" viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           className="w-full h-auto block font-[inherit]">
           <defs>
@@ -192,50 +269,80 @@ export default function Overview({ user, onSignedOut }) {
               <path d="M0 0 L4 2 L0 4 Z" fill="#64748b" />
             </marker>
           </defs>
+          <rect x="1" y="1" width={WIDTH - 2} height={FRAME_TOP + FRAME_BOTTOM} rx="20" fill="none"
+            stroke={ACCENT} strokeWidth="1.5" data-testid="fleet-server" />
+          <text x="24" y="30" fontSize="13" fontWeight="700" letterSpacing="0.78" fill={ACCENT}>
+            FLEET SERVER · ON SITE
+          </text>
+          <g transform={`translate(0 ${FRAME_TOP})`}>
           {BANDS.map(b => (
             <g key={b.label}>
-              <rect x="0" y={b.y} width={WIDTH} height={b.h} rx="16" fill={b.fill || '#ffffff'}
-                stroke={b.stroke || 'none'} strokeDasharray={b.dashed ? '4 4' : undefined} />
-              <text x="24" y={b.y + 24} fontSize="12" fontWeight="600" letterSpacing="0.72" fill="#475569">
+              <rect x={b.inset ? INSET : 0} y={b.y} width={b.inset ? WIDTH - 2 * INSET : WIDTH} height={b.h} rx="16"
+                fill={b.fill || '#ffffff'} stroke={b.stroke || 'none'} strokeDasharray={b.dashed ? '4 4' : undefined} />
+              <text x={(b.inset ? INSET : 0) + 24} y={b.y + 24} fontSize="12" fontWeight="600" letterSpacing="0.72" fill="#475569">
                 {b.label.toUpperCase()}
               </text>
             </g>
           ))}
           {FLOWS.map(([x1, y1, x2, y2, label]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} label={label} />)}
-          <Arrow x1={162} y1={632} x2={162} y2={799} dashed label="From Workers to Snowflake: nightly KPIs (planned)" />
+          <Arrow x1={144} y1={632} x2={144} y2={799} dashed label="From Workers to Snowflake: nightly KPIs (planned)" />
+          {ROBOT_FLOWS.map(([x1, y1, x2, y2, label]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} dashed label={label} />)}
           {FLOW_LABELS.map(l => (
-            <text key={l.text} x={l.x} y={l.y} fontSize="13" textAnchor={l.anchor || 'start'}
+            <text key={`${l.text}-${l.y}`} x={l.x} y={l.y} fontSize="13" textAnchor={l.anchor || 'start'}
               fill={l.muted ? '#475569' : '#115e59'}>{l.text}</text>
           ))}
           {APP_CARDS.map(c => {
-            const href = c.app && apps.includes(c.app) ? withHandoff(APPS.find(a => a.key === c.app).href) : null
-            const kind = c.planned ? 'planned' : href ? 'open' : 'locked'
-            const status = c.planned || (href ? appStatus(c.app, counts) : 'Not in your functions')
+            const href = c.app && apps.includes(c.app)
+              ? withHandoff(APPS.find(a => a.key === c.app).href + (c.path || '')) : null
+            const kind = c.planned ? 'planned' : 'open'
+            const status = c.planned || (href && !c.path ? appStatus(c.app, counts) : '')
             return (
-              <Card key={c.title} x={c.x} y={c.y} w={320} h={112} href={href} kind={kind} title={c.title} desc={c.desc}
+              <Card key={c.title} x={c.x} y={c.y} w={c.w || 320} h={112} href={href} kind={kind} title={c.title} desc={c.desc}
                 status={status} statusColour={kind === 'open' ? '#99f6e4' : undefined}
-                label={href ? `Open ${c.title}` : undefined} />
+                label={href ? `Open ${c.title}` : undefined} hint={c.hint} />
             )
           })}
           {SERVICE_CARDS.map(c => {
             let status = c.planned
             let colour
-            if (c.robots) {
-              const r = counts.robots
-              status = r ? `${r.real} real · ${r.simulated} simulated` : '…'
-            } else if (c.process) {
+            if (c.process) {
               const p = processes[c.process]
               const tone = PROCESS_TONE[p?.state] || PROCESS_TONE.unknown
-              status = p ? `● ${c.process === 'fleetcore' && p.state === 'running' ? 'Active' : tone.label}`
+              status = p ? `● ${tone.label}`
                 + (p.detail && p.state === 'running' ? ` · ${p.detail}` : '') : '…'
               colour = p ? tone.colour : undefined
             }
             return (
-              <Card key={c.title} x={c.x} y={c.y} w={228} h={96} kind={c.planned ? 'planned' : 'service'} title={c.title}
-                desc={c.desc} status={status} statusColour={colour} />
+              <Card key={c.title} x={c.x} y={c.y} w={c.w || 228} h={96} kind={c.planned ? 'planned' : 'service'} title={c.title}
+                desc={c.desc} status={status} statusColour={colour} hint={c.hint} />
             )
           })}
+          {docCard(ICD_CARD)}
+          {ICD_FLOWS.map(([x1, y1, x2, y2, label]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} label={label} />)}
+          {ICD_LABELS.map(l => (
+            <text key={l.text} x={l.x} y={l.y} fontSize="13" textAnchor={l.anchor || 'start'} fill="#115e59">{l.text}</text>
+          ))}
+          {ROBOT_CARDS.map(c => (
+            <Card key={c.title} x={c.x} y={c.y} w={228} h={96} kind="planned" title={c.title}
+              desc={c.desc} status={c.status} hint={c.hint} />
+          ))}
+          <foreignObject x={COMPUTER_LINK.x} y={COMPUTER_LINK.y} width={WIDTH - 2 * COMPUTER_LINK.x} height="28">
+            <p className="m-0 text-sm leading-7 text-slate-700" data-testid="computer-link">
+              {COMPUTER_LINK.lead}{' '}
+              {docHref(COMPUTER_LINK.ref)
+                ? <a href={docHref(COMPUTER_LINK.ref)} className="text-accent hover:underline">{COMPUTER_LINK.text}</a>
+                : <>{COMPUTER_LINK.text}</>}
+            </p>
+          </foreignObject>
+          </g>
         </svg>
+        {hint && (
+          <div role="tooltip" data-testid="hint" style={{ left: hint.left, top: hint.top, width: HINT_WIDTH }}
+            className="absolute z-10 pointer-events-none rounded-lg bg-slate-800 text-white text-[13px] leading-[18px] px-3 py-2 shadow-lg">
+            {hint.text}
+          </div>
+        )}
+        </div>
         {Object.values(processes).some(p => p.state !== 'running') && (
           <ul className="mt-3 text-sm text-slate-700 list-none p-0" data-testid="process-problems">
             {Object.entries(processes).filter(([, p]) => p.state !== 'running').map(([name, p]) => (

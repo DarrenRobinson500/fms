@@ -15,6 +15,7 @@ export const APPS = [
   { key: 'operator', label: 'Operator', href: dev(5278, '/operator/') },
   { key: 'site', label: 'Site setup', href: dev(5280, '/site/') },
   { key: 'people', label: 'People', href: dev(5279, '/coreadmin/') },
+  { key: 'docs', label: 'Documents', href: dev(5281, '/docs/') },
 ]
 export const appsFor = (user) => APPS.filter(a => (user?.apps || []).includes(a.key))
 export const can = (user, capability) => Boolean(user?.capabilities?.includes(capability))

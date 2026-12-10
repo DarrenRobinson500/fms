@@ -44,6 +44,7 @@ class OverviewTest(RedisMixin, ApiMixin, APITestCase):
         self.assertEqual(data['works_on'], 'Everywhere')
         self.assertEqual(data['counts']['operator'], {'robots_online': 2, 'alerts_open': 2, 'robots_stopped': 1})
         self.assertEqual(data['counts']['robots'], {'real': 2, 'simulated': 1})
+        self.assertEqual(data['counts']['docs'], {'documents': 0, 'published': 0})
         self.assertEqual(set(data['counts']) - {'robots'}, set(data['apps']) - {'people'} | {'operator'})
         self.assertNotIn('people', data['apps'])
         self.assertNotIn('people', data['counts'])

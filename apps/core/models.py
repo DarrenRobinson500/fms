@@ -120,6 +120,7 @@ APPS = [
     ('operator', 'Operator'),
     ('site', 'Site setup'),
     ('people', 'People'),
+    ('docs', 'Documents'),
 ]
 
 # What can be granted inside each app, as in blue: app access lets a function read the app's pages; a
@@ -143,6 +144,9 @@ RESOURCE_REGISTRY = {
     ],
     'people': [
         ('users', 'Users and their functions'),
+    ],
+    'docs': [
+        ('documents', 'Documents: creating them, renaming them and editing drafts'),
     ],
 }
 

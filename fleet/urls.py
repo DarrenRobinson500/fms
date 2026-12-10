@@ -63,8 +63,10 @@ urlpatterns = [
     path('api/fleet/', include('apps.fleet.urls')),
     path('api/sim/', include('apps.sim.urls')),
     path('api/telemetry/', include('apps.telemetry.urls')),
+    path('api/docs/', include('apps.docs.urls')),
     re_path(r'^auth/.*$', _spa_view('auth')),
     re_path(r'^operator/.*$', _spa_view('operator')),
     re_path(r'^coreadmin/.*$', _spa_view('coreadmin')),
     re_path(r'^site/.*$', _spa_view('site')),
+    re_path(r'^docs/.*$', _spa_view('docs')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

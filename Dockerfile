@@ -13,6 +13,7 @@ COPY frontend/auth/package.json frontend/auth/
 COPY frontend/operatorcore/package.json frontend/operatorcore/
 COPY frontend/coreadmin/package.json frontend/coreadmin/
 COPY frontend/sitecore/package.json frontend/sitecore/
+COPY frontend/docscore/package.json frontend/docscore/
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/ frontend/

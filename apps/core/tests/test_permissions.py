@@ -121,8 +121,8 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         _, token = make_user(functions=['SITE_ADMIN', 'OPERATOR'])
         self.as_user(token)
         me = self.client.get('/api/auth/me/').data
-        self.assertEqual(me['apps'], ['operator', 'people', 'site'])
-        self.assertEqual(me['capabilities'], ['operator.fleet_resume', 'operator.fleet_stop', 'operator.mission_control',
+        self.assertEqual(me['apps'], ['docs', 'operator', 'people', 'site'])
+        self.assertEqual(me['capabilities'], ['docs.documents', 'operator.fleet_resume', 'operator.fleet_stop', 'operator.mission_control',
                                               'operator.missions', 'operator.robot_status', 'operator.traffic', 'people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
                                               'site.robots', 'site.simulations', 'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
