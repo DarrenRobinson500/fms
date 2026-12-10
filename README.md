@@ -37,10 +37,11 @@ python manage.py seed_core
 | http://localhost:5278/operator/ | Operator screen |
 | http://localhost:5280/site/ | Site setup: sites, floors, stations, maps, robots (live), robot models, the simulator |
 | http://localhost:5279/coreadmin/ | People: people, functions and what they may do, the audit log |
+| http://localhost:5281/docs/ | Documents: procedures and instructions, their versions and comments |
 | http://localhost:8100/admin/ | Django admin |
 | http://localhost:8100/health/ | Health, with the latest migration per app |
 
-Ports are chosen so the FMS runs alongside blue: Postgres on 5434, Django on 8100, Vite on 5277 to 5280. Redis is on 6379 and Mosquitto on 1883.
+Ports are chosen so the FMS runs alongside blue: Postgres on 5434, Django on 8100, Vite on 5277 to 5281. Redis is on 6379 and Mosquitto on 1883.
 
 `pnpm services:stop` stops the containers; `pnpm services:reset` also deletes the database.
 
@@ -60,13 +61,19 @@ The traffic acceptance runs (8 simulated hours each of `crossing_paths` and `nar
 DB_NAME=fleet_soak FLEET_SOAK=1 python manage.py test apps.traffic.tests.test_scenarios --noinput
 ```
 
+The four-floor week (Gate A) runs the same way, about 5.5 hours; keep the laptop awake and Docker running. How often to run it: decision 139 in CONVENTIONS.md.
+
+```bash
+DB_NAME=fleet_week FLEET_SOAK=1 python manage.py test apps.sim.tests.test_week.WeekTest.test_seven_days --noinput
+```
+
 ## Layout
 
 | Folder | What |
 | --- | --- |
 | `fleet/` | Project package: settings, URLs, ASGI, Celery |
-| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations), `robot` (robot models, robots, events, live state), `map` (map versions, route graph, zones, checks), `bridge` (VDA 5050 and MQTT), `fleetcore` (the control service), `sim` (the robot simulator), `mission` (missions, intake, allocation, dispatch); the rest as their slices arrive |
-| `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `sitecore` (site setup), `coreadmin` (people), `shared` (sign-in, the shared header, colours) |
+| `apps/` | Django apps, one per area: `core` (people, functions, audit log), `site` (sites, floors, stations), `robot` (robot models, robots, events, live state), `map` (map versions, route graph, zones, checks), `bridge` (VDA 5050 and MQTT), `fleetcore` (the control service), `sim` (the robot simulator), `mission` (missions, intake, allocation, dispatch), `telemetry` (event log, KPIs, export), `docs` (documents); the rest as their slices arrive |
+| `frontend/` | pnpm workspace: `auth` (sign in), `operatorcore` (operator screen), `sitecore` (site setup), `coreadmin` (people), `docscore` (documents), `shared` (sign-in, the shared header, colours) |
 | `scenarios/` | Simulator scenarios (YAML) |
 | `docs/` | The FMS specification and the build spec |
 
@@ -209,5 +216,6 @@ On site the live fleet runs on an active/standby pair of servers (`docker-compos
 | S8 Charging and idle | Battery, draw and charge levels per robot model; energy prediction; charge missions reserving chargers; opportunistic, must-charge and critical levels; the assignment reserve check; staggered charging and making way; demand-weighted parking; battery alerts; an 8-hour `charging_day` with no robot below critical; run locations on the Simulator page and missions on the operator map |
 | S9 Map changes | Change candidates from robots; clustering, passes and persistence classes; the dynamic layer narrowing and closing edges per model; approval into a new version with queued missions re-checked; signed maps sent to robots when idle; observed edges and patrols; the Map changes page and changes on the operator map; the `moved_shelf` scenario |
 | S10 Telemetry | The event log from the FMS's own records; daily KPIs per floor (transport, UV, fleet, map, traffic) in `telemetry_kpi_daily`, worked out nightly or on request; the nightly export with its manifest, loaded into Snowflake when configured; Events and KPIs pages; simulator ground truth, against which a seeded run's KPIs match |
-| S11 Scale and failover | fleetcore failover with fencing (epochs) and a 5 s idle timeout on the lock, tested end to end killed (standby acting 0.05 s later) and hung (5.1 s, robots stopped at the next node); the on-site pair (`docker-compose.onsite.yml`, `deploy/onsite/`), not yet run on two servers; four floors run by one FMS (`week_level0` to `3`, 20 robots, 500 missions a day) with a 7-day soak (`FLEET_SOAK=1`); charge missions followed only on change, doubling the simulated speed (decisions 110 to 114) |
+| S11 Scale and failover | fleetcore failover with fencing (epochs) and a 5 s idle timeout on the lock, tested end to end killed (standby acting 0.05 s later) and hung (5.1 s, robots stopped at the next node); the on-site pair (`docker-compose.onsite.yml`, `deploy/onsite/`), not yet run on two servers; four floors run by one FMS (`week_level0` to `3`, 20 robots, 500 missions a day) with a 7-day soak (`FLEET_SOAK=1`), which passed in full on 11 December 2026: 3500 of 3500 missions, none failed, no deadlocks, about 5.5 hours (Gate A); charge missions followed only on change, doubling the simulated speed (decisions 110 to 114, 139) |
+| D-1 and D-2 Documents | Documents with a title, reference and author; a draft saved as it is typed, saves made meanwhile merged; publish, compare versions, download as Markdown, reset; the rich-text editor (tables, cell colours, page width, rendered or Markdown); comments on the document and on words, replies, resolving, private comments and highlights, comments following reworded words, published versions' comments kept as a record; links to documents and to lines; changing a document's title, reference and author (decisions 122 to 127) |
 | Runs | Robot models with compartments; several transport missions from one source in one trip, made and ordered by `apps/mission/runs.py`, the rest of a run sent again when it loses one; `pharmacy_round`: a third fewer metres a delivery and deliveries three times sooner than one compartment each (decisions 116 to 119) |
