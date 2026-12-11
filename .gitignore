@@ -29,3 +29,7 @@ Thumbs.db
 
 # Celery
 celerybeat-schedule.*
+
+# Dev MQTT TLS (deploy/dev/mqtt-tls.sh): the CA key and the broker's key, never committed
+deploy/dev/ca/
+deploy/dev/mosquitto/certs/

@@ -1,0 +1,2 @@
+# Topics each robot certificate on the TLS listener (8883) may use: its own, nothing else.
+# deploy/dev/mqtt-tls.sh sign adds a robot's block when it signs its certificate.

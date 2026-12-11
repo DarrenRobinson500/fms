@@ -35,11 +35,15 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     restart: unless-stopped
-    # The image's own no-auth config (listener 1883, anonymous). No bind mount: mounting a single file
-    # from a Windows folder hangs container creation on Docker Desktop.
-    command: mosquitto -c /mosquitto-no-auth.conf
+    # deploy/dev/mosquitto/mosquitto.conf: plain 1883 for this laptop only, TLS 8883 with a certificate per
+    # robot for robots on the network (WIP-0001 step 2). Run deploy/dev/mqtt-tls.sh init once first. The
+    # folder is mounted, not the file: mounting a single file from Windows hangs Docker Desktop.
+    command: mosquitto -c /mosquitto/config/mosquitto.conf
+    volumes:
+      - ./deploy/dev/mosquitto:/mosquitto/config:ro
     ports:
-      - "1883:1883"
+      - "127.0.0.1:1883:1883"
+      - "8883:8883"
 
 volumes:
   pgdata:
