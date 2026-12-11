@@ -1,0 +1,38 @@
+12 December 2026 · Work in progress · Darren
+
+## Purpose
+
+The next steps to get an amr robot, simulated in Gazebo on the Nitro, doing FMS missions over Wi-Fi as the ICD (DOC-0002) describes. Fleet works on fms, Nitro on amr (see `docs/operating-procedure.md` in the fms repo). This plan is the shared to-do list: tick a step when it's done, and change the plan here, not in either session's memory.
+
+The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the fms repo at `docs/WIP-0001 Robot in simulation plan.md` so Nitro can read it; Fleet keeps the two the same.
+
+## Principles
+
+- **State before orders.** amr sends `state` and `visualization` to the FMS before the FMS sends it orders. A Gazebo robot showing on the FMS's live map proves the link, certificates, topics and map coordinates in one go; an order then adds one new thing.
+- **One map: the FMS's.** The Gazebo world and the Nav2 map are built from an FMS map package (the grid image and the route graph), never drawn separately, as the ICD lives only in fms.
+- **The Wi-Fi link early.** It needs no Gazebo, so it runs alongside step 1.
+
+## Steps
+
+| # | Step | Who | Done when |
+| --- | --- | --- | --- |
+| 1 | ROS 2 Jazzy, Gazebo and Nav2 running on the Nitro (Ubuntu 24.04) with a stock robot | Nitro | A stock robot drives to a goal in Gazebo |
+| 2 | Wi-Fi link: the FMS laptop's Mosquitto reachable from the Nitro. Windows firewall opened for the broker (Darren's OK), then TLS client certificates as the ICD has them | Fleet, then Nitro | The Nitro receives the FMS heartbeat `instantActions` |
+| 3 | Agree the site and robot: which FMS site and floor; robot size, lidar and top speed close to the real AMR | Darren decides; Fleet and Nitro propose | Written here, and in the ICD where it is part of the contract |
+| 4 | Map to Gazebo: Fleet exports the FMS map package; Nitro turns it into a Gazebo world and a Nav2 map | Nitro (Fleet exports) | The robot localises in Gazebo on the FMS map |
+| 5 | amr ROS node: MQTT to the adapter core to Nav2. Sends `connection`, `state` and `visualization` first. The robot registered in the FMS | Nitro (Fleet registers the robot) | The Gazebo robot moves on the FMS's live map |
+| 6 | Orders: the FMS dispatches a mission and the robot drives it | Both | A mission completes end to end (Gate B) |
+| 7 | ICD behaviours: link loss and hold, path blocked and stuck, docking and charging, compartments | Nitro, with FMS fixes from Fleet | Contract tests pass |
+| 8 | More robots: a few in Gazebo, mixed with the FMS's own simulated robots | Both | A mixed fleet runs for a day |
+
+## Notes
+
+- **How many Gazebo robots:** the Nitro (RTX 3060 6 GB, 16 GB RAM) will run about 3 to 5, not 20. A mixed fleet of ICD robots in Gazebo plus the FMS's simulated robots stands in for the 20-robot test grounds demo (30 September 2027).
+- **Dates:** 1 to 2 prototypes by 30 April 2027. Steps 1 to 6 should be done well before then, so the prototypes run the same amr software.
+- **Open:** decision 8 in amr's CONVENTIONS.md (action order and blocking) may belong in the ICD; Darren to decide.
+
+## Progress
+
+| Date | Step | What happened |
+| --- | --- | --- |
+| 12 December 2026 | | Plan agreed with Darren |
