@@ -64,7 +64,7 @@
       "type": "object"
     }
   },
-  "$id": "robot-to-fms/mapChanges.schema.json",
+  "$id": "urn:fleet:icd:robot-to-fms:mapChanges",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Custom topic mapChanges (ICD): change candidates from robots, about once a second while something\ndiffers (FMS spec 5.1). The bridge queues them for fleetcore (apps.map.changes).",
   "properties": {

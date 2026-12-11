@@ -32,3 +32,9 @@ class IcdFilesTest(SimpleTestCase):
             self.assertIn(f'schemas/fms-to-robot/{topic}.schema.json', names)
         order = icd_files.schemas()['schemas/fms-to-robot/order.schema.json']
         self.assertIn('orderId', order['required'])
+
+    def test_every_schema_id_is_absolute(self):
+        # A relative $id breaks #/$defs references in jsonschema before 4.18 (Ubuntu 24.04, ROS colcon test).
+        for path, schema in icd_files.schemas().items():
+            direction, name = path.split('/')[1:]
+            self.assertEqual(schema['$id'], f"urn:fleet:icd:{direction}:{name.removesuffix('.schema.json')}")

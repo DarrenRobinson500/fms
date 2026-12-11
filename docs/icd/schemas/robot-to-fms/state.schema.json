@@ -631,7 +631,7 @@
       "type": "object"
     }
   },
-  "$id": "robot-to-fms/state.schema.json",
+  "$id": "urn:fleet:icd:robot-to-fms:state",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "actionStates": {

@@ -259,7 +259,7 @@
       "type": "object"
     }
   },
-  "$id": "fms-to-robot/order.schema.json",
+  "$id": "urn:fleet:icd:fms-to-robot:order",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "edges": {

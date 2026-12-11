@@ -1,5 +1,5 @@
 {
-  "$id": "robot-to-fms/factsheet.schema.json",
+  "$id": "urn:fleet:icd:robot-to-fms:factsheet",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "description": "What a robot says it is. Only the parts the FMS reads are checked; the rest is kept as sent.",

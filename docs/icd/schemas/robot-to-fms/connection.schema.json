@@ -10,7 +10,7 @@
       "type": "string"
     }
   },
-  "$id": "robot-to-fms/connection.schema.json",
+  "$id": "urn:fleet:icd:robot-to-fms:connection",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "connectionState": {

@@ -117,7 +117,7 @@
       "type": "object"
     }
   },
-  "$id": "robot-to-fms/visualization.schema.json",
+  "$id": "urn:fleet:icd:robot-to-fms:visualization",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "agvPosition": {

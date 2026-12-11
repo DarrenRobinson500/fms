@@ -90,7 +90,9 @@ def schemas():
         for topic, model in models.items():
             schema = model.model_json_schema()
             schema['$schema'] = 'https://json-schema.org/draft/2020-12/schema'
-            schema['$id'] = f'{direction}/{topic}.schema.json'
+            # Absolute: jsonschema before 4.18 (Ubuntu 24.04's, so ROS colcon test) resolves #/$defs references
+            # against $id, and fails with a relative one such as robot-to-fms/state.schema.json.
+            schema['$id'] = f'urn:fleet:icd:{direction}:{topic}'
             out[f'schemas/{direction}/{topic}.schema.json'] = schema
     return out
 

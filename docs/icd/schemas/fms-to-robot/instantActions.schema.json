@@ -69,7 +69,7 @@
       "type": "string"
     }
   },
-  "$id": "fms-to-robot/instantActions.schema.json",
+  "$id": "urn:fleet:icd:fms-to-robot:instantActions",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "actions": {
