@@ -1,0 +1,48 @@
+# Operating procedure: Fleet and Nitro
+
+How Darren and the two Claude Code sessions share the robot fleet work. Both sessions follow this file. If it conflicts with a session's own memory, this file wins.
+
+Agreed with Darren on 12 December 2026.
+
+## 1. Who is who
+
+| Name | What | Machine | Owns |
+| --- | --- | --- | --- |
+| Darren | The developer. Decides, and carries messages between the sessions | Both | Everything |
+| Fleet | Claude Code session on the FMS laptop (Windows) | FMS laptop | `fms` (github.com/DarrenRobinson500/fms) |
+| Nitro | Claude Code session on the Acer Nitro 5 (dual boot: Windows and Ubuntu 24.04 for ROS 2 and Gazebo) | Nitro 5 | `amr` (github.com/DarrenRobinson500/amr) |
+
+The sessions don't talk to each other directly. Anything one session needs the other to know goes through Darren, or into this file.
+
+## 2. Each repo has one editor
+
+- **Fleet edits `fms`. Nitro edits `amr`.** That's the default.
+- Either session may read the other's repo at any time. Nitro keeps a checkout of `fms` beside `amr` (`../fms`) for the ICD (section 3).
+- Editing the other session's repo is allowed when there's a reason to. Do it like this:
+  1. Ask Darren to have the owning session push all its work.
+  2. `git pull` the repo, then make the change.
+  3. Commit with the repo's own conventions, push straight away, and tell Darren what changed so the owner can pull.
+
+## 3. One ICD, in fms
+
+- The interface between the FMS and the robots (the ICD: JSON Schemas for every message, plus the map hash test vectors) lives only in `fms/docs/icd/`. `amr` keeps no copy.
+- `amr` tests read it from `../fms/docs/icd`. Nitro runs `git pull` in its `fms` checkout before working on anything that touches the ICD.
+- ICD changes are made in `fms`, by Fleet, or by Nitro following section 2. When the ICD changes, Fleet tells Darren so Nitro can pull and check `amr` against it.
+
+## 4. Pushing
+
+- **Fleet** pushes `fms` when a piece of work is finished and its tests pass. The pre-push hook (Django tests, front-end tests, lint) is the gate. Darren stops his dev stack (`pnpm dev`) first, because the live speed tests fail under its load.
+- **Nitro** pushes `amr` at least once a day, at the end of each working session, and whenever Fleet is about to edit `amr`.
+- Both commit straight to `main`. No branches or pull requests while Darren is the only developer.
+
+## 5. Memory and this file
+
+- Each session's memory is private to that session: working notes, lessons learned, how the machine behaves. The other session can't see it and doesn't rely on it.
+- Anything both sessions must follow goes in this file, not in either memory.
+- Each repo's own decisions stay in that repo (`fms/CONVENTIONS.md`, `amr/CONVENTIONS.md`).
+
+## 6. Changing this procedure
+
+- Either session may suggest a change. Darren agrees it.
+- The change is made here, in `fms`, by Fleet, or by Nitro following section 2.
+- Each repo's `CLAUDE.md` points here, so both sessions read this file when they start.
