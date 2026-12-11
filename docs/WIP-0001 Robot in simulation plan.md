@@ -37,3 +37,4 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 | --- | --- | --- |
 | 12 December 2026 | | Plan agreed with Darren |
 | 12 December 2026 | 1 done | Nitro: a stock TurtleBot3 (waffle) drove under Nav2 in Gazebo Harmonic to (1.5, 0.5), 4.3 m from its spawn point; Nav2 reported SUCCEEDED. Rendered on the RTX 3060. ROS 2 Jazzy in a container (amr decision 1): amr `docker/` (Dockerfile, run.sh, drive_to_goal.py), amr 401c6b1 |
+| 12 December 2026 | 2, first half | Windows firewall opened for TCP 1883 from the local subnet (Darren's OK). The Nitro (192.168.1.122) received the FMS heartbeat from 192.168.1.108:1883, plain MQTT: 50 robots' topics at 0.94 to 0.95 per second, valid against instantActions.schema.json. It showed FMS timestamps with 6 decimal places where the ICD says up to 3: fixed in fms. Next: TLS client certificates |
