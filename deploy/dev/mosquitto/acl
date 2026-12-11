@@ -1,2 +1,11 @@
 # Topics each robot certificate on the TLS listener (8883) may use: its own, nothing else.
 # deploy/dev/mqtt-tls.sh sign adds a robot's block when it signs its certificate.
+
+user GZ01
+topic read uagv/v2/amr/GZ01/order
+topic read uagv/v2/amr/GZ01/instantActions
+topic write uagv/v2/amr/GZ01/state
+topic write uagv/v2/amr/GZ01/visualization
+topic write uagv/v2/amr/GZ01/connection
+topic write uagv/v2/amr/GZ01/factsheet
+topic write uagv/v2/amr/GZ01/mapChanges
