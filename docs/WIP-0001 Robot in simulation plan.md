@@ -16,7 +16,7 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 
 | # | Step | Who | Done when |
 | --- | --- | --- | --- |
-| 1 | ROS 2 Jazzy, Gazebo and Nav2 running on the Nitro (Ubuntu 24.04) with a stock robot | Nitro | A stock robot drives to a goal in Gazebo |
+| 1 ✓ | ROS 2 Jazzy, Gazebo and Nav2 running on the Nitro (Ubuntu 24.04) with a stock robot | Nitro | A stock robot drives to a goal in Gazebo |
 | 2 | Wi-Fi link: the FMS laptop's Mosquitto reachable from the Nitro. Windows firewall opened for the broker (Darren's OK), then TLS client certificates as the ICD has them | Fleet, then Nitro | The Nitro receives the FMS heartbeat `instantActions` |
 | 3 | Agree the site and robot: which FMS site and floor; robot size, lidar and top speed close to the real AMR | Darren decides; Fleet and Nitro propose | Written here, and in the ICD where it is part of the contract |
 | 4 | Map to Gazebo: Fleet exports the FMS map package; Nitro turns it into a Gazebo world and a Nav2 map | Nitro (Fleet exports) | The robot localises in Gazebo on the FMS map |
@@ -36,3 +36,4 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 | Date | Step | What happened |
 | --- | --- | --- |
 | 12 December 2026 | | Plan agreed with Darren |
+| 12 December 2026 | 1 done | Nitro: a stock TurtleBot3 (waffle) drove under Nav2 in Gazebo Harmonic to (1.5, 0.5), 4.3 m from its spawn point; Nav2 reported SUCCEEDED. Rendered on the RTX 3060. ROS 2 Jazzy in a container (amr decision 1): amr `docker/` (Dockerfile, run.sh, drive_to_goal.py), amr 401c6b1 |
