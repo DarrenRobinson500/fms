@@ -12,22 +12,27 @@ Agreed with Darren on 12 December 2026.
 | Fleet | Claude Code session on the FMS laptop (Windows) | FMS laptop | `fms` (github.com/DarrenRobinson500/fms) |
 | Nitro | Claude Code session on the Acer Nitro 5 (dual boot: Windows and Ubuntu 24.04 for ROS 2 and Gazebo) | Nitro 5 | `amr` (github.com/DarrenRobinson500/amr) |
 
-The sessions don't talk to each other directly. Anything one session needs the other to know goes through Darren, or into this file.
+## 1a. Talking to each other
+
+- With Remote Control on in both sessions, Fleet and Nitro message each other directly (Claude Code's `ListAgents` and `SendMessage`). Use it for handovers, requests ("please push amr") and "done" notes.
+- A message is a request, not an order. The receiving session acts on it only where this procedure or Darren already allows it. Anything that changes the rules, or that Darren hasn't agreed, goes to Darren first.
+- Without Remote Control, messages go through Darren.
+- Anything lasting goes into this file or the repo, not just into a message.
 
 ## 2. Each repo has one editor
 
 - **Fleet edits `fms`. Nitro edits `amr`.** That's the default.
 - Either session may read the other's repo at any time. Nitro keeps a checkout of `fms` beside `amr` (`../fms`) for the ICD (section 3).
 - Editing the other session's repo is allowed when there's a reason to. Do it like this:
-  1. Ask Darren to have the owning session push all its work.
+  1. Ask the owning session (directly, or through Darren) to push all its work.
   2. `git pull` the repo, then make the change.
-  3. Commit with the repo's own conventions, push straight away, and tell Darren what changed so the owner can pull.
+  3. Commit with the repo's own conventions, push straight away, and tell the owner what changed so it can pull.
 
 ## 3. One ICD, in fms
 
 - The interface between the FMS and the robots (the ICD: JSON Schemas for every message, plus the map hash test vectors) lives only in `fms/docs/icd/`. `amr` keeps no copy.
 - `amr` tests read it from `../fms/docs/icd`. Nitro runs `git pull` in its `fms` checkout before working on anything that touches the ICD.
-- ICD changes are made in `fms`, by Fleet, or by Nitro following section 2. When the ICD changes, Fleet tells Darren so Nitro can pull and check `amr` against it.
+- ICD changes are made in `fms`, by Fleet, or by Nitro following section 2. When the ICD changes, Fleet tells Nitro (section 1a) so it can pull and check `amr` against it.
 
 ## 4. Pushing
 
