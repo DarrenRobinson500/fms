@@ -62,6 +62,14 @@ class OutboundTest(SimpleTestCase):
         body = json.loads(raw)
         self.assertEqual((body['serialNumber'], body['version'], body['actions'][0]['actionType']), ('R1', '2.1.0', 'fmsHeartbeat'))
 
+    def test_outbound_timestamps_have_milliseconds_as_the_icd_says(self):
+        for sent, written in (('2026-12-04T01:02:03.434567Z', '2026-12-04T01:02:03.434Z'),
+                              ('2026-12-04T12:02:03+11:00', '2026-12-04T01:02:03.000Z')):
+            _, raw = encode('instantActions', 'acme', 'R1', {
+                'headerId': 7, 'timestamp': sent,
+                'actions': [{'actionType': 'fmsHeartbeat', 'actionId': 'hb-1', 'blockingType': 'NONE'}]})
+            self.assertEqual(json.loads(raw)['timestamp'], written)
+
     def test_a_malformed_outbound_message_is_never_encoded(self):
         from pydantic import ValidationError
         with self.assertRaises(ValidationError):

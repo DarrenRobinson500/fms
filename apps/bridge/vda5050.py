@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 # Custom instant actions agreed for the ICD (build spec section 6).
 CUSTOM_ACTIONS = ('startIrradiation', 'stopIrradiation', 'startAirTreatment', 'stopAirTreatment', 'fmsHeartbeat')
@@ -312,6 +312,11 @@ class Outbound(Model):
     version: str = '2.1.0'   # ICD Draft 3: VDA 5050 2.1 throughout (robots may send any 2.x)
     manufacturer: str
     serialNumber: str
+
+    @field_serializer('timestamp')
+    def as_vda_time(self, v):
+        # The ICD: up to 3 decimal places from the FMS. pydantic's own form has 6 (.434000Z).
+        return vda_time(v)
 
 
 class Order(Outbound):
