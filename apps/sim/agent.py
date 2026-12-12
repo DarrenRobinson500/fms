@@ -161,6 +161,9 @@ class VirtualRobot:
         if kind == 'cancelOrder':
             if self.running:
                 self._action_state(self.running[0]['actionId'], self.running[0]['actionType'], 'FAILED')
+            # VDA 5050: every action of the cancelled order not yet done is FAILED, as real robots report it.
+            for a in self.pending + [a for n in self.nodes[self.next_i:] for a in n.get('actions', [])]:
+                self._action_state(a['actionId'], a['actionType'], 'FAILED')
             self.nodes, self.edges, self.next_i, self.pending, self.running = [], {}, 0, [], None
         elif kind == 'startPause':
             self.paused = True

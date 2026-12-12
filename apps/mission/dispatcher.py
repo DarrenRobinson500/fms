@@ -401,6 +401,11 @@ class Dispatcher:
 
     def _follow_transport(self, mission, view, now, at):
         actions = view.live.get('actions') or {}
+        if view.robot.pk in self.replan or actions.get(f'{mission.order_id}-cancel') is not None:
+            # The FMS cancelled this order to send the work again (a way closed, the 60 s reroute, a run that lost
+            # a mission). VDA 5050 reports every action of a cancelled order not yet done as FAILED: those are
+            # the cancel's, not a pick or drop that failed. Found when GZ01 was rerouted (WIP-0001 step 7).
+            return
         pick, drop = actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission))
         if 'FAILED' in (pick, drop):
             which = 'load' if pick == 'FAILED' else 'unload'
