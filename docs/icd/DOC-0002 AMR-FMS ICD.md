@@ -1,0 +1,541 @@
+8 December 2026 · Draft 3 · Darren
+
+## Purpose and scope
+
+This ICD fixes every message, timing and behaviour that crosses the link between the robot software and the Fleet Management System (FMS). It is the contract both sides build and test against. Draft 2 corrected Draft 1 against the FMS as built (8 December 2026) and added Darren's decisions of the same day; Draft 3 fills the gaps a robot engineer would hit. Claude writes both sides until the robotics software engineer joins in February 2027, who reviews it then (see Changing this document).
+
+- **Standard:** VDA 5050 version 2.1 over MQTT. This ICD only adds to it: where it is silent, VDA 5050 2.1 applies.
+- **Robot side:** ROS 2 Jazzy on a Jetson Orin Nano 8GB, with an STM32H7 safety and motor MCU. Only the Orin Nano talks to the FMS.
+- **FMS side:** the FMS's MQTT bridge and its map API. The FMS's built-in simulated robots are to follow this ICD and become its reference implementation; today they differ in places (see Conformance testing). Until they match, this document is what counts.
+- **Dates it serves:** 1 to 2 prototypes by 30 April 2027, 20 units built by 31 July 2027, a 20-unit demo in our own test grounds by 30 September 2027.
+- **Out of scope:** the safety controller, motor control, the lift interface (designed per site), and the FMS's own user interface.
+- **FMS: to build** marks what the FMS does not do yet. The robot team builds to the rule as written; the FMS will meet it before desktop testing unless the item says otherwise.
+
+**Changing this document:** a change to any message, field or timing needs both sides to agree and a new ICD version. Both sides then change together, and the FMS's simulated robot is updated in the same release. Version 1 is frozen in January 2027. The robotics software engineer reviews it in their first two weeks (February 2027); what they change is released as version 1.1, with a compatibility note.
+
+### Changes in Draft 3
+
+- Docking: stations, with their docking pose and kind, in the map package; `finePositioning` takes VDA 5050's `stationType` and `stationName`.
+- The robot's pause button, and who resumes.
+- Blocked and stuck: when each is reported.
+- Leaving a charger, speed limits, and the robot never deciding to charge by itself.
+- Errors: `validationError` for an order or instant action that fails the JSON Schemas; `mapDownloadRefused` also covers a malformed package (12 December 2026, from the robot adapter).
+- JSON Schemas: absolute `$id` values, so older validators resolve them (12 December 2026).
+- Built in the FMS (commit f6b9f60): order updates sent again until shown; the map push in two steps, with refusals shown and the first map pushed; rollbacks that loosen zones need a second person.
+
+### Changes from Draft 1
+
+- VDA 5050 2.1 throughout, with edge corridors (Orders).
+- Corrected against the FMS code: reference values and `loadPosition` are strings; any valid message keeps a robot online; mapIds are opaque; the map download link is a path on the FMS; what FATAL errors and fleet stop really do; what the FMS reads from `state`.
+- Added: repeated commands, MQTT keep-alive and reconnect, returning to the last node after a stop between nodes, compartment confirm button and wait time, the full map package and how the robot uses its zones, recovery (start-up, clearing errors, manual mode), example messages and JSON Schemas.
+- FMS behaviour the robot must expect, now written down: order not taken in 15 s, lamp on within 10 s, stale state, order done, map push order.
+
+## Transport
+
+Each robot connects to the site's MQTT broker with its own client certificate over TLS. Topics follow VDA 5050: `<interface>/v2/<manufacturer>/<serialNumber>/<topic>`, with interface `uagv` by default (set per site).
+
+| Topic | Direction | QoS | Retained | Notes |
+| --- | --- | --- | --- | --- |
+| `order` | FMS to robot | 0 | No | A new order or an update to the current one |
+| `instantActions` | FMS to robot | 0 | No | Includes the FMS heartbeat about once a second |
+| `state` | Robot to FMS | 0 | No | At least 2 Hz and on every change, at most 10 Hz |
+| `visualization` | Robot to FMS | 0 | No | 5 to 10 Hz, position and velocity only |
+| `connection` | Robot to FMS | 1 | Yes | `ONLINE` on connect, `OFFLINE` on a clean shutdown, `CONNECTIONBROKEN` as the MQTT last will |
+| `factsheet` | Robot to FMS | 1 | Yes | On connect and whenever the fitted top module changes |
+| `mapChanges` | Robot to FMS | 0 | No | Custom topic for this ICD: things the robot sees that are not on its map |
+
+- **Broker:** MQTT 3.1.1 or 5, on the FMS server at the site. Port 8883 with TLS; plain 1883 only on the bench. The FMS subscribes at QoS 0, so QoS 0 is all either side can rely on: see Repeated commands.
+- **Client id:** the robot's serial number. One connection per robot.
+- **Certificates:** one client certificate per robot, issued by the site CA. The broker allows a robot to publish only under its own serial number.
+- **Keep-alive:** the robot connects with an MQTT keep-alive of 2 s and a clean session. The broker then publishes the robot's `CONNECTIONBROKEN` last will within 3 s of losing it. The FMS's own 2.5 s rule (Timing and link loss) usually notices first; the last will is the backstop.
+- **Reconnect:** after a lost connection the robot retries after 1 s, then backs off to at most every 5 s, for as long as it takes. On each connect it publishes, in this order: `connection` `ONLINE`, `factsheet`, then `state` at once.
+- **Size:** the FMS reads messages up to 256 KiB and drops anything larger. The robot keeps `state` well under that (see State, `actionStates`).
+- **Checking:** the FMS drops any message that is not JSON, fails its VDA 5050 schema, or names a manufacturer or serial number different from its topic. Every drop is written to the FMS's log with the reason. Drops are also shown as an event against the robot, at most one event per robot every 10 s with the count of drops since the last. Drops from unregistered robots, or with a malformed topic, go to the log only.
+- **Stale commands:** the FMS does not send a command later than 2 s after it decided on it. Nothing queued while its bridge is down is sent afterwards; the FMS decides again from the robot's state.
+
+## Identity and message header
+
+Every message in both directions carries the VDA 5050 header. The FMS refuses a message whose header is wrong.
+
+| Field | Rule |
+| --- | --- |
+| `headerId` | Robot: counts up by 1 per message, per topic, starting at 0; resets on reboot. FMS: starts at 1 per robot per topic and never resets, as it survives FMS restarts. Neither side may drop a message because its `headerId` is lower or has a gap; the FMS does not check it. |
+| `timestamp` | ISO 8601 in UTC with a Z, e.g. `2027-04-12T03:15:07.250Z`. Up to 3 decimal places from the FMS; the FMS accepts any number. A timestamp without a time zone is refused. |
+| `version` | `2.1.0`. The FMS accepts any 2.x. |
+| `manufacturer` | Fixed per robot model; to be agreed (open item). |
+| `serialNumber` | Unique per unit, printed on the robot, and the same as its MQTT client id and certificate name. |
+
+- **Clock:** the robot keeps UTC by NTP from the FMS server. Its clock must stay within 100 ms of the FMS. The FMS gives no work to a robot whose newest state timestamp is more than 5 s behind its own clock, and does not follow it.
+- **Registration:** the FMS ignores a robot until an operator registers its serial number against a robot model and a floor. Messages from an unknown robot are logged and dropped. A robot on a floor with no published map gets no work.
+
+## Orders
+
+The robot drives only on nodes and edges the FMS has released, and stops at the end of what is released. The FMS releases only what it has reserved for that robot, and sends the rest of the route unreleased as the horizon. It aims to keep at least 10 s of travel released ahead of a moving robot. That is a target, not a promise: when the way ahead is taken it releases less, or nothing, and the robot stops at the end of what it has.
+
+### Graph
+
+- **Nodes:** every node carries `nodePosition` with `x`, `y` in metres in the map frame (see Maps) and `mapId`. The position is where on that node the robot should drive: on wide paths the FMS offsets it towards the left side of the way, so it may differ from the node's position in the map package. No `theta` is sent; heading at stations is set by `finePositioning`.
+- **Node reached:** the robot counts a node as reached when its kinematic centre is within the node's `allowedDeviationXY`. The FMS sends it on every node: 1.0 m on the first node, 0.5 m on nodes it drives through, 0.1 m on nodes with actions. FMS: to build (it sends it on the first node only today). On reaching a node the robot updates `lastNodeId` and `lastNodeSequenceId`; the FMS tracks progress and frees space behind the robot from `lastNodeSequenceId`.
+- **Edges:** join consecutive nodes by `startNodeId` and `endNodeId`, and carry `maxSpeed` (m/s). `edgeId` is for reference only; do not read meaning into it.
+- **Speed:** the robot drives no faster than the lowest of the edge's `maxSpeed`, any `slow` zone it is in (Maps), and its own limits, the safety speed cap included. It may always go slower.
+- **Corridors (VDA 5050 2.1):** every released edge carries `corridor` (`leftWidth`, `rightWidth` in metres, `corridorRefPoint` `KINEMATICCENTER`), from the usable width of that edge. The robot plans its own path along the edge and may leave the straight line to get around something, but only inside the corridor. If it cannot get past inside the corridor it stops and waits, and reports `pathBlocked` once it has been unable to pass for 5 s; it never leaves the corridor to find a way round, and keeps trying inside it. FMS: to build (corridors).
+- **sequenceId:** nodes are numbered 0, 2, 4 and edges 1, 3, 5 along the route. An order update may change the horizon (a different route beyond what is released) and reuse sequenceIds there; released nodes and edges never change.
+
+### Order rules
+
+- **First node:** an order starts at the node the robot is on, with `allowedDeviationXY` 1.0 m, so a robot a little off the node (pushed aside, or stopped short) still accepts it. An order may also start at either end of the edge the robot is stopped on (see Stopped between nodes). Otherwise the robot refuses the order with `noRouteError`.
+- **Updates:** as more is reserved, the FMS sends the same `orderId` with `orderUpdateId` one higher, releasing more nodes. The update starts at the last released node, and repeats that node with its actions and their `actionId`s unchanged: the robot does not run them a second time. The robot silently ignores an update whose `orderUpdateId` is not higher than the one it holds. It refuses an update that does not start at its last released node, with `orderUpdateError`.
+- **Horizon:** unreleased nodes and edges are for information only. The robot never drives onto them.
+- **New order:** a new `orderId` is accepted only when the robot has finished or cancelled the last one; otherwise it is refused with `orderError`. Action states from an earlier order whose `actionId` the new order reuses are dropped, so an old `FAILED` is not read as this order's. If the robot's state does not show the new `orderId` within 15 s, the FMS takes the order back and gives the work to a robot again.
+- **Order kinds:** besides missions with actions, the FMS sends orders with no actions (to park, to patrol, or to move a robot out of another's way), and orders of a single node (the robot is already there; it reports the order finished at once, after any actions on that node).
+- **Order done:** the FMS counts an order done when the robot shows no `nodeStates`, is not driving, and has no action other than `fmsHeartbeat` `WAITING`, `INITIALIZING`, `RUNNING` or `PAUSED`. An instant action left `RUNNING` therefore holds up new work and map pushes: the robot must always bring every action to `FINISHED` or `FAILED`.
+- **Cancel:** `cancelOrder` (instant action) stops the robot at once, as smoothly as it safely can. The running order action and those not yet started are reported `FAILED`, and the order is cleared. Loads stay in the compartments and in `state.loads`. The FMS sends `cancelOrder` only while the robot shows that order with nodes left, and repeats it every 2 s with the same `actionId` until the robot is stopped with no nodes left.
+- **Where it stops:** at the last released node; at any node with a `HARD` or `SOFT` action; at a node where it must turn on the spot. It drives through other nodes without stopping.
+- **Offline robots keep their space:** while a robot is offline, the FMS keeps everything reserved for it, so no other robot is sent there. An operator can release it by hand once someone has checked where the robot is; the node the robot is on stays reserved.
+- **Closed ahead:** if the way already released to a robot is closed (a hazard reported, an obstacle that stays), the FMS cancels the order and sends the work again by another way.
+
+### Stopped between nodes
+
+A robot that stops on an edge and has no order (after `cancelOrder`, or after an order ends there) does this:
+
+1. **Back to the last node:** if it can, it drives back along that edge to `lastNodeId`, inside the edge's corridor, at no more than the edge's `maxSpeed`, and reports it in `state`: no order, `driving` true. Arriving, it is on a node and takes the next order as normal.
+2. **Otherwise it stops:** if it cannot go back (the way is blocked, it is not localised, or the edge was one-way), it stays where it is and reports `pathBlocked` with the `edgeId` in `errorReferences`. It waits until the FMS sends an order starting at either end of that edge, or a person takes it over.
+
+The FMS keeps the edge and the node behind the robot reserved until it reports reaching a node. FMS: to build: the reservation behind, and orders starting at the far end of the edge.
+
+## Actions
+
+The robot reports every action it is given, order or instant, in `state.actionStates`: `WAITING`, then `RUNNING` (for actions that take time), then `FINISHED` or `FAILED`. An action it does not know is reported `FAILED` with a `WARNING` error, never ignored. Parameters are VDA 5050 `actionParameters` (`key`, `value`); the types below are the JSON type of `value`.
+
+### Order actions (on a node)
+
+| actionType | Blocking | Parameters | What the robot does |
+| --- | --- | --- | --- |
+| `pick` | HARD | `lhd` (string, compartment number), `loadId` (string), `secured` (boolean, present only if the compartment locks), `confirmTimeout_s` (number) | Opens the compartment and waits for a person to put the load in and press the confirm button; then closes it and locks it if `secured`. `FINISHED` on the press. `FAILED` if the compartment is full, or if nobody confirms within `confirmTimeout_s` (it closes the compartment empty). Adds the load to `state.loads` on `FINISHED`. |
+| `drop` | HARD | `lhd`, `loadId`, `secured`, `confirmTimeout_s` | Unlocks and opens the compartment and waits for a person to take the load and press the confirm button. `FINISHED` on the press; removes the load from `state.loads`. `FAILED` if nobody confirms in time: it closes and relocks the compartment and keeps the load in `state.loads`. |
+| `finePositioning` | HARD | `stationType` (string: `charger`, `pickup`, `dropoff`, `parking` or `swap`), `stationName` (string, as in the map package's `graph.stations`) | Docks at that station's docking pose (Maps, The map package), using the robot's own docking sensing. `FINISHED` once within the robot model's docking tolerance; `FAILED` if it cannot get there. |
+| `startCharging` | HARD | none | Starts charging. `FINISHED` once `batteryState.charging` is true. `FAILED` with `chargingNotPossible` if not docked on a charger. |
+
+- **Confirm button:** each compartment has a confirm button (or one button confirms the compartment that is open). A press confirms whichever `pick` or `drop` is `RUNNING`. A press with nothing running does nothing.
+- **Wait time:** `confirmTimeout_s` is set per site in the FMS (default 300 s) and sent with each `pick` and `drop`, so the robot holds no setting of its own. While waiting, the action is `RUNNING`.
+- **Docking:** VDA 5050's standard `finePositioning` parameters. How the robot finds the dock (marker, reflector, charger contacts) is the robot's own design; the ICD only fixes where the dock is. At a charger the FMS sends `finePositioning` with `stationType` `charger` and `stationName`, the station's name in the map package. Pick and drop stations get no `finePositioning` yet. FMS: to build for those.
+- **One-compartment robots** get `pick` and `drop` with only `confirmTimeout_s`.
+- **After a failed pick or drop**, the FMS decides what happens next (try again, send the load elsewhere, call someone); the robot just waits for its next order. FMS: to build.
+
+### Charging
+
+- **Leaving a charger:** an order whose first edge leaves a charger ends the charge: the robot stops charging (`batteryState.charging` false) and undocks along that edge. The FMS sends `stopCharging` before such an order today; the robot treats it as normal, but does not need it.
+- **The FMS decides when to charge:** the robot never goes to a charger, refuses an order or leaves one because of its battery. Charging is the FMS's job, from `batteryState.batteryCharge`. The only exceptions are the robot's own: it stops with `batteryEmpty` below its cut-off, and refuses `startIrradiation` below its lamp reserve.
+
+### Instant actions
+
+| actionType | Blocking | Parameters | What the robot does |
+| --- | --- | --- | --- |
+| `fmsHeartbeat` | NONE | none | Custom. Proves the link is up. Report `FINISHED`; keep only the latest one in `actionStates`. |
+| `startPause` | HARD | none | Stops as soon as safely possible and holds. Lamps off. Sets `paused` true. `FINISHED` once stopped. |
+| `stopPause` | NONE | none | Ends the FMS's pause. The robot resumes the order where it left off, unless its pause button is also holding it (Pause button). |
+| `cancelOrder` | NONE | none | See Orders. `FINISHED` once stopped and the order is cleared. |
+| `startIrradiation` | NONE | `duration_s` (number, at least 1.0) | Custom. Lamps on for that long, if every interlock allows (see Safety). `RUNNING` while the lamps are on, `FINISHED` when the time is up, `FAILED` if an interlock refused it or cut it short. The lamps must show `ON` in `lampState` within 10 s, or the FMS fails the mission. |
+| `stopIrradiation` | NONE | none | Custom. Lamps off now. |
+| `startCharging` | NONE | none | Restarts charging when the robot is already docked. |
+| `stopCharging` | NONE | none | Stops charging; the robot stays docked until its next order. |
+| `initPosition` | NONE | VDA 5050 standard: `x`, `y`, `theta`, `mapId`, `lastNodeId` | Resets localisation to that pose. `FAILED` if it cannot localise there. Sent when an operator sets a robot's position on the FMS's live map. |
+| `downloadMap` | NONE | `mapId`, `mapVersion`, `sequence` (number), `mapHash`, `mapDownloadLink`, `signature` (all others strings) | See Maps. `RUNNING` while downloading, `FINISHED` once stored and checked. |
+| `enableMap` | NONE | `mapId` | See Maps. |
+
+### Pause button
+
+A person at the robot can pause it with its pause button; the robot stops as for `startPause`, lamps off, and sets `paused` true.
+
+- **Only the button resumes a button pause:** a person paused it while standing beside it, so it must not move off because someone elsewhere pressed resume. A second press resumes it. `stopPause` from the FMS does not.
+- **Two pauses, both released:** while both the FMS (`startPause`) and the button hold the robot, it resumes only when both are released.
+- **Reported:** `paused` is true while either holds it, and the information entry `pause` says which (below). The FMS shows an operator a robot paused at the robot as such, and gives it no new work.
+
+Reserved for later top modules: `startAirTreatment` and `stopAirTreatment` (custom, parameters to be agreed).
+
+### Repeated commands
+
+Messages go at QoS 0 and can be lost, so the FMS repeats what matters, and the robot must take a repeat calmly.
+
+- **Same `actionId`, not run twice:** the robot remembers every `actionId` of its current order, and every instant `actionId` it has had in the last 60 s. An action with an `actionId` it already holds is not started again; the robot keeps reporting the state it already has. This covers the stitching node repeated in each order update, a repeated `cancelOrder`, and a repeated map push.
+- **Same order update, ignored:** an update whose `orderUpdateId` is not higher than the one held is ignored (Orders).
+- **What the FMS repeats:**
+
+| Command | Repeated | Until |
+| --- | --- | --- |
+| `fmsHeartbeat` | Every 1 s, new `actionId` each time | Always, to every registered robot |
+| `cancelOrder` | Every 2 s, same `actionId` | The robot is stopped with no nodes left |
+| `startPause` (fleet stop) | Every 1 s, new `actionId` | The operator resumes; a repeat while paused finishes at once |
+| Order update | Every 2 s, same `orderUpdateId`; nothing newer until it is shown | `state.orderUpdateId` shows it |
+| `downloadMap` and `enableMap` | Every 30 s, same `actionId`s | `agvPosition.mapId` shows the new map |
+
+- **`actionStates` size:** order actions stay until the order is replaced. Instant actions other than the heartbeat stay for at least 10 s after they finish and are then dropped, so `state` does not grow without limit.
+
+## State
+
+The robot publishes `state` at least twice a second, at once on any change (a node reached, an action's status, an error, charging starting or stopping, the lamp), and no more than 10 times a second. The FMS marks a robot offline after 2.5 s without any valid message from it: `state`, `visualization`, `factsheet` or `connection` `ONLINE` all count, `mapChanges` does not. The robot must not rely on `visualization` to stay online: it is `state` the FMS works from.
+
+| Field | Required | Rule | FMS reads it for |
+| --- | --- | --- | --- |
+| `orderId`, `orderUpdateId` | Yes | The order held; empty string and 0 when there is none | Order taken, update taken |
+| `lastNodeId`, `lastNodeSequenceId` | Yes | The last node reached | Progress, freeing space behind |
+| `nodeStates`, `edgeStates` | Yes | What is left of the order, each with `released` | Order done, cancel done |
+| `actionStates` | Yes | Every action of the current order, and recent instant actions (see Repeated commands) | Actions, pick and drop, charging, UV |
+| `driving` | Yes | True while the wheels are moving | Order and cancel done |
+| `paused` | Yes for this ICD | True after `startPause` or a pause button press | Stored; not yet acted on |
+| `operatingMode` | Yes | `AUTOMATIC` when the FMS is in charge; `MANUAL` or `SERVICE` when a person is | See Recovery |
+| `agvPosition` | Yes for this ICD | x, y, theta (−π to π), `mapId`, `positionInitialized`, `localizationScore` 0 to 1 | Position, map, localised |
+| `velocity` | Recommended | vx, vy, omega | Live map |
+| `batteryState` | Yes | `batteryCharge` 0 to 100 %, `charging`; voltage and health recommended | Charging decisions |
+| `loads` | Yes for this ICD | One entry per occupied compartment, `loadPosition` = the compartment number as a string, `loadId` as picked | Checked. A drop that fails while `loads` still shows the load raises a critical alert, and that compartment gets no new load until `loads` no longer shows it |
+| `errors` | Yes | See Errors | Error level |
+| `safetyState` | Yes | `eStop` (`NONE`, `AUTOACK`, `MANUAL`, `REMOTE`), `fieldViolation` | Any `eStop` other than `NONE` is treated as a stop |
+| `distanceSinceLastNode` | Recommended | Metres | Live map |
+| `information` | Yes for this ICD | The entries below | UV, Wi-Fi |
+
+The FMS rejects out-of-range values, such as a battery of 140 % or a heading of 7 radians: the whole message is dropped.
+
+### Information entries
+
+| infoType | infoReferences | When | FMS status |
+| --- | --- | --- | --- |
+| `lampState` | `lamp` = `"ON"` or `"OFF"` | Robots with a UV-C module, every state | Read today |
+| `uvIrradiance` | `irradiance_w_m2` = number as a string, e.g. `"12.40"` | Robots with a UV-C module, every state | Stored today |
+| `wifi` | `rssi_dbm` = number as a string, e.g. `"-61"`; `bssid` = access point MAC | Every state | Proposed, for the Wi-Fi coverage map |
+| `pause` | `fms` = `"true"` or `"false"`; `button` = `"true"` or `"false"` | Every state while `paused` is true | Read |
+
+All entries use `infoLevel` `INFO`. **Every `referenceValue`, in `information` and in `errors`, is a JSON string, as VDA 5050 defines it.** A number there makes the FMS drop the whole message.
+
+## Other topics
+
+### mapChanges (custom)
+
+While the robot sees something that differs from its map, it sends change candidates at least every 1.5 s, for as long as it still sees it. The FMS decides what each one is: a passing obstacle, a shelf left in a corridor, a new wall, or a hazard that blocks the way at once. A thing in the robot's view that it stops reporting for 5 s is taken as gone.
+
+| Field | Rule |
+| --- | --- |
+| header | As every message |
+| `candidates` | At least one |
+| `candidateId` | Stable while the robot keeps seeing the same thing |
+| `observedAt` | UTC timestamp |
+| `mapId` | The map the position is in |
+| `geometry` | GeoJSON Point `[x, y]` in the map frame, metres |
+| `extentM` | Radius, 0 to 50 m; 0.3 m if left out |
+| `kind` | `obstacle` (the default), `free_space` (the map shows something that is gone), `localisation` (the scan does not match), or `hazard` (spill, drop-off, cable, a door that no longer opens) |
+| `confidence` | 0 to 1 |
+
+The FMS groups reports by kind and by position within 1 m; it does not yet use `candidateId`, `observedAt` or `confidence`. Robots send them anyway: they cost nothing and the FMS will use them.
+
+### visualization
+
+Position and velocity at 5 to 10 Hz, for the live map. Same `agvPosition` and `velocity` as `state`. It keeps a robot online, but the FMS takes no decision from it.
+
+### connection
+
+`ONLINE` once connected; `OFFLINE` before a clean disconnect; `CONNECTIONBROKEN` set as the MQTT last will, so the broker publishes it if the robot drops. All QoS 1, retained. The FMS marks the robot offline at once on `OFFLINE` or `CONNECTIONBROKEN`.
+
+### factsheet
+
+VDA 5050 factsheet, sent on connect and when the top module changes. `typeSpecification` and `physicalParameters` are required. The FMS records it today but does not act on it. It will read the fitted top module, needed by March 2027. Proposed field, in `typeSpecification`:
+
+```json
+"topModule": {"type": "transport", "compartments": 2, "compartmentsLock": true}
+```
+
+`type` is `transport`, `uv` or `none`. For `uv`, add `lampIrradianceWm2`.
+
+## Maps
+
+The FMS owns the map each robot drives on. A robot takes a new map only if the FMS signed it and its sequence number is newer than the one it holds, and switches only when idle.
+
+### Map frame
+
+Each floor has one map frame: x and y in metres, x to the right and y up as seen on the map, angles in radians anticlockwise from x, −π to π. Node positions, zones, `agvPosition`, `mapChanges` and `initPosition` all use it.
+
+### mapId
+
+A mapId names one version of one floor's map, such as `floor3-v7`. It is the FMS's: the robot stores and compares mapIds but never builds one or reads meaning into it.
+
+### Steps
+
+1. **Mapping:** a robot builds the occupancy grid with slam\_toolbox. The grid (PNG or PGM plus its YAML) is imported into the FMS, where people add the route graph, stations, zones, doors and lifts, then publish it.
+2. **Push:** when a floor's current map changes (published, an approved map change, or a rollback), the FMS waits until each robot on that floor is idle or parked, and gives it no new work until it has the map. Then it sends `downloadMap`. Once the robot reports it `FINISHED`, the FMS sends `enableMap`. Each repeats every 30 s, unchanged, until the robot answers it.
+3. **Check:** the robot verifies `signature` (Ed25519, base64) over the text `mapId|sequence|mapHash`, using the FMS public key it was given when provisioned. It refuses a bad signature or a sequence not newer than its own with `mapDownloadRefused`. A rollback gets a new, higher sequence too.
+4. **Fetch:** `mapDownloadLink` is a path on the FMS, such as `/api/map/versions/41/package/`. The robot fetches it with HTTPS GET from the FMS address it was given when provisioned, sending its FMS API token as `Authorization: Token <token>`. The robot checks that the package matches `mapHash`.
+5. **Enable:** `enableMap` with the same `mapId`. Refused with `mapEnableRefused` if the robot is not idle or has not downloaded that map. Once enabled, `agvPosition.mapId` shows the new map.
+6. **Refusals:** when the robot reports `downloadMap` or `enableMap` `FAILED`, the FMS shows an operator an alert with the robot's `errorDescription`, then starts the push again after 30 s with new `actionId`s.
+7. **First map:** a robot with no map, or a map of another floor, is sent its floor's current map like any other, and gets no work until it has it.
+
+### The map package
+
+The package is JSON:
+
+| Field | Holds |
+| --- | --- |
+| `mapId`, `mapVersion` | As in `downloadMap` |
+| `mapHash` | As in `downloadMap` |
+| `sequence`, `signature` | Present only while this is still the floor's current map; the robot uses the values from `downloadMap` |
+| `grid.png_base64` | The occupancy grid: an 8-bit greyscale PNG, base64. Cells are 0 occupied, 254 free, 205 unknown (ROS `map_server`'s own values). Row 0 is the top of the map. Empty when the version has no grid |
+| `grid.resolution_m` | Metres per cell |
+| `grid.origin` | `[x, y, theta]`: the map-frame position of the bottom-left cell, as in a ROS map YAML |
+| `graph.format` | `fleet-route-graph/1` |
+| `graph.nodes` | `key`, `x_m`, `y_m`, `kind` (`waypoint`, `station`, `passing`, `door`, `lift`), `station` (name or null). `key` is the `nodeId` orders use |
+| `graph.edges` | `from`, `to` (node keys), `width_m`, `max_speed_mps`, `one_way` |
+| `graph.zones` | `name`, `kind`, `polygon` (GeoJSON Polygon, map frame), `parameters` |
+| `graph.stations` | `name`, `kind` (`charger`, `pickup`, `dropoff`, `parking`, `swap`), `node` (the key of its node), and its docking pose `x_m`, `y_m`, `theta_rad` (the heading the robot faces when docked). Fixed when the version is published |
+
+A station's node is where the robot arrives; its docking pose is where `finePositioning` takes it, which may be a little way off the node. Stations are part of the hash, like the rest of the graph.
+
+To load the grid into Nav2's map server, write a YAML beside it with `resolution` and `origin` from the package, `negate: 0`, `occupied_thresh: 0.65`, `free_thresh: 0.196` and `mode: trinary`.
+
+### What the robot does with zones
+
+| Zone kind | Parameters | Robot |
+| --- | --- | --- |
+| `keep_out` | none | Never drives inside, also when getting round something in a corridor (Nav2 keepout filter) |
+| `slow` | `max_speed_mps` | Keeps to that speed inside (Nav2 speed filter), as well as the edge's `maxSpeed` |
+| `no_stop` | none | Does not stop or hold inside, except for safety. The FMS puts no hold, parking or end of release inside one |
+| `one_way` | as set | Nothing: the FMS keeps traffic one way through its edges |
+| `uv_prohibited` | none | Refuses `startIrradiation` while any part of the robot is inside, as well as the FMS's own check |
+| `uv_permitted` | none | Nothing: for the FMS's planning |
+
+A zone kind the robot does not know is ignored and logged. New kinds are added to this table first.
+
+### Keys and hash
+
+- **Public key:** `GET /api/map/signing-key/` returns `{"algorithm": "Ed25519", "public_key": ...}`. It is loaded onto each robot when it is provisioned, not fetched at run time.
+- **Hash:** `mapHash` is the SHA-256 (hex) of a JSON text built from the grid's own SHA-256, the resolution, the origin and the graph, with keys sorted. Rebuilding it outside the FMS means matching Python's JSON spacing and number formatting exactly, so the FMS publishes test vectors with each ICD version: packages, the exact JSON text and the expected hash, in `docs/icd/map-hash-vectors.json` in the FMS repository.
+
+## Timing and link loss
+
+A robot that loses the FMS finishes what was released to it, then holds; it never takes on new space by itself. The FMS keeps that robot's reserved space until it is back or an operator releases it.
+
+| Seconds since the last message | FMS | Robot |
+| --- | --- | --- |
+| 0 to 1 | Sends `fmsHeartbeat` to every registered robot every 1 s | Sends `state` every 0.5 s or less |
+| 2.5 | Marks the robot offline; plans other robots around its reserved space | Carries on along released edges |
+| 3 (no heartbeat) | Keeps the robot's reservations | Finishes to the next node and holds; UV-C lamps off; no new order or lamp cycle |
+| Link back | Marks it online on the first valid message and carries on from the state it reports | Sends `state` at once; waits for the FMS to resume or send a new order |
+
+- **Only the heartbeat counts:** the robot's 3 s timer restarts on every `fmsHeartbeat`. An order or other instant action does not count as a heartbeat.
+- **No buffering of old state:** on reconnect the robot sends its current state at once, not a replay of what it missed. The FMS needs where the robot is now. Logs kept while offline are uploaded separately for diagnosis, outside this interface.
+- **Thresholds:** 2.5 s and 3 s are fixed here. They are tuned during test-ground trials, and both sides change together.
+
+### Weak Wi-Fi zones (proposed)
+
+The FMS marks nodes and edges where dropouts are likely, from the `wifi` information entry and from site surveys. Through a marked zone, it releases the path to the first node beyond it with good coverage. The robot then finishes that released path without a link and holds only outside the zone. The FMS shows a robot that goes quiet in a marked zone as an expected dropout, raising a fault only if it does not reappear in time. Hold, parking and charging nodes go only where coverage is good. UV-C lamps still go off on link loss.
+
+### Lifts (proposed)
+
+The same rule applies to a lift: before the robot enters, the FMS releases the whole hop (in, ride, out, and the first hold node clear of the doors). Without a link the robot completes it and holds outside the car, never inside. How the FMS calls and holds the lift depends on each lift. Many Australian lifts cannot be wired to the FMS, so this part is designed for each site when its lift is known.
+
+## Safety and UV-C interlocks
+
+Safety never depends on the link: the robot's own safety controller stops it and turns its lamps off whatever the FMS says. The FMS adds conditions of its own on top and never overrides the robot's.
+
+### Robot side (always)
+
+- **Stops:** e-stop buttons, bumpers, the safety lidar fields and the safety speed limit run on the safety controller and STM32H7, not on the Orin Nano. The robot reports them in `safetyState` (`eStop`, `fieldViolation`) and as errors.
+- **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above its reserve; not paused; not e-stopped; not inside a `uv_prohibited` zone.
+- **No restart by itself:** when an interlock turns the lamps off, the irradiation is over and `startIrradiation` is `FAILED`. The lamps never come back on by themselves; the FMS must send `startIrradiation` again. The robot reports `startIrradiation` `FAILED` if any interlock fails when it is asked.
+- **Telemetry:** `lampState` and `uvIrradiance` in every state, so the FMS can see the lamp is really off.
+
+### FMS side
+
+- **Before `startIrradiation`:** the robot is online with fresh state, it is on the mission's station, and that station is outside every UV-prohibited zone.
+- **During:** if the lamps do not show `ON` within 10 s, or go off before the time is up, the FMS fails that UV mission and does not try again by itself.
+- **Fleet stop:** an operator's fleet stop, for the whole site or chosen floors, sends `startPause` (HARD) to every robot there, repeated every second while it lasts, and `stopIrradiation` to every robot whose lamps show on. Resuming, per robot or per floor, sends `stopPause`.
+- **Zone changes:** any change to a floor's zones needs a second person, other than the one who edited it, to publish it before it reaches robots. A rollback to an earlier map that loosens zones (removes or shrinks a keep-out, UV-prohibited, no-stop or one-way zone, makes a slow zone faster or smaller, or grows a UV-permitted area) needs a second person to confirm it too; one that only tightens goes through at once.
+
+## Errors
+
+The robot reports each problem in `state.errors` for as long as it lasts, and takes it out as soon as it is over. The FMS acts on `errorLevel`, not on `errorType`; the type and description are for the people reading them.
+
+- **`FATAL`:** the robot cannot carry on without help. The FMS gives it no new work and raises a fault alert. Missions it had not yet loaded go to other robots; missions already loaded, or irradiating, stay with it until it recovers. The FMS treats an `eStop` other than `NONE` and `positionInitialized` false the same way.
+- **`WARNING`:** the robot can carry on, or the FMS can work around it.
+
+| errorType | Level | When | Cleared |
+| --- | --- | --- | --- |
+| `bumperContact` | FATAL | A bumper was pressed | By a person on the robot, after checking (reset button) |
+| `localisationLost` | FATAL | `positionInitialized` false or the localisation score below threshold | Once localised again, by itself or after `initPosition` |
+| `lampFailure` | FATAL | A UV-C lamp or its sensor has failed | By maintenance, in `SERVICE` mode |
+| `batteryEmpty` | FATAL | Below the cut-off; the robot cannot move | Once charged above the cut-off |
+| `stuck` | WARNING | Released path, not paused, not blocked, and no progress along it for 30 s (localisation or drive trouble, a wheel caught) | When it moves along the path again |
+| `pathBlocked` | WARNING | Something has been in the way on a released edge for 5 s and it cannot pass inside the corridor, or it cannot return to its last node; description says what | When the way is clear or a new order takes it elsewhere |
+| `noRouteError` | WARNING | The order does not start where the robot is | With the next order taken |
+| `validationError` | WARNING | An order or instant action is not valid against the JSON Schemas (a required field missing, a wrong type, or not JSON); it is refused whole, and nothing in it is taken | With the next order taken |
+| `orderError` | WARNING | A new order arrived while another is running, or while not `AUTOMATIC` | With the next order taken |
+| `orderUpdateError` | WARNING | The update does not start at the last released node | With the next update or order taken |
+| `chargingNotPossible` | WARNING | `startCharging` when not docked on a charger | With the next order taken |
+| `mapDownloadRefused` | WARNING | Bad signature, old sequence, the download failed, the package is malformed, or it does not match its hash | With the next map taken |
+| `mapEnableRefused` | WARNING | Not idle, or that map was not downloaded | With the next map taken |
+
+- **Description:** each error carries an `errorDescription` in plain English that an operator can act on.
+- **References:** add `errorReferences` with the `nodeId`, `edgeId` or `actionId` concerned where there is one. Values are strings.
+- **New types:** the robot team may add types. They are listed here before they are sent, with their level and how they clear.
+
+## Recovery
+
+### Start-up
+
+1. The robot stores its pose and `mapId` whenever it stops, and on shutdown.
+2. On start-up it loads that map and pose and checks the pose against its scan. If they match (score at or above the localisation threshold), it reports `positionInitialized` true and is ready for work.
+3. If they do not match, it reports `positionInitialized` false and `localisationLost`. An operator sets its position on the FMS's live map, which sends `initPosition`. A person may instead drive it to a known node in `MANUAL` mode and set it there.
+4. It then connects (Transport, Reconnect) and the FMS takes it from the state it reports.
+
+### Back to work after an error
+
+The FMS gives a robot work again by itself, with no operator step, once all of these hold: no `FATAL` error, `eStop` `NONE`, `positionInitialized` true, `operatingMode` `AUTOMATIC`, and state fresh. Missions that stayed with the robot carry on.
+
+### Manual and service modes
+
+- When a person takes a robot over, it reports `operatingMode` `MANUAL` (driving it) or `SERVICE` (maintenance). It refuses orders with `orderError` until it is back in `AUTOMATIC`, and keeps reporting `state` throughout.
+- The FMS gives it no new work and treats its missions as for a `FATAL` error. It is to keep the node nearest the robot reserved as it moves, so other robots keep clear of it. FMS: to build (that reservation).
+- Back in `AUTOMATIC`, the robot must be within 1.0 m of a node; the FMS then sends work as normal. If it is not, it reports `noRouteError` on the next order and a person moves it.
+
+## Message formats
+
+### JSON Schemas
+
+The FMS publishes a JSON Schema for every message in this ICD, both directions, generated from its own message models, with each ICD version, alongside the map hash test vectors. They are in `docs/icd/schemas/` in the FMS repository (`robot-to-fms/` and `fms-to-robot/`, one file per topic), with the test vectors beside them. Each schema's `$id` is an absolute name, `urn:fleet:icd:<direction>:<topic>` (for example `urn:fleet:icd:robot-to-fms:state`): a relative one breaks the schemas' internal references in jsonschema before 4.18, which Ubuntu 24.04 and ROS 2 Jazzy's test tools use. The robot team validates its messages against them in its own tests.
+
+### Examples
+
+Order with a pick (`orderUpdateId` 0: the first two nodes released, the third on the horizon):
+
+```json
+{"headerId": 57, "timestamp": "2027-04-12T03:15:07.250Z", "version": "2.1.0",
+ "manufacturer": "TBD", "serialNumber": "AMR-0001",
+ "orderId": "m1042-1", "orderUpdateId": 0,
+ "nodes": [
+  {"nodeId": "A3", "sequenceId": 0, "released": true, "actions": [],
+   "nodePosition": {"x": 12.4, "y": 3.1, "mapId": "floor3-v7", "allowedDeviationXY": 1.0}},
+  {"nodeId": "B3", "sequenceId": 2, "released": true,
+   "nodePosition": {"x": 18.0, "y": 3.1, "mapId": "floor3-v7", "allowedDeviationXY": 0.1},
+   "actions": [{"actionId": "m1042-pick", "actionType": "pick", "blockingType": "HARD",
+     "actionParameters": [{"key": "lhd", "value": "1"}, {"key": "loadId", "value": "L-88"},
+       {"key": "secured", "value": true}, {"key": "confirmTimeout_s", "value": 300}]}]},
+  {"nodeId": "C3", "sequenceId": 4, "released": false, "actions": [],
+   "nodePosition": {"x": 18.0, "y": 9.5, "mapId": "floor3-v7", "allowedDeviationXY": 0.5}}],
+ "edges": [
+  {"edgeId": "A3-B3", "sequenceId": 1, "released": true, "startNodeId": "A3", "endNodeId": "B3",
+   "maxSpeed": 1.0, "corridor": {"leftWidth": 0.6, "rightWidth": 0.4, "corridorRefPoint": "KINEMATICCENTER"},
+   "actions": []},
+  {"edgeId": "B3-C3", "sequenceId": 3, "released": false, "startNodeId": "B3", "endNodeId": "C3",
+   "maxSpeed": 0.5, "actions": []}]}
+```
+
+Instant actions, heartbeat and a lamp start:
+
+```json
+{"headerId": 9001, "timestamp": "2027-04-12T03:15:08.000Z", "version": "2.1.0",
+ "manufacturer": "TBD", "serialNumber": "AMR-0002",
+ "actions": [
+  {"actionId": "hb-9001", "actionType": "fmsHeartbeat", "blockingType": "NONE", "actionParameters": []},
+  {"actionId": "uv-77", "actionType": "startIrradiation", "blockingType": "NONE",
+   "actionParameters": [{"key": "duration_s", "value": 600.0}]}]}
+```
+
+Map push (two messages: `enableMap` follows once `downloadMap` is `FINISHED`):
+
+```json
+{"actions": [{"actionId": "map-12-download", "actionType": "downloadMap", "blockingType": "NONE",
+  "actionParameters": [{"key": "mapId", "value": "floor3-v8"}, {"key": "mapVersion", "value": "8"},
+   {"key": "sequence", "value": 12}, {"key": "mapHash", "value": "9f2c…"},
+   {"key": "mapDownloadLink", "value": "/api/map/versions/41/package/"},
+   {"key": "signature", "value": "kQ3…=="}]}]}
+```
+
+```json
+{"actions": [{"actionId": "map-12-enable", "actionType": "enableMap", "blockingType": "NONE",
+  "actionParameters": [{"key": "mapId", "value": "floor3-v8"}]}]}
+```
+
+State while picking, UV-C module not fitted (header as above, fields abridged):
+
+```json
+{"orderId": "m1042-1", "orderUpdateId": 0, "lastNodeId": "B3", "lastNodeSequenceId": 2,
+ "nodeStates": [{"nodeId": "C3", "sequenceId": 4, "released": false}],
+ "edgeStates": [{"edgeId": "B3-C3", "sequenceId": 3, "released": false}],
+ "actionStates": [{"actionId": "m1042-pick", "actionType": "pick", "actionStatus": "RUNNING"},
+   {"actionId": "hb-9001", "actionType": "fmsHeartbeat", "actionStatus": "FINISHED"}],
+ "driving": false, "paused": false, "operatingMode": "AUTOMATIC",
+ "agvPosition": {"x": 18.02, "y": 3.09, "theta": 1.571, "mapId": "floor3-v7",
+   "positionInitialized": true, "localizationScore": 0.93},
+ "velocity": {"vx": 0.0, "vy": 0.0, "omega": 0.0},
+ "batteryState": {"batteryCharge": 71.5, "charging": false},
+ "loads": [{"loadId": "L-31", "loadPosition": "2"}],
+ "errors": [],
+ "safetyState": {"eStop": "NONE", "fieldViolation": false},
+ "information": [{"infoType": "wifi", "infoLevel": "INFO",
+   "infoReferences": [{"referenceKey": "rssi_dbm", "referenceValue": "-61"},
+     {"referenceKey": "bssid", "referenceValue": "a4:2b:b0:11:22:33"}]}]}
+```
+
+An error with a reference:
+
+```json
+{"errorType": "pathBlocked", "errorLevel": "WARNING",
+ "errorDescription": "Trolley across the corridor; cannot pass inside the corridor.",
+ "errorReferences": [{"referenceKey": "edgeId", "referenceValue": "B3-C3"}]}
+```
+
+mapChanges:
+
+```json
+{"headerId": 812, "timestamp": "2027-04-12T03:15:07.250Z", "version": "2.1.0",
+ "manufacturer": "TBD", "serialNumber": "AMR-0001",
+ "candidates": [{"candidateId": "c-41", "observedAt": "2027-04-12T03:15:07.100Z", "mapId": "floor3-v7",
+   "geometry": {"type": "Point", "coordinates": [12.4, 3.1]}, "extentM": 0.6,
+   "kind": "obstacle", "confidence": 0.9}]}
+```
+
+## Conformance testing
+
+The robot software passes each stage against the real FMS before moving to the next. The FMS logs every message it refuses, with the reason, so each failure points at its field.
+
+1. **Desktop:** robot stack in Gazebo on a desktop PC, talking to the FMS on a second PC over the office network. Alongside the FMS's own simulated robots.
+2. **Orin Nano dev kit:** the same stack on the target computer, still in simulation, to check timing (state at 2 Hz under full load).
+3. **First prototypes, by 30 April 2027:** 1 to 2 robots in the test grounds on real Wi-Fi.
+4. **20 units, built by 31 July 2027:** the full fleet in the test grounds, then the 20-unit demo by 30 September 2027. The FMS's 7-day fleet run is repeated beforehand, about August 2027.
+
+### The FMS's simulated robots
+
+To be the reference, the FMS's simulated robots are brought into line with this ICD before desktop testing. FMS: to build. Where they differ today: state at 1 Hz and visualization at 2 Hz; no factsheet; `connection` `headerId` always 0; no `loads`; a new `candidateId` every second; the lamp ignores pause, e-stop and battery reserve; unknown instant actions reported `FINISHED`; order actions reported only on arrival, and left `WAITING` on cancel; `orderUpdateError` never cleared; no package fetch or hash check.
+
+### Checks every stage repeats
+
+- [ ] Connect: `ONLINE`, factsheet, state at 2 Hz or faster; pull the network and see `CONNECTIONBROKEN` within 3 s; reconnect by itself
+- [ ] Every message valid against the JSON Schemas; reference values as strings
+- [ ] Order with updates: drives only on released edges, stays inside each corridor, holds at the end of what is released
+- [ ] Repeated update ignored; update from the wrong node refused with `orderUpdateError`; repeated actions (same `actionId`) not run twice
+- [ ] `pick` and `drop` with compartments: confirm button, a full compartment (`FAILED`), and no confirm within `confirmTimeout_s` (`FAILED`, compartment closed)
+- [ ] Dock and charge: `finePositioning` to a charger's docking pose by `stationName`, `startCharging`, `stopCharging`; an order off the charger ends the charge and undocks
+- [ ] Pause button: pauses; `stopPause` does not resume it; a second press does; both pauses held, both needed to resume
+- [ ] Speed: never above the lowest of edge, slow zone and own cap
+- [ ] Blocked: `pathBlocked` after 5 s unable to pass; `stuck` after 30 s with no progress
+- [ ] `startPause`, `stopPause`, `cancelOrder` mid-edge; back to the last node after the cancel, and `pathBlocked` when the way back is blocked
+- [ ] UV-C: `startIrradiation` with each interlock failing in turn; lamps never come back on by themselves; refused inside a `uv_prohibited` zone
+- [ ] Link loss: heartbeat stopped for 2 s (carries on), then 4 s (holds at the next node, lamps off); reconnect
+- [ ] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed
+- [ ] Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot
+- [ ] `MANUAL` mode: orders refused, back to work in `AUTOMATIC`
+- [ ] `mapChanges`: an obstacle placed in a corridor shows in the FMS within 5 s
+- [ ] Every error type in the Errors table raised once, seen in the FMS, and cleared as the table says
+
+## Open items
+
+| Item | Decision needed | Needed by |
+| --- | --- | --- |
+| Manufacturer | The `manufacturer` string for our robots | Desktop testing |
+| Dock target | What the robot docks against (marker, reflector, charger contacts) and the docking tolerance per robot model. Robot design, not a message: listed so it is not forgotten | 30 April 2027 |
+| Confirm button | One button per compartment or one per robot; where it sits; whether it lights while waiting | Desktop testing |
+| `confirmTimeout_s` default | 300 s proposed; confirm with the wards | Desktop testing |
+| Factsheet `topModule` | Agree the proposed field so the FMS can read the fitted module | March 2027 |
+| Provisioning | Who runs the site CA, issues robot certificates and FMS API tokens, and loads the map public key, the FMS address and the first map onto each robot | 30 April 2027 |
+| Person detection | Which sensor feeds the lamp interlock, and how it is reported in state | 30 April 2027 |
+| Localisation threshold | The `localizationScore` below which the robot reports `localisationLost` | 30 April 2027 |
+| UV-C dose and zone clearance | Field names for dose delivered and zone clearance status | Before UV-C trials |
+| `wifi` entry and weak zones | Agree the information entry; the FMS's coverage map and weak-zone marking are a later FMS slice | 30 September 2027 |
+| Lifts | Designed per site when its lift is known; release-through rule as above | First site with a lift |
+| Air treatment | Parameters for `startAirTreatment` and `stopAirTreatment` | When that module is designed |
