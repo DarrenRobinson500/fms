@@ -7,8 +7,9 @@ import collections
 from django.test import TestCase
 
 from apps.fleet.models import Alert
-from apps.map.models import MapCurrent
-from apps.mission.dispatcher import REFUSALS_BEFORE_ALERT
+from apps.map.models import MapChange, MapCurrent
+from apps.mission import routing
+from apps.mission.dispatcher import BLOCKED_REROUTE_S, REFUSALS_BEFORE_ALERT
 from apps.mission.models import Mission, StatusLog
 from apps.robot.models import Robot
 
@@ -394,3 +395,38 @@ class FailedPickTest(TestCase):
         h.run(300)
         self.assertNotEqual(robot.last_node_id, 'BS4', 'it did not go on to Ward 1')
         self.assertNotIn(mission.order_id, {p.order_id for p in h.traffic.plans.values()}, 'traffic let it go')
+
+
+class BlockedRerouteTest(TestCase):
+    """A robot blocked on an edge for BLOCKED_REROUTE_S is sent another way if there is one, without waiting the
+    ten minutes it takes the obstacle to be judged semi-static (Darren, 12 December 2026, WIP-0001 step 7: found
+    when GZ01 stood in front of a box in Gazebo)."""
+
+    def test_a_robot_blocked_for_a_minute_goes_round_and_delivers(self):
+        h = FleetHarness(scenario(robots=1))
+        mission = ask(h.stations, source='Stores', destination='Ward 2', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        robot = next(iter(h.robots.values()))
+        key = next(iter(h.dispatcher.traffic.plans))
+        plan = h.dispatcher.traffic.plans[key]
+        r = routing.routes(h.version, robot.model)
+        end = plan.nodes[-1]
+        # An edge ahead, past the next node, with a way round it to the destination.
+        for i in range(plan.progress + 1, len(plan.nodes) - 2):
+            a, b = plan.nodes[i], plan.nodes[i + 1]
+            around = routing.routes(h.version, robot.model, frozenset({(*sorted((a, b)), 0.0)}))
+            if around.path(a, end) is not None:
+                break
+        else:
+            self.fail(f'no edge with a way round on {plan.nodes}')
+        (ax, ay), (bx, by) = r.positions[a], r.positions[b]
+        h.sim.world.obstacles['box'] = ((ax + bx) / 2, (ay + by) / 2, 0.3, None)
+        started = h.now
+        h.run(500, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertLess(h.now - started, 400, 'went round well before the ten minutes')
+        self.assertIn(tuple(sorted((a, b))), h.dispatcher.avoid.get(robot.pk, {}))
+        self.assertFalse(MapChange.objects.filter(klass='semi_static').exists(), 'not yet judged semi-static')
+        self.assertGreaterEqual(h.now - started, BLOCKED_REROUTE_S)

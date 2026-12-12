@@ -57,7 +57,10 @@ def live_fields(message):
             operating_mode=message.operatingMode.value, driving=message.driving, paused=message.paused,
             battery=message.batteryState.batteryCharge, charging=message.batteryState.charging,
             e_stop=message.safetyState.eStop.value, field_violation=message.safetyState.fieldViolation,
-            errors=[{'type': e.errorType, 'level': e.errorLevel.value, 'description': e.errorDescription}
+            # references only when there are any (pathBlocked's edgeId: the dispatcher's 60 s reroute).
+            errors=[{'type': e.errorType, 'level': e.errorLevel.value, 'description': e.errorDescription,
+                     **({'references': {r.referenceKey: r.referenceValue for r in e.errorReferences}}
+                        if e.errorReferences else {})}
                     for e in message.errors],
             order_id=message.orderId, order_update_id=message.orderUpdateId, last_node_id=message.lastNodeId,
             last_node_seq=message.lastNodeSequenceId,

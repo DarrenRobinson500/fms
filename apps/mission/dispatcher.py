@@ -73,6 +73,11 @@ NOT_DONE = ('WAITING', 'INITIALIZING', 'RUNNING', 'PAUSED')
 # more: an alert opens, and it gets no new work until someone acknowledges it. Otherwise its missions would be
 # sent to it again and again, unnoticed.
 REFUSALS_BEFORE_ALERT = 3
+# A robot that has reported pathBlocked on the same edge this long is sent another way, if there is one, without
+# waiting for the obstacle to be judged semi-static (10 minutes, apps.map.changes: that still decides the map
+# for everyone). The edge is kept out of that robot's routes for BLOCKED_AVOID_S. Darren, 12 December 2026.
+BLOCKED_REROUTE_S = 60.0
+BLOCKED_AVOID_S = 600.0
 
 
 @dataclass
@@ -138,6 +143,8 @@ class Dispatcher:
         self._queued = None    # this step's queued missions (queued()), read once a step
         self._assigned = set()   # mission ids assigned this step
         self.refusals = {}     # robot id -> orders not taken in a row (REFUSALS_BEFORE_ALERT)
+        self.blocked = {}      # robot key -> (edge, since): reporting pathBlocked on that edge (BLOCKED_REROUTE_S)
+        self.avoid = {}        # robot id -> {edge: until}: edges kept out of its own routes after a reroute
 
     # The step.
 
@@ -158,7 +165,7 @@ class Dispatcher:
         if self.map_changes.changed:
             for view in views.values():
                 if view.version is not None and view.routes is not None:
-                    view.routes = routing.routes(view.version, view.robot.model, self._narrowed(view.version))
+                    view.routes = self._routes_for(view.version, view.robot, now)
         self.traffic.narrowed = self.map_changes.narrowed
         self._loads_taken_off(views, now)
         out = []
@@ -178,6 +185,7 @@ class Dispatcher:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
         self._turn_back(views, now)
+        self._reroute_blocked(views, now)
         self._replan_runs(views, now)
         self.map_push.step(views, busy, now, out)
         # A robot with a mission under way (unloading, irradiating, charging) is not asked to move aside.
@@ -233,6 +241,19 @@ class Dispatcher:
     def _narrowed(self, version):
         return self.map_changes.narrowed.get(version.floor_id, frozenset())
 
+    def _routes_for(self, version, robot, now, also=()):
+        """The robot's routes: its model's on the floor's dynamic layer, less the edges it was sent round
+        (_reroute_blocked) and any in also."""
+        avoid = self.avoid.get(robot.pk)
+        if avoid:
+            for edge in [e for e, until in avoid.items() if until <= now]:
+                del avoid[edge]
+            if not avoid:
+                del self.avoid[robot.pk]
+        closed = {(a, b, 0.0) for a, b in list(avoid or ()) + list(also)}
+        narrowed = self._narrowed(version)
+        return routing.routes(version, robot.model, narrowed | closed if closed else narrowed)
+
     def _view(self, robot, live, current, now):
         key = robot_key(robot.manufacturer, robot.serial)
         state = live.get(key) or {}
@@ -264,7 +285,7 @@ class Dispatcher:
             view.map_behind = True
             if not str(state.get('map_id') or '').startswith(f'floor{view.version.floor_id}-v'):
                 view.map_missing = f'on map {state.get("map_id") or "none"}, not {view.version.vda_map_id}'
-        view.routes = routing.routes(view.version, robot.model, self._narrowed(view.version))
+        view.routes = self._routes_for(view.version, robot, now)
         last = state.get('last_node_id')
         if last and view.routes.has(last):
             view.node = last
@@ -480,23 +501,75 @@ class Dispatcher:
             view, plan = by_key.get(key), self.traffic.plans.get(key)
             if view is None or plan is None or plan.cancelled_at is not None:
                 continue
-            pk, at = view.robot.pk, _dt(now)
-            missions = list(Mission.objects.filter(robot_id=pk, order_id=plan.order_id).exclude(status__in=FINAL))
-            fleetlog.log(logger, logging.WARNING, 'way closed ahead: order cancelled, sent again another way',
-                         robot=key, order=plan.order_id, missions=[m.pk for m in missions])
-            self.traffic.cancel(key, now, plan.order_id)
-            self.parking.pop(pk, None)
-            for m in missions:
-                if m.kind == Mission.Kind.TRANSPORT and m.status in WITH_ROBOT:
-                    self.replan.add(pk)
-                elif m.kind == Mission.Kind.CHARGE and m.status in CHARGE_ACTIVE:
-                    self.charging.end_for(m, view, now, 'its way to the charger was closed')
-                elif m.kind == Mission.Kind.PATROL:
-                    self._end(m, Status.CLOSED, at, 'ended: its way was closed')
-                    self.patrol._active.pop(pk, None)
-                elif m.status in (Status.ASSIGNED, Status.TO_AREA):
-                    with transaction.atomic():
-                        self._requeue(m, at, f'{view.robot.name}: its way was closed')
+            self._send_another_way(view, plan, now, 'way closed ahead: order cancelled, sent again another way')
+
+    def _send_another_way(self, view, plan, now, why):
+        """Cancels the robot's order and sends its work again, by the routes it has now (_turn_back)."""
+        key, pk, at = view.key, view.robot.pk, _dt(now)
+        missions = list(Mission.objects.filter(robot_id=pk, order_id=plan.order_id).exclude(status__in=FINAL))
+        fleetlog.log(logger, logging.WARNING, why, robot=key, order=plan.order_id, missions=[m.pk for m in missions])
+        self.traffic.cancel(key, now, plan.order_id)
+        self.parking.pop(pk, None)
+        for m in missions:
+            if m.kind == Mission.Kind.TRANSPORT and m.status in WITH_ROBOT:
+                self.replan.add(pk)
+            elif m.kind == Mission.Kind.CHARGE and m.status in CHARGE_ACTIVE:
+                self.charging.end_for(m, view, now, 'its way to the charger was closed')
+            elif m.kind == Mission.Kind.PATROL:
+                self._end(m, Status.CLOSED, at, 'ended: its way was closed')
+                self.patrol._active.pop(pk, None)
+            elif m.status in (Status.ASSIGNED, Status.TO_AREA):
+                with transaction.atomic():
+                    self._requeue(m, at, f'{view.robot.name}: its way was closed')
+
+    def _reroute_blocked(self, views, now):
+        """A robot that has reported pathBlocked on the same edge of its order for BLOCKED_REROUTE_S is sent
+        another way if there is one: the edge is kept out of its routes for BLOCKED_AVOID_S, its order cancelled
+        and its work sent again (as _turn_back). With no way round it waits, and the map change rules decide."""
+        seen = set()
+        for view in views.values():
+            key, plan = view.key, self.traffic.plans.get(view.key)
+            if (view.problem or view.stale or view.version is None or plan is None or plan.cancelled_at is not None
+                    or not any(e.get('type') == 'pathBlocked' for e in view.live.get('errors') or [])):
+                continue
+            edge = self._blocked_edge(view, plan)
+            if edge is None:
+                continue
+            seen.add(key)
+            was = self.blocked.get(key)
+            if was is None or was[0] != edge:
+                self.blocked[key] = (edge, now)
+                continue
+            if now - was[1] < BLOCKED_REROUTE_S:
+                continue
+            around = self._routes_for(view.version, view.robot, now, also=[edge])
+            stops = {plan.nodes[i] for i in plan.actions if i > plan.progress} | {plan.nodes[-1]}
+            if view.node is None or any(around.path(view.node, n) is None for n in stops):
+                continue   # no way round: it waits, as before
+            self.avoid.setdefault(view.robot.pk, {})[edge] = now + BLOCKED_AVOID_S
+            del self.blocked[key]
+            seen.discard(key)
+            view.routes = around
+            self._send_another_way(view, plan, now, f'blocked on {edge[0]}-{edge[1]} for '
+                                   f'{now - was[1]:.0f} s: order cancelled, sent again another way')
+        for key in [k for k in self.blocked if k not in seen]:
+            del self.blocked[key]
+
+    @staticmethod
+    def _blocked_edge(view, plan):
+        """The edge of its order the robot says is blocked (errorReferences edgeId), else the one it is on."""
+        edges = {tuple(sorted(plan.nodes[i:i + 2])) for i in range(plan.progress, len(plan.nodes) - 1)}
+        for e in view.live.get('errors') or []:
+            if e.get('type') != 'pathBlocked':
+                continue
+            named = (e.get('references') or {}).get('edgeId')
+            if named:
+                edge = tuple(sorted(str(named).split('-', 1)))
+                if edge in edges:
+                    return edge
+        if plan.progress + 1 < len(plan.nodes):
+            return tuple(sorted(plan.nodes[plan.progress:plan.progress + 2]))
+        return None
 
     def _replan_runs(self, views, now):
         for pk in list(self.replan):
