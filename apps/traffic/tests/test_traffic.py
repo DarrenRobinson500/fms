@@ -246,3 +246,19 @@ class LostUpdateTest(TestCase):
         ids = [body['orderUpdateId'] for body in updates]
         self.assertEqual(ids, sorted(ids))                          # none newer before it was shown
         self.assertEqual(len(set(ids)), len(ids))                   # each sent once once it got through
+
+
+class ProgressTest(TestCase):
+
+    def test_a_sequence_id_from_another_order_does_not_move_the_robot_along_this_one(self):
+        # A robot that stopped on an edge takes an order from the far end and drives there first, still showing
+        # the node it left and that node's sequence ID from its old order (WIP-0001 step 7).
+        h = world(AISLE, {'T1': 'A'})
+        go(h, 'T1', ['A', 'L', 'M', 'R', 'B'])
+        h.run(2)
+        k = key('T1')
+        plan = h.traffic.plans[k]
+        h.traffic._release_behind(k, plan, {'last_node_seq': 6, 'last_node_id': 'X9'}, h.now)
+        self.assertEqual(plan.progress, 0)
+        h.traffic._release_behind(k, plan, {'last_node_seq': 2, 'last_node_id': 'L'}, h.now)
+        self.assertEqual(plan.progress, 1)

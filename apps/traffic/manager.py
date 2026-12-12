@@ -426,7 +426,11 @@ class Traffic:
 
     def _release_behind(self, key, plan, live, now):
         seq = live.get('last_node_seq')
-        if isinstance(seq, int) and seq % 2 == 0 and 0 <= seq // 2 < len(plan.nodes):
+        # Only with the node that sequence ID is in this order: a robot driving from where it stopped on an edge
+        # to the first node of a new order still shows the node it left, and that node's sequence ID from its old
+        # order (WIP-0001 step 7), which would put it further along this one than it is.
+        if (isinstance(seq, int) and seq % 2 == 0 and 0 <= seq // 2 < len(plan.nodes)
+                and live.get('last_node_id') in (None, plan.nodes[seq // 2])):
             if seq // 2 != plan.progress:
                 plan.progress = seq // 2
                 self.changed = True
