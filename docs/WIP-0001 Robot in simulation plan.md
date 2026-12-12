@@ -18,7 +18,7 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 | --- | --- | --- | --- |
 | 1 ✓ | ROS 2 Jazzy, Gazebo and Nav2 running on the Nitro (Ubuntu 24.04) with a stock robot | Nitro | A stock robot drives to a goal in Gazebo |
 | 2 ✓ | Wi-Fi link: the FMS laptop's Mosquitto reachable from the Nitro. Windows firewall opened for the broker (Darren's OK), then TLS client certificates as the ICD has them | Fleet, then Nitro | The Nitro receives the FMS heartbeat `instantActions` |
-| 3 | Agree the site and robot: which FMS site and floor; robot size, lidar and top speed close to the real AMR | Darren decides; Fleet and Nitro propose | Written here, and in the ICD where it is part of the contract |
+| 3 ✓ | Agree the site and robot: which FMS site and floor; robot size, lidar and top speed close to the real AMR | Darren decides; Fleet and Nitro propose | Written here, and in the ICD where it is part of the contract |
 | 4 | Map to Gazebo: Fleet exports the FMS map package; Nitro turns it into a Gazebo world and a Nav2 map | Nitro (Fleet exports) | The robot localises in Gazebo on the FMS map |
 | 5 | amr ROS node: MQTT to the adapter core to Nav2. Sends `connection`, `state` and `visualization` first. The robot registered in the FMS | Nitro (Fleet registers the robot) | The Gazebo robot moves on the FMS's live map |
 | 6 | Orders: the FMS dispatches a mission and the robot drives it | Both | A mission completes end to end (Gate B) |
@@ -31,6 +31,24 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 - **Dates:** 1 to 2 prototypes by 30 April 2027. Steps 1 to 6 should be done well before then, so the prototypes run the same amr software.
 - **Open:** decision 8 in amr's CONVENTIONS.md (action order and blocking) may belong in the ICD; Darren to decide.
 
+## Site and robot (step 3)
+
+Darren's choices, 12 December 2026.
+
+- **Site and floor:** Sim crossing, floor Grid hall (the `crossing_grid` floor of the `crossing_paths` scenario): a 3 x 3 grid of two-way aisles, eight stations round the edge, 28 x 24 m (map version 9). Aisles are 1.2 and 2.0 m wide.
+- **Robot:** 0.7 m long, 0.6 m wide, top speed 0.8 m/s. In the FMS: robot model "AMR prototype (sim)", transport, one compartment, narrowest corridor 0.8 m, `sensor_range_m` 3.0. Robot `amr/GZ01` uses it.
+
+| Lidar (stand-in) | Value |
+| --- | --- |
+| Type | 2D lidar, one |
+| Mounting | Front centre, 0.20 m above the floor |
+| Field of view | 270°, facing forward |
+| Range | 0.1 to 12 m |
+| Resolution and rate | 0.25° at 25 Hz |
+| Noise | 1 cm standard deviation |
+
+The lidar is a stand-in. Alex, the mechatronics engineer, is choosing the sensors and expects to name the type within days. For the prototypes he will probably trial 2 or 3 lidars, and the same for the other sensors, to choose between them. So the Gazebo robot keeps its sensor settings in one place that can be swapped, and adding a second sensor (a depth camera, step 7) shouldn't need the robot rebuilt.
+
 ## Progress
 
 | Date | Step | What happened |
@@ -40,3 +58,4 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 | 12 December 2026 | 2, first half | Windows firewall opened for TCP 1883 from the local subnet (Darren's OK). The Nitro (192.168.1.122) received the FMS heartbeat from 192.168.1.108:1883, plain MQTT: 50 robots' topics at 0.94 to 0.95 per second, valid against instantActions.schema.json. It showed FMS timestamps with 6 decimal places where the ICD says up to 3: fixed in fms. Next: TLS client certificates |
 | 12 December 2026 | 2 done | TLS on the dev broker: listener 8883 needs a client certificate from the dev CA (deploy/dev/mqtt-tls.sh), the CN is the robot's serial and the ACL limits it to its own topics; 1883 now on 127.0.0.1 only, firewall opens 8883 only. Robots keep their own keys and send a CSR. amr/GZ01 signed, and registered in the FMS (model Gazebo TurtleBot3 waffle, in maintenance until step 6). Nitro: TLS 1.3 with hostname checking; no certificate is refused (alert 116); another robot's topic delivers nothing; plain 1883 unreachable |
 | 12 December 2026 | 2, clocks | Nitro measured heartbeats arriving 86 to 184 ms after their timestamps: the FMS laptop's clock was about 90 ms slow (time.windows.com every 34 minutes). As the ICD has it, the FMS laptop is now the LAN time server: synced to au.pool.ntp.org every 64 s, NTP served on UDP 123 to the local subnet (Darren's OK). The Nitro takes its time only from it (systemd-timesyncd): offset under 10 ms, and heartbeat stamp to arrival now 9 to 79 ms (median 39), the rest being Wi-Fi |
+| 12 December 2026 | 3 done | Site Sim crossing, floor Grid hall; robot 0.7 x 0.6 m, 0.8 m/s, with a stand-in 2D lidar until Alex chooses (see Site and robot). FMS model "AMR prototype (sim)" made and GZ01 moved onto it |
