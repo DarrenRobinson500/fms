@@ -430,3 +430,26 @@ class BlockedRerouteTest(TestCase):
         self.assertIn(tuple(sorted((a, b))), h.dispatcher.avoid.get(robot.pk, {}))
         self.assertFalse(MapChange.objects.filter(klass='semi_static').exists(), 'not yet judged semi-static')
         self.assertGreaterEqual(h.now - started, BLOCKED_REROUTE_S)
+
+
+class CorridorTest(TestCase):
+    """Every edge of an order carries a corridor (ICD, Corridors): the edge's width, measured from the line the
+    robot is sent along, which on a wide path is kept left of the middle (WIP-0001 step 7)."""
+
+    def test_order_edges_carry_their_corridor_and_it_reaches_the_robot(self):
+        import json
+        from apps.bridge.messages import encode
+        h = FleetHarness(scenario(robots=1))
+        mission = ask(h.stations, source='Stores', destination='Ward 2', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(5, until=lambda h: any(kind == 'order' for _, _, kind, _ in h.sent))
+        body = next(b for _, _, kind, b in h.sent if kind == 'order')
+        tmap = next(iter(h.dispatcher.traffic.robots.values())).tmap
+        self.assertTrue(body['edges'])
+        for edge in body['edges']:
+            c, width = edge['corridor'], tmap.edges[(edge['startNodeId'], edge['endNodeId'])]['width']
+            self.assertAlmostEqual(c['leftWidth'] + c['rightWidth'], width, places=2)
+            self.assertLessEqual(c['leftWidth'], c['rightWidth'])
+            self.assertEqual(c['corridorRefPoint'], 'KINEMATICCENTER')
+        _, payload = encode('order', 'fleetsim', 'TUG01', {**body, 'headerId': 1, 'timestamp': at(h.now)})
+        self.assertEqual(json.loads(payload)['edges'][0]['corridor'], body['edges'][0]['corridor'])

@@ -68,6 +68,39 @@
       "title": "BlockingType",
       "type": "string"
     },
+    "Corridor": {
+      "description": "VDA 5050 2.1: how far either side of the line between its nodes the robot may go (ICD, Corridors).",
+      "properties": {
+        "corridorRefPoint": {
+          "$ref": "#/$defs/CorridorRefPoint",
+          "default": "KINEMATICCENTER"
+        },
+        "leftWidth": {
+          "minimum": 0,
+          "title": "Leftwidth",
+          "type": "number"
+        },
+        "rightWidth": {
+          "minimum": 0,
+          "title": "Rightwidth",
+          "type": "number"
+        }
+      },
+      "required": [
+        "leftWidth",
+        "rightWidth"
+      ],
+      "title": "Corridor",
+      "type": "object"
+    },
+    "CorridorRefPoint": {
+      "enum": [
+        "KINEMATICCENTER",
+        "CONTOUR"
+      ],
+      "title": "CorridorRefPoint",
+      "type": "string"
+    },
     "NodePosition": {
       "properties": {
         "allowedDeviationTheta": {
@@ -153,6 +186,17 @@
           },
           "title": "Actions",
           "type": "array"
+        },
+        "corridor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Corridor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "edgeId": {
           "title": "Edgeid",

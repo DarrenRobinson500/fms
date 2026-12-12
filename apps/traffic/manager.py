@@ -605,7 +605,7 @@ class Traffic:
             a, b = plan.nodes[i], plan.nodes[i + 1]
             edges.append({'edgeId': f'{a}-{b}', 'sequenceId': 2 * i + 1, 'released': i + 1 <= plan.released,
                           'startNodeId': a, 'endNodeId': b, 'maxSpeed': tmap.edges[(a, b)]['max_speed'],
-                          'actions': []})
+                          'corridor': tmap.corridor(a, b), 'actions': []})
         return {'orderId': plan.order_id, 'orderUpdateId': plan.update_id, 'nodes': nodes, 'edges': edges}
 
     # 4. Waiting: deadlocks and robots in the way.

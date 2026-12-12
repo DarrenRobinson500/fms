@@ -126,6 +126,14 @@ class TrafficMap:
             return [f'n:{node}<{lane[1]}']
         return self.node_resources(None, node)
 
+    def corridor(self, a, b):
+        """The VDA 5050 corridor for going a -> b (ICD, Corridors): the edge's usable width, measured from the
+        line the robot is sent along. On a wide path that line is kept left (position), so less of the width is
+        to its left than to its right."""
+        half, offset = self.edges[(a, b)]['width'] / 2, self.lane_offset.get(frozenset((a, b)), 0.0)
+        return {'leftWidth': round(max(0.0, half - offset), 3), 'rightWidth': round(half + offset, 3),
+                'corridorRefPoint': 'KINEMATICCENTER'}
+
     def position(self, prev, node, nxt):
         """Where a robot going prev -> node -> nxt (either may be None) is sent at node: kept left on wide
         paths (see the module's docstring)."""

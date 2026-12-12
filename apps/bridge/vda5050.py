@@ -295,6 +295,18 @@ class OrderNode(Model):
     actions: list[Action] = []
 
 
+class CorridorRefPoint(str, Enum):
+    KINEMATICCENTER = 'KINEMATICCENTER'
+    CONTOUR = 'CONTOUR'
+
+
+class Corridor(Model):
+    """VDA 5050 2.1: how far either side of the line between its nodes the robot may go (ICD, Corridors)."""
+    leftWidth: NonNegative
+    rightWidth: NonNegative
+    corridorRefPoint: CorridorRefPoint = CorridorRefPoint.KINEMATICCENTER
+
+
 class OrderEdge(Model):
     edgeId: str
     sequenceId: Counter
@@ -303,6 +315,7 @@ class OrderEdge(Model):
     endNodeId: str
     maxSpeed: NonNegative | None = None
     orientation: Theta | None = None
+    corridor: Corridor | None = None
     actions: list[Action] = []
 
 
