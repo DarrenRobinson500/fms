@@ -453,3 +453,37 @@ class CorridorTest(TestCase):
             self.assertEqual(c['corridorRefPoint'], 'KINEMATICCENTER')
         _, payload = encode('order', 'fleetsim', 'TUG01', {**body, 'headerId': 1, 'timestamp': at(h.now)})
         self.assertEqual(json.loads(payload)['edges'][0]['corridor'], body['edges'][0]['corridor'])
+
+
+class StoppedOnAnEdgeTest(TestCase):
+    """ICD, Stopped between nodes: a robot left on an edge with no order that cannot drive back to its last node
+    reports pathBlocked with the edge, and is sent orders starting at the far end (WIP-0001 step 7)."""
+
+    def view(self, avoid=False):
+        import time
+        from datetime import datetime, timezone
+        from apps.mission.dispatcher import Dispatcher
+        from apps.robot.live import robot_key
+        _, version, robots, _ = world(robots=1)
+        robot = Robot.objects.select_related('model', 'current_map_version').get(pk=next(iter(robots.values())).pk)
+        edge = version.edges.select_related('from_node', 'to_node').order_by('pk').first()
+        a, b = edge.from_node, edge.to_node
+        now = time.time()
+        state = {'online': True, 'position_initialized': True, 'operating_mode': 'AUTOMATIC', 'map_id': version.vda_map_id,
+                 'last_node_id': a.key, 'x': (a.x_m + b.x_m) / 2, 'y': (a.y_m + b.y_m) / 2, 'nodes_left': 0,
+                 'driving': False, 'errors': [{'type': 'pathBlocked', 'level': 'WARNING', 'description': 'way back blocked',
+                                               'references': {'edgeId': f'{a.key}-{b.key}'}}],
+                 'robot_time': datetime.fromtimestamp(now, timezone.utc).isoformat().replace('+00:00', 'Z')}
+        dispatcher = Dispatcher()
+        if avoid:
+            dispatcher.avoid[robot.pk] = {tuple(sorted((a.key, b.key))): now + 600}
+        key = robot_key(robot.manufacturer, robot.serial)
+        return a.key, b.key, dispatcher._view(robot, {key: state}, {version.floor_id: version}, now)
+
+    def test_its_orders_start_at_the_far_end(self):
+        _, far, view = self.view()
+        self.assertEqual((view.problem, view.node), ('', far))
+
+    def test_not_past_what_it_was_sent_round(self):
+        last, _, view = self.view(avoid=True)
+        self.assertEqual(view.node, last)

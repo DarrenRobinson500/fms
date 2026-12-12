@@ -293,6 +293,12 @@ class Dispatcher:
             # No last node (a robot just restarted): the node it stands near, as far off as an order's first node
             # may be (ICD: allowedDeviationXY 1.0 m), so it can be sent an order starting there.
             view.node = view.routes.nearest(state['x'], state['y'], within=FIRST_NODE_DEVIATION_M)
+        far = self._far_end(view) if view.node is not None else None
+        if far is not None:
+            # Stopped on an edge, its order over, and it cannot drive back to its last node (ICD, Stopped between
+            # nodes): it reports pathBlocked on that edge and takes an order starting at either end. Not if that
+            # edge is the one it was sent round (_reroute_blocked): the far end is beyond what blocks it.
+            view.node = far
         if view.node is None and not view.problem:
             view.problem = 'not on the route graph'
         if not view.problem:
@@ -554,6 +560,24 @@ class Dispatcher:
                                    f'{now - was[1]:.0f} s: order cancelled, sent again another way')
         for key in [k for k in self.blocked if k not in seen]:
             del self.blocked[key]
+
+    def _far_end(self, view):
+        """The other end of the edge the robot says it is stopped on, with no order left (ICD, Stopped between
+        nodes, 2), or None."""
+        if not view.order_done:
+            return None
+        avoid = self.avoid.get(view.robot.pk, {})
+        for e in view.live.get('errors') or []:
+            named = (e.get('references') or {}).get('edgeId') if e.get('type') == 'pathBlocked' else None
+            if not named:
+                continue
+            a, _, b = str(named).partition('-')
+            if view.node not in (a, b) or tuple(sorted((a, b))) in avoid:
+                continue
+            other = b if view.node == a else a
+            if view.routes.has(other) and (view.node, other) in view.routes.edges:
+                return other
+        return None
 
     @staticmethod
     def _blocked_edge(view, plan):
