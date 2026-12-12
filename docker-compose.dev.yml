@@ -43,6 +43,7 @@ services:
       - ./deploy/dev/mosquitto:/mosquitto/config:ro
     ports:
       - "127.0.0.1:1883:1883"
+      - "[::1]:1883:1883"   # "localhost" is tried as ::1 first on Windows: without this, every connect waits
       - "8883:8883"
 
 volumes:
