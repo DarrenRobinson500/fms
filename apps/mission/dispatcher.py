@@ -544,7 +544,9 @@ class Dispatcher:
             return
         queued = self.queued()[:200]
         queued = [m for m in queued if not m.earliest_pickup or m.earliest_pickup.timestamp() <= now + EARLY_DISPATCH_S]
-        in_service = sum(1 for v in views.values() if v.robot.status == Robot.Status.ACTIVE and v.version is not None)
+        # In service: robots that could take work now. Offline, faulted or unlocalised robots are not, so a fleet
+        # with one robot working is not made to keep it free for emergencies because others are switched off.
+        in_service = sum(1 for v in views.values() if not v.problem)
         if not queued or not free:
             self.last_allocation = None
             return

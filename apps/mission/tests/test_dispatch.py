@@ -193,6 +193,24 @@ class FaultTest(TestCase):
         self.assertIn(robot.last_node_id, {f'TS{i}' for i in range(9)} | {'BS8'}, 'it parked')
 
 
+class EmergencyReserveTest(TestCase):
+    """FMS-SCH-05 keeps a robot free for emergencies in fleets of 8 or more. Robots switched off are not in
+    service: found when the one Gazebo robot (WIP-0001 step 6) was kept back because the dev database holds
+    dozens of active simulator robots that were offline."""
+
+    def test_offline_robots_do_not_make_the_only_working_robot_a_reserve(self):
+        h = FleetHarness(scenario(robots=1))
+        only = next(iter(h.robots.values()))
+        for i in range(8):
+            Robot.objects.create(manufacturer='offline', serial=f'OFF{i}', name=f'Off {i}', model=only.model,
+                                 is_virtual=True, current_map_version=h.version)
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot_id), ('closed', only.pk))
+
+
 class StaleStateTest(TestCase):
     """The dispatcher acts only on live state it can trust (rule 2): found when a live run at 20x outpaced
     the bridge, and every new order was taken for refused and sent again."""
