@@ -24,6 +24,7 @@ class Alert(models.Model):
         FLEETCORE = 'fleetcore', 'Fleet control halted'
         BATTERY = 'battery', 'Battery'
         MAP_CHANGE = 'map_change', 'Map change'
+        REFUSING = 'refusing', 'Robot refusing orders'
 
     key = models.CharField(max_length=200, db_index=True)
     kind = models.CharField(max_length=20, choices=Kind.choices)

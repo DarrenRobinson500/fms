@@ -33,7 +33,8 @@ from .models import Alert
 from .serializers import AlertSerializer, PositionSerializer, ReasonSerializer, StopSerializer
 
 READ = [IsAuthenticated, HasAppAccess('operator')]
-EVENT_KINDS = (Alert.Kind.MISSION_FAILED,)
+# Cleared by acknowledging. A robot refusing orders gets no new work until then (apps.mission.dispatcher).
+EVENT_KINDS = (Alert.Kind.MISSION_FAILED, Alert.Kind.REFUSING)
 
 
 class StopView(APIView):

@@ -6,7 +6,9 @@ import collections
 
 from django.test import TestCase
 
+from apps.fleet.models import Alert
 from apps.map.models import MapCurrent
+from apps.mission.dispatcher import REFUSALS_BEFORE_ALERT
 from apps.mission.models import Mission, StatusLog
 from apps.robot.models import Robot
 
@@ -262,6 +264,31 @@ class StaleStateTest(TestCase):
         requeued = StatusLog.objects.filter(mission=mission, to_status='queued', from_status='assigned')
         self.assertTrue(requeued.exists())
         self.assertIn('did not take the order', requeued.first().reason)
+
+    def test_a_robot_that_keeps_refusing_raises_an_alert_and_gets_no_more_work_until_it_is_acknowledged(self):
+        # Found in WIP-0001 step 6: GZ01 lacked the drop action and was sent the same mission 22 times in 7 minutes.
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        robot = h.sim.robots['TUG01']
+        hears = robot.receive
+        robot.receive = lambda kind, body, now: None   # deaf to orders, still reporting
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(120)
+        orders_sent = [b for _, _, kind, b in h.sent if kind == 'order']
+        self.assertEqual(len(orders_sent), REFUSALS_BEFORE_ALERT, 'no orders after the alert')
+        alert = Alert.objects.get(kind=Alert.Kind.REFUSING, cleared_at__isnull=True)
+        self.assertEqual(alert.robot.serial, 'TUG01')
+        self.assertIn('no new work until this alert is acknowledged', alert.message)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot), ('queued', None))
+        # Someone fixes the robot and acknowledges the alert: it gets the mission again and delivers it.
+        robot.receive = hears
+        Alert.objects.filter(pk=alert.pk).update(cleared_at=at(h.now))   # as acknowledging does
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertEqual(h.dispatcher.refusals, {}, 'its count starts again')
 
     def test_an_order_stamped_ahead_of_the_clock_still_goes_back_to_the_queue(self):
         # A faster simulator run sent the order; its clock has gone and the FMS clock is back an hour.

@@ -69,6 +69,10 @@ EARLY_DISPATCH_S = 60.0        # a mission with an earliest pickup is dispatched
 UV_TOLERANCE_S = 1.5           # lamp-on time counts as enough within this (the dispatcher samples once a second)
 EMERGENCY_RESERVE = {8: 1}     # FMS-SCH-05: from 8 robots in service, keep 1 free for emergencies
 NOT_DONE = ('WAITING', 'INITIALIZING', 'RUNNING', 'PAUSED')
+# A robot that has not taken this many orders in a row (e.g. it lacks an action the order needs) is not offered
+# more: an alert opens, and it gets no new work until someone acknowledges it. Otherwise its missions would be
+# sent to it again and again, unnoticed.
+REFUSALS_BEFORE_ALERT = 3
 
 
 @dataclass
@@ -133,6 +137,7 @@ class Dispatcher:
         self.replan = set()    # robots whose run lost a mission: re-sent once they have stopped (runs.py)
         self._queued = None    # this step's queued missions (queued()), read once a step
         self._assigned = set()   # mission ids assigned this step
+        self.refusals = {}     # robot id -> orders not taken in a row (REFUSALS_BEFORE_ALERT)
 
     # The step.
 
@@ -148,6 +153,7 @@ class Dispatcher:
         current = {floor: c.version for floor, c in self.current.items()}
         self.traffic.registry = (now, list(robots.values()), current)   # traffic's step follows in the same tick
         views = {pk: self._view(robot, live, current, now) for pk, robot in robots.items()}
+        self._hold_refusing(views)
         self.map_changes.step(now, views, reports)
         if self.map_changes.changed:
             for view in views.values():
@@ -200,6 +206,29 @@ class Dispatcher:
                 where -= gone
             if not where:
                 del self.aboard[key]
+
+    def _hold_refusing(self, views):
+        """Robots with an open refusing alert keep what they have but get no new work. Read from the alerts, so
+        it holds across a fleetcore restart, and ends when someone acknowledges the alert."""
+        refusing = set(Alert.objects.filter(kind=Alert.Kind.REFUSING, cleared_at__isnull=True)
+                       .values_list('key', flat=True))
+        if not refusing:
+            return
+        for view in views.values():
+            if f'refusing:{view.key}' in refusing:
+                view.held = view.held or 'refusing orders (acknowledge its alert to give it work again)'
+
+    def _refused(self, mission, view, at, why):
+        """Counts an order the robot did not take; the alert opens at REFUSALS_BEFORE_ALERT in a row."""
+        pk = view.robot.pk
+        self.refusals[pk] = self.refusals.get(pk, 0) + 1
+        if self.refusals[pk] < REFUSALS_BEFORE_ALERT:
+            return
+        n = self.refusals.pop(pk)
+        alerts.raise_alert(f'refusing:{view.key}', Alert.Kind.REFUSING, Alert.Severity.WARNING,
+                           f'{view.robot.name} has not taken its last {n} orders ({why}). It gets no new work '
+                           f'until this alert is acknowledged.',
+                           robot=view.robot, mission=mission, detail={'refusals': n, 'last': why}, at=at)
 
     def _narrowed(self, version):
         return self.map_changes.narrowed.get(version.floor_id, frozenset())
@@ -328,10 +357,12 @@ class Dispatcher:
                     errors = ', '.join(e.get('description') or e['type'] for e in view.live.get('errors') or [])
                     self._leave_run(mission, view, now)
                     why = f'{view.robot.name} did not take the order' + (f' ({errors})' if errors else '')
+                    self._refused(mission, view, at, errors or 'no reason given')
                     if own:
                         return self._end(mission, Status.FAILED, at, why)
                     self._requeue(mission, at, why)
                 return
+            self.refusals.pop(view.robot.pk, None)   # it took this one
             if charge:
                 self.charging.follow(mission, view, now, at, out)
             elif mission.kind == Mission.Kind.PATROL:
