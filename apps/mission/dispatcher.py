@@ -337,11 +337,11 @@ class Dispatcher:
             elif mission.kind == Mission.Kind.PATROL:
                 self.patrol.follow(mission, view, now, at)
             elif mission.kind == Mission.Kind.TRANSPORT:
-                self._follow_transport(mission, view, at)
+                self._follow_transport(mission, view, now, at)
             else:
                 self._follow_uv(mission, view, now, at, out)
 
-    def _follow_transport(self, mission, view, at):
+    def _follow_transport(self, mission, view, now, at):
         actions = view.live.get('actions') or {}
         pick, drop = actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission))
         if 'FAILED' in (pick, drop):
@@ -355,6 +355,10 @@ class Dispatcher:
                                    f'The load for mission {mission.pk} is still on {view.robot.name} (compartment '
                                    f'{where}): nobody took it at {mission.destination.name}. Someone must take it off.',
                                    robot=view.robot, mission=mission, at=at)
+            if pick == 'FAILED':
+                # Nothing aboard to deliver (ICD: after a failed pick the robot waits for its next order): its
+                # order is cancelled, so it does not drive on to the destination; the rest of a run is sent again.
+                self._leave_run(mission, view, now)
             return self._end(mission, Status.FAILED, at, f'{view.robot.name} could not {which}')
         started, done = ('RUNNING', 'FINISHED'), 'FINISHED'
         # (from, condition, to, task finished, task started): followed as far as the robot has got.

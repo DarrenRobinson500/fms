@@ -337,3 +337,33 @@ class RestartedRobotTest(TestCase):
     def test_a_robot_further_than_an_order_could_start_is_not(self):
         _, view = self.view_at(1.6)
         self.assertEqual(view.problem, 'not on the route graph')
+
+
+class FailedPickTest(TestCase):
+    """A pick that fails (nobody loaded it, or the robot cannot do it) ends the mission, and the FMS cancels the
+    robot's order so it does not drive on to the destination with nothing aboard: found when GZ01 reported pick
+    unknownAction and carried on towards West 1 (WIP-0001 step 6)."""
+
+    def test_the_order_is_cancelled_and_the_robot_goes_no_further(self):
+        h = FleetHarness(scenario(robots=1))
+        robot = next(iter(h.sim.robots.values()))
+        report = robot._action_state
+
+        def nobody_loads_it(action_id, kind, status):
+            report(action_id, kind, 'FAILED' if kind == 'pick' and status == 'FINISHED' else status)
+        robot._action_state = nobody_loads_it
+        cancelled, cancel = [], h.traffic.cancel
+
+        def spy(key, now, order_id=None):
+            cancelled.append(order_id)
+            return cancel(key, now, order_id)
+        h.traffic.cancel = spy
+        mission = ask(h.stations, source='Pharmacy', destination='Ward 1', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertIn(mission.order_id, cancelled, 'the FMS cancelled its order')
+        h.run(300)
+        self.assertNotEqual(robot.last_node_id, 'BS4', 'it did not go on to Ward 1')
+        self.assertNotIn(mission.order_id, {p.order_id for p in h.traffic.plans.values()}, 'traffic let it go')
