@@ -49,7 +49,7 @@ from apps.robot.live import LIVE_STALE_S, read_live, reported_at, robot_key
 from apps.robot.models import Robot
 from apps.site.models import Station
 
-from apps.traffic.manager import Plan, Traffic
+from apps.traffic.manager import FIRST_NODE_DEVIATION_M, Plan, Traffic
 
 from . import allocator, charging, energy, orders, routing, runs
 from .charging import Charging
@@ -240,7 +240,9 @@ class Dispatcher:
         if last and view.routes.has(last):
             view.node = last
         elif state.get('x') is not None:
-            view.node = view.routes.nearest(state['x'], state['y'])
+            # No last node (a robot just restarted): the node it stands near, as far off as an order's first node
+            # may be (ICD: allowedDeviationXY 1.0 m), so it can be sent an order starting there.
+            view.node = view.routes.nearest(state['x'], state['y'], within=FIRST_NODE_DEVIATION_M)
         if view.node is None and not view.problem:
             view.problem = 'not on the route graph'
         if not view.problem:

@@ -308,3 +308,32 @@ class UvTest(TestCase):
         self.assertEqual(mission.status, 'failed')
         self.assertIn('interrupted after', mission.log.last().reason)
         self.assertFalse(h.sim.robots['UV01'].lamp_on)
+
+
+class RestartedRobotTest(TestCase):
+    """A robot that restarts mid-order reports no last node. The FMS places it by position, as far off a node as
+    an order's first node may be (1.0 m): found when GZ01 restarted 0.84 m short of a station and was left
+    'not on the route graph' (WIP-0001 step 6)."""
+
+    def view_at(self, offset):
+        import time
+        from datetime import datetime, timezone
+        from apps.mission.dispatcher import Dispatcher
+        from apps.robot.live import robot_key
+        _, version, robots, _ = world(robots=1)
+        robot = Robot.objects.select_related('model', 'current_map_version').get(pk=next(iter(robots.values())).pk)
+        node = version.nodes.order_by('key').first()
+        now = time.time()
+        state = {'online': True, 'position_initialized': True, 'operating_mode': 'AUTOMATIC', 'errors': [],
+                 'map_id': version.vda_map_id, 'last_node_id': '', 'x': node.x_m + offset, 'y': node.y_m,
+                 'robot_time': datetime.fromtimestamp(now, timezone.utc).isoformat().replace('+00:00', 'Z')}
+        key = robot_key(robot.manufacturer, robot.serial)
+        return node.key, Dispatcher()._view(robot, {key: state}, {version.floor_id: version}, now)
+
+    def test_a_robot_0_8_m_from_a_node_is_placed_there(self):
+        key, view = self.view_at(0.8)
+        self.assertEqual((view.problem, view.node), ('', key))
+
+    def test_a_robot_further_than_an_order_could_start_is_not(self):
+        _, view = self.view_at(1.6)
+        self.assertEqual(view.problem, 'not on the route graph')
