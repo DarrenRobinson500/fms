@@ -7,7 +7,9 @@ services:
     restart: unless-stopped
     ports:
       # 5434 by default, clear of a native Postgres on 5432 and blue's container on 5433. Follows DB_PORT in .env.
-      - "${DB_PORT:-5434}:5432"
+      # This laptop only: Docker Desktop's firewall rule lets any address reach a port published on all of them.
+      - "127.0.0.1:${DB_PORT:-5434}:5432"
+      - "[::1]:${DB_PORT:-5434}:5432"
     environment:
       POSTGRES_DB: fleet
       POSTGRES_USER: postgres
@@ -28,7 +30,9 @@ services:
     image: redis:7
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      # This laptop only, as the database (no password: anyone who reached it could change robot state).
+      - "127.0.0.1:6379:6379"
+      - "[::1]:6379:6379"
 
   # The MQTT broker robots and the simulator talk VDA 5050 over (S3 onward). Anonymous and plain
   # MQTT here, for development only; TLS with a certificate per robot comes with S3 (FMS-SEC-02).
