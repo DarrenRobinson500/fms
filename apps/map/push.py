@@ -71,6 +71,8 @@ class MapPush:
                     view.robot.current_map_version_id = current.version_id
                     fleetlog.log(logger, logging.INFO, 'robot on the new map', robot=view.key,
                                  map=current.version.vda_map_id)
+                    from apps.fleet import alerts
+                    alerts.clear_except(f'map:{view.key}:', (), at=now)   # its refusals are over: it took the map
                 continue
             under_way = view.problem or view.stale or pk in busy or not view.order_done or self.d.traffic.busy(view.key)
             if view.map_missing and not view.problem:

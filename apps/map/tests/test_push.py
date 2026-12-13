@@ -141,6 +141,11 @@ class PushTest(TestCase):
         self.assertEqual(len(ids), len(set(ids)), 'a refused actionId is not sent again: the robot would not rerun it')
         self.assertGreaterEqual(len(ids), 2, 'tried again')
         self.assertEqual(Alert.objects.filter(key__startswith='map:', cleared_at__isnull=True).count(), 1, 'one alert')
+        h.sim.robots['MS01'].map_key = signing.public_key_b64()   # someone provisions the key: the next try takes it
+        h.run(RESEND_S + 10)
+        self.assertEqual(h.sim.robots['MS01'].map_id, MapCurrent.objects.get(floor=h.version.floor).version.vda_map_id)
+        self.assertFalse(Alert.objects.filter(key__startswith='map:', cleared_at__isnull=True).exists(),
+                         'the refusal alert clears once the robot has the map')
 
     def test_a_robot_on_no_map_of_its_floor_is_sent_it(self):
         h = shelf_world(robots=[{'serial': 'MS01', 'model': 'Sim tug 20 kWh', 'node': 'P1'}])
