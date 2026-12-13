@@ -5,7 +5,7 @@ import json
 import time
 
 from channels.testing import WebsocketCommunicator
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 from apps.core.tests.helpers import make_user
 from apps.fleet.alerts import raise_alert
@@ -70,6 +70,9 @@ class LiveFeedTest(RedisMixin, TransactionTestCase):
         user.staff_profile.floors.set(Floor.objects.filter(name='First'))
         self.assertEqual(self.collect(f'/ws/fleet/{self.floor.pk}/?token={token}', lambda m: False), ([], 4404))
 
+    # The robot's one state, written in setUp, must still count as fresh by the last message: a loaded laptop
+    # (the parallel suite on battery) took over 2.5 s, and this test is about the feed, not the offline rule.
+    @override_settings(FLEET_OFFLINE_AFTER_S=60.0)
     def test_robots_on_the_floor_come_twice_a_second_with_traffic_missions_alerts_and_stops(self):
         self.redis.set(TRAFFIC, json.dumps({'robots': {'acme/R1': {
             'held': [f'{self.floor.pk}|n:A', f'{self.floor.pk}|e:A>B', '99|n:Z'],
@@ -90,7 +93,12 @@ class LiveFeedTest(RedisMixin, TransactionTestCase):
         [robot] = by_type['robots'][-1]['robots']   # only this floor's
         self.assertEqual((robot['name'], robot['x'], robot['battery'], robot['online'], robot['stopped']),
                          ('Tug 1', 3.5, 81, True, True))
-        self.assertLess(took, 2.0, 'three robots messages should take about a second')
+        # Twice a second: the gaps between robots messages, by their own times (connecting is not counted).
+        times = [m['at'] for m in by_type['robots']]
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        gaps = [g.total_seconds() if hasattr(g, 'total_seconds') else g for g in gaps]
+        self.assertLess(sum(gaps) / len(gaps), 0.8, f'about 0.5 s apart, not once a second: {gaps}')
+        self.assertLess(took, 5.0, 'and soon after connecting')
         traffic = by_type['traffic'][0]['robots']['acme/R1']
         self.assertEqual((traffic['held'], traffic['route'], traffic['released']), (['n:A', 'e:A>B'], ['B', 'C', 'D'], 1))
         self.assertEqual(by_type['fleet'][0]['stopped'], ['acme/R1'])
