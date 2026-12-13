@@ -47,7 +47,7 @@ Each robot connects to the site's MQTT broker with its own client certificate ov
 - **Broker:** MQTT 3.1.1 or 5, on the FMS server at the site. Port 8883 with TLS; plain 1883 only on the bench. The FMS subscribes at QoS 0, so QoS 0 is all either side can rely on: see Repeated commands.
 - **Client id:** the robot's serial number. One connection per robot.
 - **Certificates:** one client certificate per robot, issued by the site CA. The broker allows a robot to publish only under its own serial number.
-- **Keep-alive:** the robot connects with an MQTT keep-alive of 2 s and a clean session. The broker then publishes the robot's `CONNECTIONBROKEN` last will within 3 s of losing it. The FMS's own 2.5 s rule (Timing and link loss) usually notices first; the last will is the backstop.
+- **Keep-alive:** the robot connects with an MQTT keep-alive of 2 s and a clean session. The broker then publishes the robot's `CONNECTIONBROKEN` last will within 4 s of losing it (it drops a client 1.5 keep-alives after its last packet, checked about once a second). The FMS's own 2.5 s rule (Timing and link loss) usually notices first; the last will is the backstop.
 - **Reconnect:** after a lost connection the robot retries after 1 s, then backs off to at most every 5 s, for as long as it takes. On each connect it publishes, in this order: `connection` `ONLINE`, `factsheet`, then `state` at once.
 - **Size:** the FMS reads messages up to 256 KiB and drops anything larger. The robot keeps `state` well under that (see State, `actionStates`).
 - **Checking:** the FMS drops any message that is not JSON, fails its VDA 5050 schema, or names a manufacturer or serial number different from its topic. Every drop is written to the FMS's log with the reason. Drops are also shown as an event against the robot, at most one event per robot every 10 s with the count of drops since the last. Drops from unregistered robots, or with a malformed topic, go to the log only.
@@ -505,7 +505,7 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 
 ### Checks every stage repeats
 
-- [ ] Connect: `ONLINE`, factsheet, state at 2 Hz or faster; pull the network and see `CONNECTIONBROKEN` within 3 s; reconnect by itself
+- [ ] Connect: `ONLINE`, factsheet, state at 2 Hz or faster; pull the network and see `CONNECTIONBROKEN` within 4 s; reconnect by itself
 - [ ] Every message valid against the JSON Schemas; reference values as strings
 - [ ] Order with updates: drives only on released edges, stays inside each corridor, holds at the end of what is released
 - [ ] Repeated update ignored; update from the wrong node refused with `orderUpdateError`; repeated actions (same `actionId`) not run twice
