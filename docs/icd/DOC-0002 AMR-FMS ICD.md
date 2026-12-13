@@ -315,7 +315,7 @@ A robot that loses the FMS finishes what was released to it, then holds; it neve
 | 0 to 1 | Sends `fmsHeartbeat` to every registered robot every 1 s | Sends `state` every 0.5 s or less |
 | 2.5 | Marks the robot offline; plans other robots around its reserved space | Carries on along released edges |
 | 3 (no heartbeat) | Keeps the robot's reservations | Finishes to the next node and holds; UV-C lamps off; no new order or lamp cycle |
-| Link back | Marks it online on the first valid message and carries on from the state it reports | Sends `state` at once; waits for the FMS to resume or send a new order |
+| Link back | Marks it online on the first valid message and carries on from the state it reports | Sends `state` at once; carries on along the path already released; the FMS releases more as usual |
 
 - **Only the heartbeat counts:** the robot's 3 s timer restarts on every `fmsHeartbeat`. An order or other instant action does not count as a heartbeat.
 - **No buffering of old state:** on reconnect the robot sends its current state at once, not a replay of what it missed. The FMS needs where the robot is now. Logs kept while offline are uploaded separately for diagnosis, outside this interface.
