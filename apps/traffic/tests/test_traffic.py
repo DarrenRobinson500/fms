@@ -113,6 +113,19 @@ class LanesTest(TestCase):
         self.assertEqual(tmap.position('R', 'Q', 'P'), (10, 4.5))
         self.assertEqual(tmap.position(None, 'A', 'P'), (2, 5.5))
 
+    def test_an_order_starts_at_the_node_itself_not_in_a_lane(self):
+        # A robot that came in eastbound and is turned round westbound arrived in the other lane: the order's
+        # first node is the node's own point, within its 1.0 m of either lane (Nitro, WIP-0001 step 7).
+        h = world(LANES, {'T1': 'A'})
+        h.run(1)
+        tmap = h.traffic.robots[key('T1')].tmap
+        plan = Plan('o1', ['Q', 'P', 'A'], {})
+        nodes = Traffic._order(h.traffic.robots[key('T1')], plan, 0)['nodes']
+        self.assertEqual((nodes[0]['nodePosition']['x'], nodes[0]['nodePosition']['y']), tuple(tmap.positions['Q']))
+        self.assertEqual(nodes[0]['nodePosition']['allowedDeviationXY'], 1.0)
+        self.assertEqual((nodes[1]['nodePosition']['x'], nodes[1]['nodePosition']['y']), (6, 4.5),
+                         'after the first node it keeps left, westbound on the -y side')
+
 
 class OffTheFloorTest(TestCase):
 

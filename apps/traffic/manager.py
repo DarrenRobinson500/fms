@@ -595,12 +595,17 @@ class Traffic:
         nodes = []
         last = len(plan.nodes) - 1
         for i in range(start, len(plan.nodes)):
-            # Kept left on wide paths (graph.position): where it comes from and goes next decide which side.
-            x, y = tmap.position(plan.nodes[i - 1] if i > 0 else None, plan.nodes[i],
-                                 plan.nodes[i + 1] if i < last else None)
+            if i == 0:
+                # Where it starts: the node's own point, the one the FMS measured the robot from when it took it to
+                # be on the node (within FIRST_NODE_DEVIATION_M, dispatcher). Not kept left of the way out: a robot
+                # turning round arrived in the other lane, a full lane width (1.0 m in a 2 m aisle) from it.
+                x, y = tmap.positions[plan.nodes[i]]
+            else:
+                # Kept left on wide paths (graph.position): where it comes from and goes next decide which side.
+                x, y = tmap.position(plan.nodes[i - 1], plan.nodes[i], plan.nodes[i + 1] if i < last else None)
             x, y = round(x, 3), round(y, 3)
             position = {'x': x, 'y': y, 'mapId': map_id}
-            if i == 0:   # where it starts: it may have stopped a little way along an edge (VDA 5050: trivially reachable)
+            if i == 0:   # it may have stopped a little off the node, or on an edge (VDA 5050: trivially reachable)
                 position['allowedDeviationXY'] = FIRST_NODE_DEVIATION_M
             nodes.append({'nodeId': plan.nodes[i], 'sequenceId': 2 * i, 'released': i <= plan.released,
                           'nodePosition': position, 'actions': plan.actions.get(i, [])})
