@@ -11,7 +11,7 @@ A cut-down version of blue's Library document editor, for the FMS. Written 8 Dec
 | 3 | Format pasted Markdown | Yes | `RichTextEditor.jsx` |
 | 4 | Tables, kept in Markdown's shape | Yes | `frontend/markdown-tables`, `lib/tableRows.js` |
 | 5 | Cell colours | Yes | `lib/cellColours.js` (editor only: no Word download) |
-| 6 | Pictures | No | Taken out of the editor and the tracked-changes code |
+| 6 | Pictures | Yes (13 December 2026) | First taken out; brought back from blue at Darren's request: `apps/docs/pictures.py`, `components/pictureNode.js` (CONVENTIONS decision 142) |
 | 7 | Adjustable page width | Yes | `RichTextEditor.jsx` |
 | 8 | Placeholder text | Yes | `@tiptap/extension-placeholder` |
 | 9 | Autosave and concurrent editing | Yes | `lib/merge.js`, the save in `pages/LibraryDocumentPage.jsx` |

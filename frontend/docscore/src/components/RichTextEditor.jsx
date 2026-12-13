@@ -13,9 +13,10 @@ import { anchorFor, docText, findAnchor } from '../lib/commentAnchors'
 import { canMoveRow, moveRow } from '../lib/tableRows'
 import { CELL_COLOURS, withCellColours } from '../lib/cellColours'
 import { createMarkdownTables, lostMessage, unsavable, widenTables } from '../lib/markdownTables'
+import { createPictureExtension } from './pictureNode'
 
-// The document editor, from blue's librarycore RichTextEditor, without pictures, AI suggestions and (until D-3)
-// tracked changes. Text in and out is Markdown (tiptap-markdown). It also draws the comments' words (each in its
+// The document editor, from blue's librarycore RichTextEditor, without AI suggestions and (until D-3) tracked
+// changes; with pictures (components/pictureNode). Text in and out is Markdown (tiptap-markdown). It also draws the comments' words (each in its
 // author's colour), the words a comment is being written on, and the line a link was followed to; and offers
 // Comment, Highlight and Copy link by the words selected.
 
@@ -370,6 +371,7 @@ export default function RichTextEditor({
   documentRef = null,         // this document's reference (DOC-0001): a link to it stays on the page
   onLinkHere,                 // (hash): a link to this document followed ('#a=key' for a line, or '')
   onAnchorsResolved,          // ({id: position, or null if the words are gone}): as the text changes
+  onPictureUpload,            // (file) => {url}: stores a picture with the document (lib/pictures uploadPicture); none: no pictures added
   placeholder = 'Start writing…',
   className = '',
   resizable = false,
@@ -384,12 +386,19 @@ export default function RichTextEditor({
   const scrollRef      = useRef(null)
   const [selection, setSelection] = useState(null)   // selected words, for the Comment button
   const [lost, setLost] = useState(null)             // what the last change would lose if saved (unsavable)
+  const pictureRef      = useRef({ upload: null, onStatus: null })
+  const pictureExtRef   = useRef(null)
+  const pictureInputRef = useRef(null)
+  const [pictureStatus, setPictureStatus] = useState({ busy: null, error: null })   // a picture being added, or why it wasn't
+  pictureRef.current.upload = onPictureUpload || null
+  pictureRef.current.onStatus = setPictureStatus
 
   useEffect(() => { onBodyRef.current     = onBodyChange }, [onBodyChange])
   useEffect(() => { onResolvedRef.current = onAnchorsResolved }, [onAnchorsResolved])
   commentRef.current.onClick = onCommentClick
 
   if (!commentExtRef.current) commentExtRef.current = createCommentAnchorsExtension(commentRef)
+  if (!pictureExtRef.current) pictureExtRef.current = createPictureExtension(pictureRef)
 
   const reportAnchors = useRef(null)
   const editor = useEditor({
@@ -406,6 +415,7 @@ export default function RichTextEditor({
       TableHeader,
       Markdown.configure({ html: false, tightLists: true, transformPastedText: true }),
       MarkdownTables,
+      pictureExtRef.current,
       commentExtRef.current,
     ],
     content: '',
@@ -640,6 +650,20 @@ export default function RichTextEditor({
               <line x1="5" y1="5" x2="5" y2="15"/><line x1="10" y1="5" x2="10" y2="15"/>
             </svg>
           </Btn>
+          {onPictureUpload && (
+            <>
+              <Btn onClick={() => pictureInputRef.current?.click()} disabled={!!pictureStatus.busy}
+                   title="Add a picture (or paste one, or drag it in)">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5">
+                  <rect x="1" y="2" width="14" height="12" rx="1"/><circle cx="5.5" cy="6" r="1.5"/>
+                  <path d="M1.5 12.5l4-4 3 3 2-2 4 4"/>
+                </svg>
+              </Btn>
+              <input ref={pictureInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple
+                     className="hidden" data-testid="picture-input"
+                     onChange={ev => { e.commands.insertPictureFiles(ev.target.files); ev.target.value = '' }} />
+            </>
+          )}
           {e.isActive('table') && (
             <>
               <Sep />
@@ -730,6 +754,17 @@ export default function RichTextEditor({
             {lostMessage(lost)}
           </div>
         )}
+        {pictureStatus.busy && (
+          <div role="status" className="shrink-0 px-4 py-1.5 bg-blue-50 border-b border-blue-200 text-xs text-blue-700">
+            {pictureStatus.busy}
+          </div>
+        )}
+        {pictureStatus.error && (
+          <div role="alert" className="shrink-0 flex items-center px-4 py-1.5 bg-red-50 border-b border-red-200 text-xs text-red-700">
+            <span className="flex-1">{pictureStatus.error}</span>
+            <button type="button" onClick={() => setPictureStatus({ busy: null, error: null })} className="ml-2 underline">Dismiss</button>
+          </div>
+        )}
         <div ref={scrollRef} className={`flex-1 overflow-y-auto ${docWidth ? 'bg-gray-100' : 'bg-white'}`}>
           <style>{`
             .wysiwyg-root .ProseMirror {
@@ -755,6 +790,12 @@ export default function RichTextEditor({
             .wysiwyg-root .ProseMirror table { border-collapse: collapse; width: 100%; margin-bottom: 0.75rem; font-size: 0.8125rem; }
             .wysiwyg-root .ProseMirror th   { background: #f8fafc; font-weight: 600; text-align: left; padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; }
             .wysiwyg-root .ProseMirror td   { padding: 0.4rem 0.6rem; border: 1px solid #e2e8f0; vertical-align: top; }
+            .wysiwyg-root .doc-picture { display: inline-block; max-width: 100%; vertical-align: bottom; line-height: 0; }
+            .wysiwyg-root .doc-picture img { display: block; max-width: 100%; height: auto; }
+            .wysiwyg-root .doc-picture.ProseMirror-selectednode { outline: 2px solid #3b82f6; outline-offset: 2px; }
+            .wysiwyg-root .doc-picture-missing { line-height: normal; }
+            .wysiwyg-root .doc-picture-missing img { display: none; }
+            .wysiwyg-root .doc-picture-missing::after { content: '[Picture: ' attr(data-error) ']'; color: #b91c1c; font-size: 12px; font-style: italic; }
             .wysiwyg-root .ProseMirror p.is-editor-empty:first-child::before {
               content: attr(data-placeholder);
               float: left; color: #94a3b8; pointer-events: none; height: 0;

@@ -102,7 +102,7 @@ describe('a document', () => {
     serve({ 'GET /api/docs/documents/1/': doc(), 'GET /api/docs/versions/10/': version() })
     render(<App />)
     expect(await screen.findByText('Robots charge at night.')).toBeTruthy()
-    expect(screen.getByTestId('save-status').textContent).toBe('Saved')
+    expect(screen.queryByTestId('save-status')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Markdown' }))
     expect(screen.getByTestId('markdown').textContent).toBe('Robots charge at night.')
   })
@@ -169,10 +169,8 @@ describe('a document', () => {
     render(<App />)
     await screen.findByText('Robots charge at night.')
     act(() => { editorOf().commands.setContent('Robots charge at noon.', { contentType: 'markdown', emitUpdate: true }) })
-    expect(screen.getByTestId('save-status').textContent).toBe('Unsaved changes')
     await waitFor(() => expect(sent(fetchMock, 'PATCH')).toHaveLength(1), { timeout: 3000 })
     expect(sent(fetchMock, 'PATCH')[0]).toEqual({ content: 'Robots charge at noon.', base: 'Robots charge at night.' })
-    await waitFor(() => expect(screen.getByTestId('save-status').textContent).toBe('Saved'))
   })
 
   it('merges what someone else saved meanwhile with what was typed', async () => {
@@ -251,6 +249,58 @@ describe('a document', () => {
     expect(await screen.findByText('Check the times')).toBeTruthy()
     expect(sent(fetchMock, 'POST', '/api/docs/comments/')).toEqual([
       { version: 10, body: 'Check the times', anchor_type: 'document', private: true }])
+  })
+
+  it('adds a picture to the draft, and saves it in the text', async () => {
+    const url = '/api/docs/pictures/0f8fad5b-d9cb-469f-a165-70867728950e/'
+    URL.createObjectURL ??= () => 'blob:picture'
+    const fetchMock = serve({
+      'GET /api/docs/documents/1/': doc(),
+      'GET /api/docs/versions/10/': version(),
+      'POST /api/docs/documents/1/pictures/': { key: 'k', url, width: 4, height: 3, markdown: `![](${url})` },
+      'PATCH /api/docs/versions/10/': body => [200, version({ content: body.content })],
+    })
+    render(<App />)
+    await screen.findByText('Robots charge at night.')
+    fireEvent.change(screen.getByTestId('picture-input'), { target: { files: [new File(['x'], 'hall.png', { type: 'image/png' })] } })
+    await waitFor(() => expect(sent(fetchMock, 'PATCH')).toHaveLength(1), { timeout: 3000 })
+    expect(sent(fetchMock, 'PATCH')[0].content).toBe(`Robots charge at night.\n\n![](${url})`)
+    const posted = fetchMock.mock.calls.find(([u, o]) => u === '/api/docs/documents/1/pictures/' && o?.method === 'POST')
+    expect(posted[1].body.get('file').name).toBe('hall.png')
+  })
+
+  it('offers no picture button on a published version', async () => {
+    const versions = [{ id: 11, number: 2, status: 'draft', published_at: null },
+                      { id: 10, number: 1, status: 'published', published_at: '2026-12-02T00:00:00Z' }]
+    serve({
+      'GET /api/docs/documents/1/': doc({ versions, is_author: false, can_edit: false, can_reset: false, author: ALEX }),
+      'GET /api/docs/versions/10/': version({ status: 'published' }),
+    }, { ...ME, capabilities: [] })
+    render(<App />)
+    await screen.findByText('Robots charge at night.')
+    expect(screen.queryByTestId('picture-input')).toBeNull()
+  })
+
+  it('brings a comment chosen in the panel into view in the document', async () => {
+    serve({
+      'GET /api/docs/documents/1/': doc(),
+      'GET /api/docs/versions/10/': version(),
+      'GET /api/docs/comments/?version=10': [{ id: 7, version: 10, kind: 'comment', private: false, body: 'Which night?',
+        author: ALEX, status: 'open', replies: [], anchor_type: 'text', quote: 'at night', quote_prefix: 'Robots charge ',
+        quote_suffix: '.', created_at: '2026-12-01T00:00:00Z' }],
+    })
+    const scrolled = []
+    Element.prototype.scrollIntoView = function () { scrolled.push(this) }
+    try {
+      render(<App />)
+      await screen.findByText('Which night?')
+      fireEvent.click(screen.getByTestId('comment-7'))
+      await waitFor(() => expect(document.querySelector('.comment-anchor-focus')).toBeTruthy())
+      // Only the comment's words are scrolled to: a second smooth scroll (the card's) would cancel it in Chrome.
+      expect(scrolled).toEqual([document.querySelector('.comment-anchor-focus')])
+    } finally {
+      delete Element.prototype.scrollIntoView
+    }
   })
 
   it('shows a reader the published version, its comments a record', async () => {

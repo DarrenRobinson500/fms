@@ -12,6 +12,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import RichTextEditor from '../components/RichTextEditor'
 import VersionDiffModal from '../components/VersionDiffModal'
 import { merge3 } from '../lib/merge'
+import { uploadPicture } from '../lib/pictures'
 
 const AUTOSAVE_MS = 1500
 
@@ -28,7 +29,6 @@ export default function DocumentPage({ me }) {
   const [error, setError] = useState('')
   const [version, setVersion] = useState(null)       // the version shown, its text as last saved
   const [editorBody, setEditorBody] = useState('')
-  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
   const [mode, setMode] = useState('rendered')       // rendered | markdown
@@ -88,10 +88,8 @@ export default function DocumentPage({ me }) {
     const current = versionRef.current
     const body = bodyRef.current
     if (!current || current.status !== 'draft' || body === current.content) return true
-    setSaving(true)
     setSaveError('')
     const res = await saveVersion(current.id, body, current.content)
-    setSaving(false)
     if (res.status === 409 && typeof res.body?.content === 'string') {
       const theirs = res.body.content
       const merged = merge3(current.content, bodyRef.current, theirs).text
@@ -226,7 +224,6 @@ export default function DocumentPage({ me }) {
   if (error) return <div className="space-y-2"><ErrorText error={error} /><Link to="/documents" className="text-accent text-sm">All documents</Link></div>
   if (!doc || !version) return <p className="text-sm text-muted">Loading…</p>
 
-  const status = !editable ? null : saving ? 'Saving…' : saveError ? 'Not saved' : dirty ? 'Unsaved changes' : 'Saved'
   const older = versions.find(v => v.number === version.number - 1) || versions[versions.length - 1]
   const btn = 'px-2.5 py-1 text-xs rounded border border-border text-primary hover:bg-gray-50 disabled:opacity-50'
 
@@ -253,7 +250,6 @@ export default function DocumentPage({ me }) {
               </option>
             ))}
           </select>
-          {status && <span data-testid="save-status" className={saveError ? 'text-danger' : 'text-muted'}>{status}</span>}
           <span className="inline-flex rounded border border-border overflow-hidden" role="group" aria-label="Show as">
             {[['rendered', 'Rendered'], ['markdown', 'Markdown']].map(([key, label]) => (
               <button key={key} type="button" onClick={() => setMode(key)} aria-pressed={mode === key}
@@ -300,6 +296,7 @@ export default function DocumentPage({ me }) {
               documentRef={doc.reference}
               onLinkHere={onLinkHere}
               onAnchorsResolved={setAnchorPositions}
+              onPictureUpload={editable ? file => uploadPicture(doc.id, file) : undefined}
             />
           )}
         </div>

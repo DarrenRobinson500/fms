@@ -9,6 +9,8 @@ urlpatterns = [
     path('documents/by-ref/<str:ref>/', views.DocumentByRefView.as_view()),
     path('documents/<int:pk>/', views.DocumentDetailView.as_view()),
     path('documents/<int:pk>/reset/', views.DocumentResetView.as_view()),
+    path('documents/<int:pk>/pictures/', views.DocumentPictureView.as_view()),
+    path('pictures/<uuid:key>/', views.PictureView.as_view()),
     path('versions/<int:pk>/', views.VersionView.as_view()),
     path('versions/<int:pk>/publish/', views.PublishView.as_view()),
     path('versions/<int:pk>/download/', views.DownloadView.as_view()),

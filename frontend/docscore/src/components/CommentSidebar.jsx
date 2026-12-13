@@ -106,9 +106,14 @@ function CommentCard({ comment, gone, me, onReplyAdded, onResolved, onAskDelete,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const cardRef = useRef(null)
+  const clickedRef = useRef(false)
 
+  // Chosen by clicking its words in the document: the card brought into view. Not when the card itself was
+  // clicked: it's in view already, and a second smooth scroll at that moment cancels the document's (Chrome),
+  // so the document wouldn't move to the comment's words.
   useEffect(() => {
-    if (isSelected) cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    if (isSelected && !clickedRef.current) cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    clickedRef.current = false
   }, [isSelected])
 
   const handleReply = async () => {
@@ -171,7 +176,7 @@ function CommentCard({ comment, gone, me, onReplyAdded, onResolved, onAskDelete,
   return (
     <div
       ref={cardRef}
-      onClick={() => onSelect?.()}
+      onClick={() => { if (!isSelected) clickedRef.current = true; onSelect?.() }}
       data-testid={`comment-${comment.id}`}
       className={`rounded-lg border p-3 text-xs transition-colors ${
         isResolved ? 'border-gray-100 bg-gray-50 opacity-60'

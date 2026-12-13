@@ -18,6 +18,11 @@ Documents and versions
 - POST versions/<id>/publish/
 - GET  versions/<id>/download/           the text as a Markdown file
 
+Pictures (blue's apps.library.pictures)
+- POST documents/<id>/pictures/ (multipart: file, alt?)   a picture stored with the document: its key, url, size
+                                         and Markdown, for the editor to put in the text; part of a version only once there
+- GET  pictures/<key>/                   the picture, to anyone who may read documents; it never changes
+
 Links to lines (blue's apps.library.line_links)
 - POST versions/<id>/line-anchors/ {quote, prefix, suffix}   a link to those words (Copy link)
 - GET  line-anchors/<key>/?version=<id>                      where the line is in that version, else the latest
@@ -45,7 +50,7 @@ from apps.core.permissions import HasAppAccess, HasCapability, is_admin, user_ha
 
 from . import services
 from .anchors import find_in_text, plain_text
-from .models import Comment, Document, LineAnchor, Version
+from .models import Comment, Document, LineAnchor, Picture, Version
 
 READ = [IsAuthenticated, HasAppAccess('docs')]
 WRITE = [*READ, HasCapability('docs', 'documents')]
@@ -201,6 +206,39 @@ class DownloadView(APIView):
         name = f'{version.document.reference} v{version.number}.md'
         response = HttpResponse(version.content, content_type='text/markdown; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{name}"'
+        return response
+
+
+class DocumentPictureView(APIView):
+    """POST (multipart, `file`): a picture for the document's text (apps.docs.pictures). Stored, and its Markdown
+    returned for the editor to put in the text; it's part of a version only once there."""
+    permission_classes = WRITE
+
+    def post(self, request, pk):
+        from .pictures import NotAPicture, picture_markdown, save_picture
+        document = get_object_or_404(Document, pk=pk)
+        upload = request.FILES.get('file')
+        if upload is None:
+            return _bad('No picture was sent.')
+        try:
+            picture = save_picture(document, upload.read(), upload.name, request.user)
+        except NotAPicture as exc:
+            return _bad(str(exc))
+        return Response({'key': str(picture.key), 'url': picture.url, 'width': picture.width,
+                         'height': picture.height, 'markdown': picture_markdown(picture, request.data.get('alt', ''))},
+                        status=status.HTTP_201_CREATED)
+
+
+class PictureView(APIView):
+    """GET: a picture in a document's text. Everyone who may read documents may see it. It never changes, so the
+    browser keeps it."""
+    permission_classes = READ
+
+    def get(self, request, key):
+        picture = get_object_or_404(Picture, key=key)
+        response = HttpResponse(bytes(picture.data), content_type=picture.content_type)
+        response['Cache-Control'] = 'private, max-age=31536000, immutable'
+        response['X-Content-Type-Options'] = 'nosniff'
         return response
 
 

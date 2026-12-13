@@ -14,6 +14,7 @@ apps.docs.anchors). A highlight is a comment with no text that only its author s
 A line another document links to (LineAnchor) is kept the same way."""
 import secrets
 import string
+import uuid
 
 from django.conf import settings
 from django.db import models
@@ -169,3 +170,33 @@ class Comment(AnchoredWords):
 
     def __str__(self):
         return f'{self.get_kind_display()} by {self.author} on {self.version}'
+
+
+class Picture(models.Model):
+    """A picture in a document's text (apps.docs.pictures, from blue's LibraryPicture). The text holds it as
+    Markdown, ![what it shows](/api/docs/pictures/<key>/), so a picture is part of a version like its words:
+    adding, replacing or removing one is a change to the text. A picture never changes once stored (a different
+    picture is a new one), so every version keeps showing the pictures it was published with. The picture itself
+    is in the row, not a stored file, so it goes wherever the database goes (backups, the standby server)."""
+    key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='pictures')
+    data = models.BinaryField()
+    content_type = models.CharField(max_length=50)
+    name = models.CharField(max_length=255, blank=True, help_text='The file it came from.')
+    sha256 = models.CharField(max_length=64, db_index=True)
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'docs_picture'
+        ordering = ['pk']
+
+    def __str__(self):
+        return f'{self.document.reference}: {self.name or self.key}'
+
+    @property
+    def url(self):
+        return f'/api/docs/pictures/{self.key}/'
