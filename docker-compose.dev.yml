@@ -46,5 +46,18 @@ services:
       - "[::1]:1883:1883"   # "localhost" is tried as ::1 first on Windows: without this, every connect waits
       - "8883:8883"
 
+  # HTTPS for robots on the network: map packages and the signing key only (deploy/dev/https/robots.conf).
+  # Uses the broker's dev certificate, so run deploy/dev/mqtt-tls.sh init first, as for 8883.
+  robots-https:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./deploy/dev/https:/etc/nginx/conf.d:ro
+      - ./deploy/dev/mosquitto/certs:/certs:ro
+    ports:
+      - "8443:8443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
 volumes:
   pgdata:
