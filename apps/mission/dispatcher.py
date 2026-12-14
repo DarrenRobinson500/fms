@@ -78,6 +78,12 @@ REFUSALS_BEFORE_ALERT = 3
 # for everyone). The edge is kept out of that robot's routes for BLOCKED_AVOID_S. Darren, 12 December 2026.
 BLOCKED_REROUTE_S = 60.0
 BLOCKED_AVOID_S = 600.0
+# A robot a person drives in MANUAL keeps its mission; an alert if it is not back in AUTOMATIC within this
+# (Darren, 14 December 2026: ICD, Manual and service modes).
+MANUAL_ALERT_S = 600.0
+# A robot reporting stuck (ICD Errors: no progress along a released path for 30 s, nothing seen in the way) gets an
+# alert after this: GZ01 stood 12 minutes on mission 2938 with none (Darren, 14 December 2026, WIP-0001 step 7).
+STUCK_ALERT_S = 120.0
 
 
 @dataclass
@@ -145,6 +151,8 @@ class Dispatcher:
         self.refusals = {}     # robot id -> orders not taken in a row (REFUSALS_BEFORE_ALERT)
         self.blocked = {}      # robot key -> (edge, since): reporting pathBlocked on that edge (BLOCKED_REROUTE_S)
         self.avoid = {}        # robot id -> {edge: until}: edges kept out of its own routes after a reroute
+        self.taken_over = {}   # mission id -> (since, order id the robot dropped): its robot was taken into MANUAL
+        self.stuck_since = {}  # robot key -> when it first reported stuck, this time (STUCK_ALERT_S)
 
     # The step.
 
@@ -184,6 +192,7 @@ class Dispatcher:
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
+        self._stuck_alerts(views, active, now)
         self._turn_back(views, now)
         self._reroute_blocked(views, now)
         self._replan_runs(views, now)
@@ -321,6 +330,8 @@ class Dispatcher:
 
     def _signature(self, mission, view, now):
         """What following a mission depends on. None: follow it whatever (it has timers running)."""
+        if mission.pk in self.taken_over:
+            return None   # the MANUAL alert's timer (_taken_over)
         ours = view.live.get('order_id') == mission.order_id
         if (mission.status in (Status.IRRADIATING, Status.AT_AREA) or not ours
                 or mission.kind == Mission.Kind.PATROL):
@@ -365,13 +376,21 @@ class Dispatcher:
                         orders.action('stopCharging', f'm{mission.pk}-charge-stop', 'NONE'))))
                 self._end(mission, Status.CANCELLED, at, 'cancelled at the operator\'s request')
                 return
+            mode = view.live.get('operating_mode')
             if view.problem:
                 if own:   # nothing to requeue: the FMS sends it again once the robot is well
                     self.traffic.cancel(view.key, now, mission.order_id)
                     return self._end(mission, Status.CANCELLED, at, f'{view.robot.name}: {view.problem}')
+                if (mission.kind == Mission.Kind.TRANSPORT and mode in ('MANUAL', 'SERVICE')
+                        and view.live.get('online') and view.robot.status == Robot.Status.ACTIVE):
+                    return self._taken_over(mission, view, mode, now, at)
                 self._robot_trouble(mission, view, now, at)
                 return
+            if mission.pk in self.taken_over:
+                self._back_from_manual(mission, view, at)
             if not ours:
+                if view.robot.pk in self.replan:
+                    return   # its run is sent again once it has stopped (_replan_runs): not an order refused
                 # Judged on what the robot said after the order had time to arrive, not on time since sending.
                 reported = view.reported_at if view.reported_at is not None else now
                 if mission.order_sent_at and mission.order_sent_at.timestamp() > now:
@@ -401,10 +420,12 @@ class Dispatcher:
 
     def _follow_transport(self, mission, view, now, at):
         actions = view.live.get('actions') or {}
-        if view.robot.pk in self.replan or actions.get(f'{mission.order_id}-cancel') is not None:
+        if (view.robot.pk in self.replan or actions.get(f'{mission.order_id}-cancel') is not None
+                or self.taken_over.get(mission.pk, (None, None))[1] == mission.order_id):
             # The FMS cancelled this order to send the work again (a way closed, the 60 s reroute, a run that lost
             # a mission). VDA 5050 reports every action of a cancelled order not yet done as FAILED: those are
             # the cancel's, not a pick or drop that failed. Found when GZ01 was rerouted (WIP-0001 step 7).
+            # Likewise an order a robot dropped when a person took it into MANUAL (_taken_over).
             return
         pick, drop = actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission))
         if 'FAILED' in (pick, drop):
@@ -483,6 +504,65 @@ class Dispatcher:
                 if now - started > LAMP_START_TIMEOUT_S:
                     return self._end(mission, Status.FAILED, at, f'{view.robot.name} did not turn its lamp on')
             mission.save()
+
+    def _taken_over(self, mission, view, mode, now, at):
+        """A person has taken a transport's robot over (ICD, Manual and service modes; Darren, 14 December 2026).
+        The robot drops its order on any takeover, its actions FAILED (amr CONVENTIONS 21): those are not a pick or
+        drop that failed. SERVICE (maintenance): the mission fails and staff are alerted, with the load still
+        aboard if it had one. MANUAL (someone moving it, say out of a bed's way): the mission stays with it and its
+        run is sent again from where it stands once it is back in AUTOMATIC (_replan_runs), loaded or not; an
+        alert if it is not back within MANUAL_ALERT_S."""
+        name = view.robot.name
+        if mode == 'SERVICE':
+            self.taken_over.pop(mission.pk, None)
+            alerts.clear_alert(f'manual:{view.key}', at=at)
+            self._leave_run(mission, view, now)
+            if mission.status in LOADED_OR_LATER:
+                where = mission.compartment or 1
+                self.aboard.setdefault(view.key, set()).add(str(where))
+                alerts.raise_alert(f'aboard:{view.key}:{where}', Alert.Kind.MISSION_FAILED, Alert.Severity.CRITICAL,
+                                   f'The load for mission {mission.pk} is still on {name} (compartment {where}): '
+                                   f'it was taken into service mode before delivering it. Someone must take it off.',
+                                   robot=view.robot, mission=mission, at=at)
+            return self._end(mission, Status.FAILED, at, f'{name} was taken into service mode')
+        if mission.pk not in self.taken_over:
+            self.taken_over[mission.pk] = (now, mission.order_id)
+            self.traffic.cancel(view.key, now, mission.order_id)   # it dropped the order: traffic lets go of it
+            self.replan.add(view.robot.pk)
+            fleetlog.log(logger, logging.WARNING, 'robot in manual mode: its mission kept, sent again when back',
+                         robot=view.key, mission=mission.pk)
+        if now - self.taken_over[mission.pk][0] >= MANUAL_ALERT_S:
+            alerts.raise_alert(f'manual:{view.key}', Alert.Kind.FAULT, Alert.Severity.WARNING,
+                               f'{name} has been in manual mode for over {round(MANUAL_ALERT_S / 60)} minutes with '
+                               f'mission {mission.pk}. The mission is sent again once it is back in automatic.',
+                               robot=view.robot, mission=mission, at=at)
+
+    def _back_from_manual(self, mission, view, at):
+        """Back in AUTOMATIC: the alert, if any, clears; the takeover is over once the run has been sent again."""
+        alerts.clear_alert(f'manual:{view.key}', at=at)
+        if mission.order_id != self.taken_over[mission.pk][1]:
+            del self.taken_over[mission.pk]
+
+    def _stuck_alerts(self, views, active, now):
+        """An alert for a robot that has reported stuck for STUCK_ALERT_S, cleared once it stops reporting it. Not
+        the traffic's 'kept waiting' alert: this robot is held up by itself (localisation, drive, its planner)."""
+        missions = {m.robot_id: m for m in active if m.status in WITH_ROBOT}
+        for pk, view in views.items():
+            if not view.live.get('online'):
+                continue   # offline has its own alert; the stuck one stays as it was until the robot is heard again
+            stuck = next((e for e in view.live.get('errors') or [] if e.get('type') == 'stuck'), None)
+            if stuck is None:
+                if self.stuck_since.pop(view.key, None) is not None:
+                    alerts.clear_alert(f'robot-stuck:{view.key}', at=_dt(now))
+                continue
+            since = self.stuck_since.setdefault(view.key, now)
+            if now - since >= STUCK_ALERT_S:
+                mission = missions.get(pk)
+                with_ = f' with mission {mission.pk}' if mission else ''
+                alerts.raise_alert(f'robot-stuck:{view.key}', Alert.Kind.FAULT, Alert.Severity.WARNING,
+                                   f'{view.robot.name} has reported stuck{with_} for over {round(STUCK_ALERT_S / 60)} '
+                                   f'minutes: {stuck.get("description") or "no progress along its path"}. '
+                                   f'Someone should look at it.', robot=view.robot, mission=mission, at=_dt(now))
 
     def _robot_trouble(self, mission, view, now, at):
         if mission.status in LOADED_OR_LATER or mission.status == Status.IRRADIATING:
@@ -606,8 +686,9 @@ class Dispatcher:
             if view is None:
                 self.replan.discard(pk)
                 continue
-            if view.problem or view.stale or not view.order_done or self.traffic.busy(view.key):
-                continue   # once it has stopped and traffic has let go of its old order
+            if (view.problem or view.stale or not view.order_done or self.traffic.busy(view.key)
+                    or view.node is None or view.routes is None):
+                continue   # once it has stopped, at a node, and traffic has let go of its old order
             self.replan.discard(pk)
             left = list(Mission.objects.filter(robot_id=pk, kind=Mission.Kind.TRANSPORT, status__in=WITH_ROBOT)
                         .select_related('source', 'destination'))

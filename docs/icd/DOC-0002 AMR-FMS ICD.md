@@ -21,6 +21,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Leaving a charger, speed limits, and the robot never deciding to charge by itself.
 - Errors: `validationError` for an order or instant action that fails the JSON Schemas; `mapDownloadRefused` also covers a malformed package (12 December 2026, from the robot adapter).
 - JSON Schemas: absolute `$id` values, so older validators resolve them (12 December 2026).
+- Manual and service modes: the robot drops its order on a takeover; `MANUAL` keeps the mission and sends it again when the robot is back, `SERVICE` fails it (14 December 2026).
 - Built in the FMS (commit f6b9f60): order updates sent again until shown; the map push in two steps, with refusals shown and the first map pushed; rollbacks that loosen zones need a second person.
 
 ### Changes from Draft 1
@@ -390,7 +391,11 @@ The FMS gives a robot work again by itself, with no operator step, once all of t
 ### Manual and service modes
 
 - When a person takes a robot over, it reports `operatingMode` `MANUAL` (driving it) or `SERVICE` (maintenance). It refuses orders with `orderError` until it is back in `AUTOMATIC`, and keeps reporting `state` throughout.
-- The FMS gives it no new work and treats its missions as for a `FATAL` error. It is to keep the node nearest the robot reserved as it moves, so other robots keep clear of it. FMS: to build (that reservation).
+- On a takeover the robot drops its order: it stops, reports every action of that order not yet done as `FAILED`, and keeps the order's `orderId`. Loads stay aboard and in `state.loads`.
+- The FMS gives it no new work. It is to keep the node nearest the robot reserved as it moves, so other robots keep clear of it. FMS: to build (that reservation). What happens to a transport mission the robot had depends on the mode (decided 14 December 2026):
+  - `SERVICE` (maintenance): the mission fails and staff are alerted. A load still aboard gets its own alert, and someone takes it off.
+  - `MANUAL` (a person driving it, for example moving it out of a bed's way): the mission stays with the robot, and the actions dropped by the takeover do not count as a failed pick or drop. Once the robot is back in `AUTOMATIC`, the FMS sends what is left of the job again, as a new order from the robot's node: straight to the drop if the load is aboard. If the robot is not back in `AUTOMATIC` within 10 minutes, the FMS raises an alert, and the mission still waits for it.
+  - Other missions (UV, charging, patrol) are treated as for a `FATAL` error.
 - Back in `AUTOMATIC`, the robot must be within 1.0 m of a node; the FMS then sends work as normal. If it is not, it reports `noRouteError` on the next order and a person moves it.
 
 ## Message formats

@@ -83,6 +83,7 @@ class VirtualRobot:
         self.last_heartbeat = None
         self.paused = False
         self.e_stop = 'NONE'
+        self.mode = 'AUTOMATIC'   # operatingMode: MANUAL or SERVICE while a person has it (take_over)
         self.faults = {}     # kind -> until (sim seconds) or None for until cleared
         self.lamp_requested = False
         self.lamp_until = None
@@ -128,6 +129,9 @@ class VirtualRobot:
             self.nodes = keep + nodes
             self.edges.update(edges)
             self.order_update_id = body['orderUpdateId']
+            return
+        if self.mode != 'AUTOMATIC':
+            self._error('orderError', 'WARNING', f'order {body["orderId"]} refused: in {self.mode} mode')
             return
         if self.order_active():
             self._error('orderError', 'WARNING', f'order {body["orderId"]} refused: still running {self.order_id}')
@@ -240,6 +244,22 @@ class VirtualRobot:
         return True
 
     # Faults.
+
+    def take_over(self, mode):
+        """A person takes the robot over (MANUAL, SERVICE) or hands it back (AUTOMATIC). On a takeover it drops its
+        order as the ICD has it (amr CONVENTIONS 21): it stops, and every action not done is FAILED; it keeps the
+        order's id. Orders are refused until it is back in AUTOMATIC."""
+        if mode != 'AUTOMATIC' and self.mode == 'AUTOMATIC':
+            if self.running:
+                self._action_state(self.running[0]['actionId'], self.running[0]['actionType'], 'FAILED')
+            for a in self.pending + [a for n in self.nodes[self.next_i:] for a in n.get('actions', [])]:
+                self._action_state(a['actionId'], a['actionType'], 'FAILED')
+            self.nodes, self.edges, self.next_i, self.pending, self.running = [], {}, 0, [], None
+            self.v = self.omega = 0.0
+        if mode == 'AUTOMATIC':
+            self.errors_extra = [e for e in self.errors_extra if e['errorType'] != 'orderError']
+        self.mode = mode
+        self.dirty = True
 
     def inject(self, kind, now, duration=None, params=None):
         if kind == 'battery':
@@ -530,7 +550,7 @@ class VirtualRobot:
             'orderId': self.order_id, 'orderUpdateId': self.order_update_id,
             'lastNodeId': self.last_node_id, 'lastNodeSequenceId': self.last_node_seq,
             'driving': self.v > 0.001 or self.omega != 0, 'paused': self.paused,
-            'operatingMode': 'AUTOMATIC',
+            'operatingMode': self.mode,
             'nodeStates': [{'nodeId': n['nodeId'], 'sequenceId': n['sequenceId'], 'released': n['released']}
                            for n in remaining],
             'edgeStates': edges,

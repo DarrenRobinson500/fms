@@ -100,34 +100,129 @@ class FaultTest(TestCase):
         self.assertEqual((mission.status, mission.robot.serial), ('closed', robot))
         self.assertFalse(StatusLog.objects.filter(mission=mission, to_status='queued').exclude(from_status='validated').exists())
 
-    def test_a_robot_a_person_takes_over_loses_unloaded_work_and_gets_none(self):
-        # ICD Draft 3, Recovery: MANUAL (or SERVICE) is treated as a fatal error; back in AUTOMATIC, it works again.
+    def take_over(self, h, mission, mode, when='to_source'):
+        """Runs until the mission reaches when, then a person takes its robot over (the simulated robot drops its
+        order as the ICD has it). Returns the robot's serial."""
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == when)
+        serial = self.assigned(h, mission)
+        h.sim.robots[serial].take_over(mode)
+        return serial
+
+    def test_manual_before_loading_keeps_the_mission_and_sends_it_again_when_back(self):
+        # Darren, 14 December 2026 (ICD, Manual and service modes): someone moving a robot aside should not
+        # lose the delivery.
         h = self.harness()
         mission = ask(h.stations, now=at(h.now))
         h.missions.append(mission.pk)
-        h.run(3)
-        first = self.assigned(h, mission)
-        robot = h.sim.robots[first]
-        plain = robot.state
-        mode = {'now': 'MANUAL'}
-
-        def state(now):
-            return {**plain(now), 'operatingMode': mode['now']}
-        robot.state = state
-        h.run(400, until=all_ended)
-        mission.refresh_from_db()
-        self.assertEqual(mission.status, 'closed')
-        self.assertNotEqual(mission.robot.serial, first)
-        requeued = StatusLog.objects.get(mission=mission, to_status='queued', from_status__in=['assigned', 'to_source'])
-        self.assertIn('in manual mode', requeued.reason)
+        serial = self.take_over(h, mission, 'MANUAL')
+        h.run(5)
+        dropped = Mission.objects.get(pk=mission.pk).order_id
         later = ask(h.stations, now=at(h.now))
         h.missions.append(later.pk)
-        h.run(3)
-        self.assertNotEqual(self.assigned(h, later), first, 'no work while a person has it')
-        self.assertEqual(self.problem(h, first), 'in manual mode')
-        mode['now'] = 'AUTOMATIC'
-        h.run(3)
-        self.assertEqual(self.problem(h, first), '')
+        h.run(20)
+        self.assertEqual(self.assigned(h, mission), serial, 'kept by its robot')
+        self.assertNotEqual(self.assigned(h, later), serial, 'no new work while a person has it')
+        self.assertEqual(self.problem(h, serial), 'in manual mode')
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'to_source')
+        h.sim.robots[serial].take_over('AUTOMATIC')
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('closed', serial))
+        self.assertNotEqual(mission.order_id, dropped, 'sent again as a new order')
+        self.assertFalse(StatusLog.objects.filter(mission=mission, to_status__in=['queued', 'failed'])
+                         .exclude(from_status='validated').exists())
+        self.assertFalse(Alert.objects.filter(key__startswith='manual:').exists(), 'back well within 10 minutes')
+
+    def test_manual_with_the_load_aboard_goes_straight_on_to_the_drop(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        serial = self.take_over(h, mission, 'MANUAL', when='in_transit')
+        h.run(10)
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'in_transit', 'its dropped drop is no failure')
+        h.sim.robots[serial].take_over('AUTOMATIC')
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('closed', serial))
+        self.assertEqual(StatusLog.objects.filter(mission=mission, to_status='loaded').count(), 1, 'picked once')
+
+    def test_manual_for_over_ten_minutes_raises_an_alert_that_clears_when_it_is_back(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        serial = self.take_over(h, mission, 'MANUAL')
+        h.run(590)
+        self.assertFalse(Alert.objects.filter(key__startswith='manual:').exists())
+        h.run(20)
+        alert = Alert.objects.get(key__startswith='manual:')
+        self.assertEqual((alert.severity, alert.cleared_at, alert.mission_id), ('warning', None, mission.pk))
+        self.assertIn('manual mode for over 10 minutes', alert.message)
+        h.sim.robots[serial].take_over('AUTOMATIC')
+        h.run(400, until=all_ended)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.cleared_at)
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'closed')
+
+    def test_service_fails_the_mission_and_says_the_load_is_still_aboard(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        serial = self.take_over(h, mission, 'SERVICE', when='in_transit')
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertIn('taken into service mode', mission.log.last().reason)
+        aboard = Alert.objects.get(key__startswith=f'aboard:', mission=mission)
+        self.assertEqual(aboard.severity, 'critical')
+        self.assertTrue(Alert.objects.filter(key=f'mission:{mission.pk}').exists(), 'staff alerted')
+        later = ask(h.stations, now=at(h.now))
+        h.missions.append(later.pk)
+        h.run(20)
+        self.assertNotEqual(self.assigned(h, later), serial, 'no work in service mode')
+
+    def test_service_before_loading_fails_the_mission_too(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        self.take_over(h, mission, 'SERVICE')
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertFalse(Alert.objects.filter(key__startswith='aboard:').exists(), 'nothing aboard')
+
+    def test_a_robot_reporting_stuck_for_two_minutes_raises_an_alert_cleared_when_it_moves_on(self):
+        # GZ01 stood 12 minutes on mission 2938 with stuck and no alert (WIP-0001 step 7).
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        serial = self.assigned(h, mission)
+        robot = h.sim.robots[serial]
+        plain = robot.state
+        stuck = {'now': True}
+
+        def state(now):
+            body = plain(now)
+            if stuck['now']:
+                body['errors'] = body['errors'] + [{'errorType': 'stuck', 'errorLevel': 'WARNING', 'errorReferences': [],
+                                                    'errorDescription': 'No progress for 30 s towards G01'}]
+            return body
+        robot.state = state
+        moving = robot.step
+        robot.step = lambda *args, **kwargs: None   # held where it is, as GZ01 was
+        h.run(110)
+        self.assertFalse(Alert.objects.filter(key__startswith='robot-stuck:').exists(), 'not before 2 minutes')
+        h.run(20)
+        alert = Alert.objects.get(key__startswith='robot-stuck:')
+        self.assertEqual((alert.kind, alert.severity, alert.mission_id), ('fault', 'warning', mission.pk))
+        self.assertIn(f'with mission {mission.pk} for over 2 minutes: No progress for 30 s towards G01', alert.message)
+        stuck['now'] = False
+        robot.step = moving
+        h.run(5)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.cleared_at)
+        h.run(400, until=all_ended)
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'closed')
 
     def test_a_robot_paused_at_its_button_keeps_its_mission_and_gets_no_new_work(self):
         # ICD Draft 3, Pause button: someone beside the robot paused it, so its work waits with it.
