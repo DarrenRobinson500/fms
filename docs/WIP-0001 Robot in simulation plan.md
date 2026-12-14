@@ -14,7 +14,7 @@ The master copy is WIP-0001 in the FMS Documents editor. A copy is kept in the f
 
 ## Steps
 
-| # | Step | Who | Done when |
+| \# | Step | Who | Done when |
 | --- | --- | --- | --- |
 | 1 ✓ | ROS 2 Jazzy, Gazebo and Nav2 running on the Nitro (Ubuntu 24.04) with a stock robot | Nitro | A stock robot drives to a goal in Gazebo |
 | 2 ✓ | Wi-Fi link: the FMS laptop's Mosquitto reachable from the Nitro. Windows firewall opened for the broker (Darren's OK), then TLS client certificates as the ICD has them | Fleet, then Nitro | The Nitro receives the FMS heartbeat `instantActions` |
@@ -51,11 +51,35 @@ Darren's choices, 12 December 2026.
 
 The lidar is a stand-in. Alex, the mechatronics engineer, is choosing the sensors and expects to name the type within days. For the prototypes he will probably trial 2 or 3 lidars, and the same for the other sensors, to choose between them. So the Gazebo robot keeps its sensor settings in one place that can be swapped, and adding a second sensor (a depth camera, step 7) shouldn't need the robot rebuilt.
 
+## Conformance results
+
+The ICD's checklist (DOC-0002, Conformance testing, "Checks every stage repeats") is a template: its boxes stay empty, and each stage's results are recorded here. **Passed** means seen live with the FMS. **Gazebo only** means Nitro saw it pass in Gazebo, without the FMS; the FMS has not seen it yet. **Partly** says which part is still open. Evidence is in Progress below and in the commits named.
+
+| Check (DOC-0002) | 1\. Desktop (Gazebo / FMS) | 2\. Orin Nano | 3\. Prototypes | 4\. 20 units |
+| --- | --- | --- | --- | --- |
+| Connect: `ONLINE`, factsheet, state at 2 Hz or faster; `CONNECTIONBROKEN` within 4 s; reconnects by itself | Passed 13 December: state 2.4 Hz; `CONNECTIONBROKEN` 3.3 s after the network froze, `ONLINE` 1.05 s after it thawed | Not yet | Not yet | Not yet |
+| Every message valid against the JSON Schemas | Passed 12 December (amr 64dbd09); not yet rechecked for every message type | Not yet | Not yet | Not yet |
+| Order with updates: released edges only, inside each corridor, holds at the end of what is released | Passed 13 December: corridors on every edge (fms 319718f, amr 4b76eff), missions 2929 and 2930 | Not yet | Not yet | Not yet |
+| Repeated update ignored; wrong-node update refused (`orderUpdateError`); repeated `actionId` not run twice | Passed 14 December, on mission 2935 (test script injecting beside the FMS): its order sent again 3 times unchanged, ignored with no error; an update numbered 101 starting at G01 instead of the last released G00\_01 refused with `orderUpdateError` in 0.1 s, logged by the FMS, cleared when the FMS's next real update was taken 18 s later, no alert, and 2935 delivered; `startPause` sent again with its old `actionId` after a `stopPause` did not pause it | Not yet | Not yet | Not yet |
+| `pick` and `drop`: confirm button, full compartment `FAILED`, no confirm within `confirmTimeout_s` `FAILED` | Partly: confirm button with the FMS 14 December (mission 2930); the two failures Gazebo only | Not yet | Not yet | Not yet |
+| Dock and charge: `finePositioning` at a charger, `startCharging`, `stopCharging`; an order off the charger ends the charge | Passed 14 December: GZ01 at 50% sent to Charger 1 by the FMS itself (charge mission 2931), docked 0.044 m and 0.1° from the docking pose, charged at 0.1 %/s; at 60% the FMS gave it transport 2932, sent `stopCharging` and an order off the charger, and 2932 was delivered | Not yet | Not yet | Not yet |
+| Pause button: `stopPause` does not resume it, a second press does, both pauses needed to resume | Gazebo only | Not yet | Not yet | Not yet |
+| Speed: never above the lowest of edge, slow zone and own cap | Partly, 14 December: 0.300 m/s throughout the 0.3 m/s slow band on floor9-v3, about 0.5 m/s either side (mission 2930); an edge limit below the robot's own not yet tried | Not yet | Not yet | Not yet |
+| Blocked: `pathBlocked` after 5 s; `stuck` after 30 s | Partly: `pathBlocked` with the FMS 12 and 13 December (box tests); `stuck` Gazebo only | Not yet | Not yet | Not yet |
+| `startPause`, `stopPause`, `cancelOrder` mid-edge; back to the last node; `pathBlocked` when the way back is blocked | Partly: cancel mid-edge and back to the last node passed 13 December (amr 642bd23, 25 of 25); the rest Gazebo only | Not yet | Not yet | Not yet |
+| UV-C: interlocks, lamps never back on by themselves, refused in `uv_prohibited` | Not yet: no lamp on the Gazebo robot | Not yet | Not yet | Not yet |
+| Link loss: 2 s carries on, 4 s holds at the next node, lamps off; reconnects | Passed 13 December (amr c252f99, 8 of 8) | Not yet | Not yet | Not yet |
+| Map push: package taken; refusals; enable refused while busy; hash vectors; keep-out and slow zones obeyed | Partly: all but keep-out passed 13 and 14 December (floor9-v2, floor9-v3 with a slow zone); keep-out needs a map with one | Not yet | Not yet | Not yet |
+| Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot | Passed: `initPosition` 12 December; from its stored pose after restarts on 14 December | Not yet | Not yet | Not yet |
+| `MANUAL`: orders refused, back to work in `AUTOMATIC` | Passed 14 December, with the takeover rule (CONVENTIONS 143): GZ01 put in `MANUAL` just after its pick on mission 2934 dropped its order (drop `FAILED`, load kept); the FMS kept the mission in transit with no failure or alert; back in `AUTOMATIC` 63 s later, it was sent a new order from West 1 straight to the drop within a second, and 2934 was delivered. `SERVICE` tested on the FMS's simulated robots only | Not yet | Not yet | Not yet |
+| `mapChanges`: an obstacle in a corridor shows in the FMS within 5 s | Passed 14 December on the rerun (mission 2938, amr 5b6426e: the robot now reports what it sees off the map as soon as it sees it, as the ICD says, not only once `pathBlocked` holds; the live map fetches changes every 2 s, not 10). Box placed 5 m ahead of GZ01 at 07:06:47.60 UTC: first `mapChanges` at the broker 0.09 s later, the FMS's map change recorded 1.1 s after placing, so on the live map within about 3 s. Classified transient once removed. The first run (mission 2936) took 16.7 s. Two robot-side faults found and fixed on the way: the wider look reported a shelf face 5 to 6 m off as an obstacle while turning (amr 0499dbc), and after the box was removed Nav2 kept it in its costmap, so GZ01 was stuck 12 minutes on mission 2938 (amr fc4b50c: beams with no return clear the costmap). Third run, mission 2940: first `mapChanges` at the broker 0.08 s after the box was placed, the FMS's record 0.8 s after, no false candidates, and GZ01 drove on by itself 2 s after the box was removed | Not yet | Not yet | Not yet |
+| Every error type raised, seen in the FMS, and cleared as the table says | Gazebo only | Not yet | Not yet | Not yet |
+
 ## Progress
 
 | Date | Step | What happened |
 | --- | --- | --- |
-| 12 December 2026 | | Plan agreed with Darren |
+| 12 December 2026 |  | Plan agreed with Darren |
 | 12 December 2026 | 1 done | Nitro: a stock TurtleBot3 (waffle) drove under Nav2 in Gazebo Harmonic to (1.5, 0.5), 4.3 m from its spawn point; Nav2 reported SUCCEEDED. Rendered on the RTX 3060. ROS 2 Jazzy in a container (amr decision 1): amr `docker/` (Dockerfile, run.sh, drive_to_goal.py), amr 401c6b1 |
 | 12 December 2026 | 2, first half | Windows firewall opened for TCP 1883 from the local subnet (Darren's OK). The Nitro (192.168.1.122) received the FMS heartbeat from 192.168.1.108:1883, plain MQTT: 50 robots' topics at 0.94 to 0.95 per second, valid against instantActions.schema.json. It showed FMS timestamps with 6 decimal places where the ICD says up to 3: fixed in fms. Next: TLS client certificates |
 | 12 December 2026 | 2 done | TLS on the dev broker: listener 8883 needs a client certificate from the dev CA (deploy/dev/mqtt-tls.sh), the CN is the robot's serial and the ACL limits it to its own topics; 1883 now on 127.0.0.1 only, firewall opens 8883 only. Robots keep their own keys and send a CSR. amr/GZ01 signed, and registered in the FMS (model Gazebo TurtleBot3 waffle, in maintenance until step 6). Nitro: TLS 1.3 with hostname checking; no certificate is refused (alert 116); another robot's topic delivers nothing; plain 1883 unreachable |
