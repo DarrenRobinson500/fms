@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { FakeSocket, posts, serve, useFakeSockets } from './testing'
 import { RECONNECT_MS } from './useFleetFeed'
+import { CHANGES_POLL_MS } from './pages/MapPage'
 
 const OPERATOR = { id: 1, display_name: 'Olive', apps: ['operator'],
   capabilities: ['operator.fleet_resume', 'operator.fleet_stop', 'operator.mission_control', 'operator.missions'] }
@@ -78,6 +79,11 @@ describe('operator screen', () => {
       expect(screen.getByTestId('feed').textContent).toBe('Live')
       expect(screen.getByTestId('robot-Tug 1').getAttribute('transform')).toBe('translate(1,0) rotate(0)')
       expect(screen.getByTestId('robot-Tug 2')).toBeTruthy()
+      // Every node's name, half the size of a station's name.
+      expect(['A', 'B', 'C'].map(k => screen.getByTestId(`node-label-${k}`).textContent)).toEqual(['A', 'B', 'C'])
+      const station = screen.getByText('Pharmacy')
+      expect(Number(screen.getByTestId('node-label-C').getAttribute('font-size')))
+        .toBeCloseTo(Number(station.getAttribute('font-size')) / 2)
       expect(screen.getByTestId('traffic-acme/R1').querySelectorAll('polyline')).toHaveLength(2)   // released and horizon
       expect(screen.getByText('Mission 55: in transit')).toBeTruthy()
       // Where each mission goes: on its robot's row and in the missions list, with those still waiting.
@@ -99,7 +105,7 @@ describe('operator screen', () => {
       expect(screen.getByTestId('colour-Tug 1').style.backgroundColor)
         .not.toBe(screen.getByTestId('colour-Tug 2').style.backgroundColor)
       const labels = [...screen.getByRole('img', { name: 'Live map' }).querySelectorAll('text')].map(t => t.textContent)
-      expect(labels).toEqual(['Pharmacy'])
+      expect(labels.sort()).toEqual(['A', 'B', 'C', 'Pharmacy'])   // stations and nodes, no robot names
     })
 
     it('draws what robots have seen that the map does not have, with the edges it closes', async () => {
@@ -114,6 +120,23 @@ describe('operator screen', () => {
       expect(drawn.querySelectorAll('line')).toHaveLength(1)
       expect(drawn.querySelector('title').textContent).toBe('Hazard: blocking, seen on 1 pass(es)')
       expect(screen.queryByTestId('change-10')).toBeNull()   // not yet classified: not drawn
+    })
+
+    it('shows a change a robot has just reported within the ICD\'s 5 s', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const box = { id: 11, kind: 'obstacle', klass: 'semi_static', status: 'blocking', x_m: 7.5, y_m: 0, radius_m: 0.3,
+        passes: 1, edges: [] }
+      let open = []
+      api({ extra: { 'GET /api/map/changes/?floor=7&open=1': () => open } })
+      at('/map')
+      render(<App />)
+      await screen.findByTestId('node-label-A')
+      expect(screen.queryByTestId('change-11')).toBeNull()
+      open = [box]
+      await act(async () => { vi.advanceTimersByTime(CHANGES_POLL_MS) })
+      expect(await screen.findByTestId('change-11')).toBeTruthy()
+      expect(CHANGES_POLL_MS).toBeLessThanOrEqual(2000)
+      vi.useRealTimers()
     })
 
     it('moves a robot when a new position arrives, without reloading', async () => {
@@ -359,6 +382,24 @@ describe('operator screen', () => {
       expect(await screen.findByText('Tug 2 has a fault: drive motor')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }))
       await waitFor(() => expect(posts(fetchMock)).toEqual([['/api/fleet/alerts/9/acknowledge/', {}]]))
+    })
+
+    it('acknowledges an alert from the live map', async () => {
+      const fetchMock = api({ extra: { 'POST /api/fleet/alerts/9/acknowledge/': { id: 9 } } })
+      at('/map')
+      render(<App />)
+      await waitFor(() => expect(FakeSocket.last()).toBeTruthy())
+      const socket = FakeSocket.last()
+      act(() => {
+        socket.open()
+        socket.receive({ type: 'alerts', alerts: [
+          { id: 9, severity: 'warning', message: 'Tug 2 is waiting', acknowledged_at: null },
+          { id: 10, severity: 'critical', message: 'Tug 1 has a fault', acknowledged_at: '2026-12-14T06:00:00Z' }] })
+      })
+      expect(screen.getAllByRole('button', { name: /^Acknowledge/ })).toHaveLength(1)   // not the one already done
+      fireEvent.click(screen.getByRole('button', { name: 'Acknowledge: Tug 2 is waiting' }))
+      await waitFor(() => expect(posts(fetchMock)).toEqual([['/api/fleet/alerts/9/acknowledge/', {}]]))
+      await waitFor(() => expect(screen.getAllByText('Acknowledged')).toHaveLength(2))
     })
 
     it('counts open alerts in the menu, in red if any is critical', async () => {

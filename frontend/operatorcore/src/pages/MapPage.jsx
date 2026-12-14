@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ErrorText, inputCls } from '../../../shared/AppShell'
+import { ErrorText, inputCls, linkButtonCls } from '../../../shared/AppShell'
 import useTitle from '../../../shared/useTitle'
-import { getCurrentMap, getGraph, getOpenChanges } from '../api'
+import { acknowledgeAlert, getCurrentMap, getGraph, getOpenChanges } from '../api'
 import CancelAll from '../components/CancelAll'
 import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
 import SetPosition from '../components/SetPosition'
@@ -11,10 +11,13 @@ import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
 // The live map (build spec S7): one floor at a time, updated over the WebSocket feed. Beside it the floor's
 // robots with what each is doing, its battery and mission, and whom it is waiting for; and the open alerts.
 // Map changes robots have seen (S9) are drawn on it, with the edges they close; the map itself is checked
-// every MAP_POLL_MS, so a newly published version (an approved change) replaces the old one.
+// every MAP_POLL_MS, so a newly published version (an approved change) replaces the old one. The open changes
+// are fetched every CHANGES_POLL_MS, so one a robot reports shows within the ICD's 5 s (conformance checklist:
+// mapChanges; it showed up to 10 s late in WIP-0001 step 7).
 
 export const FLOOR_KEY = 'fleet_floor'
-const MAP_POLL_MS = 10000
+export const MAP_POLL_MS = 10000
+export const CHANGES_POLL_MS = 2000
 
 function useFloorMap(floorId) {
   const [map, setMap] = useState({ version: null, graph: null, error: '', changes: [] })
@@ -35,11 +38,17 @@ function useFloorMap(floorId) {
       setMap({ version: res.data.version, graph: graph.ok ? graph.data : null, error: graph.ok ? '' : graph.error,
         changes: open })
     }
+    const loadChanges = async () => {
+      const changes = await getOpenChanges(floorId)
+      if (live && changes.ok) setMap(m => ({ ...m, changes: changes.data }))
+    }
     load()
     const timer = setInterval(load, MAP_POLL_MS)
+    const changesTimer = setInterval(loadChanges, CHANGES_POLL_MS)
     return () => {
       live = false
       clearInterval(timer)
+      clearInterval(changesTimer)
     }
   }, [floorId])
   return map
@@ -112,6 +121,40 @@ function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }
         )}
       </button>
     </li>
+  )
+}
+
+// The floor's open alerts, each with Acknowledge until someone has. An alert about a condition stays listed
+// until the condition ends; one about an event clears when acknowledged. The feed brings the change back
+// within a few seconds, so an acknowledged one is marked at once meanwhile.
+function AlertsPanel({ alerts }) {
+  const [done, setDone] = useState({})
+  const [error, setError] = useState('')
+  const acknowledge = async (id) => {
+    const res = await acknowledgeAlert(id)
+    if (!res.ok) return setError(res.error)
+    setError('')
+    setDone(d => ({ ...d, [id]: true }))
+  }
+  return (
+    <section className="bg-surface border border-border rounded-lg p-2">
+      <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Alerts ({alerts.length})</h2>
+      <ErrorText error={error} />
+      <ul className="text-sm space-y-1 px-2 pb-1">
+        {alerts.length === 0 && <li className="text-muted">None open.</li>}
+        {alerts.map(a => (
+          <li key={a.id} className="flex justify-between gap-2">
+            <span className={a.severity === 'critical' ? 'text-danger font-medium' : a.severity === 'warning' ? 'text-warning' : 'text-muted'}>
+              {a.message}
+            </span>
+            {a.acknowledged_at || done[a.id]
+              ? <span className="shrink-0 text-xs text-muted">Acknowledged</span>
+              : <button className={`${linkButtonCls} shrink-0`} onClick={() => acknowledge(a.id)}
+                aria-label={`Acknowledge: ${a.message}`}>Acknowledge</button>}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -190,17 +233,7 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
               ))}
             </ul>
           </section>
-          <section className="bg-surface border border-border rounded-lg p-2">
-            <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Alerts ({feed.alerts.length})</h2>
-            <ul className="text-sm space-y-1 px-2 pb-1">
-              {feed.alerts.length === 0 && <li className="text-muted">None open.</li>}
-              {feed.alerts.map(a => (
-                <li key={a.id} className={a.severity === 'critical' ? 'text-danger font-medium' : a.severity === 'warning' ? 'text-warning' : 'text-muted'}>
-                  {a.message}
-                </li>
-              ))}
-            </ul>
-          </section>
+          <AlertsPanel alerts={feed.alerts} />
           <MapKey />
         </aside>
       </div>

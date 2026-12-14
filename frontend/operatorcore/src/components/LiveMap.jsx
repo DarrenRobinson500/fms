@@ -217,6 +217,9 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
             <title>{n.station ? `${n.key}: ${n.station}` : n.key}</title>
           </circle>
           {n.station && <text x={n.x_m + r * 2.5} y={-n.y_m - r * 2.5} fontSize={r * 6} fill="#334155">{n.station}</text>}
+          {/* The node's own name, half the size of a station's and below it, so the two don't overlap. */}
+          <text x={n.x_m + r * 1.5} y={-n.y_m + r * 4} fontSize={r * 3} fill="#64748b" pointerEvents="none"
+            data-testid={`node-label-${n.key}`}>{n.key}</text>
         </g>
       ))}
       {robots.filter(rb => rb.x != null && rb.y != null).map((rb, i) => {
