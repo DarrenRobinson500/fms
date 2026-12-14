@@ -75,6 +75,15 @@ class ChecksTest(TempMediaMixin, APITestCase):
         f = self.finding(self.draft(graph_document(zones=[zone])), 'keep_out_crossed')
         self.assertEqual((f['level'], f['refs']['edges'], f['refs']['nodes']), ('warning', ['C-D'], []))
 
+    def test_a_keep_out_zone_over_a_lane_but_not_the_centre_line_is_flagged(self):
+        # C-D runs along y 5, 1.5 m wide: robots keep to lanes either side of the centre line.
+        lane = {'name': 'Bay', 'kind': 'keep_out', 'polygon': square(3, 5.3, 4, 5.9), 'parameters': {}}
+        f = self.finding(self.draft(graph_document(zones=[lane])), 'keep_out_crossed')
+        self.assertEqual((f['level'], f['refs']['edges']), ('warning', ['C-D']))
+        self.assertIn('0 edge(s), and 1 more edge(s) whose width it covers part of (C-D)', f['message'])
+        clear = {'name': 'Store', 'kind': 'keep_out', 'polygon': square(3, 5.8, 4, 6.5), 'parameters': {}}
+        self.assertNotIn('keep_out_crossed', self.codes(self.draft(graph_document(zones=[clear]))))
+
     def test_errors_stop_publishing(self):
         doc = graph_document()
         doc['nodes'].append({'key': 'Z', 'x_m': 1.0, 'y_m': 5.0})

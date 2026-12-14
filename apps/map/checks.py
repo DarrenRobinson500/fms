@@ -98,17 +98,27 @@ def run(version):
         elif z.kind == MapZone.Kind.KEEP_OUT:
             keep_out.append((z, shape(z.polygon)))
     for z, poly in keep_out:
+        # Robots drive in lanes either side of a two-way edge's centre line (traffic/graph.py), and anywhere
+        # in an edge's width to get round things, so a zone over any of the width is in their way, not only
+        # one over the centre line.
         inside = [n.key for n in nodes if poly.covers(Point(n.x_m, n.y_m))]
-        crossing = []
+        crossing, beside = [], []
         for e in edges:
             a, b = by_id[e.from_node_id], by_id[e.to_node_id]
-            if e.length_m > 1e-6 and LineString([(a.x_m, a.y_m), (b.x_m, b.y_m)]).intersects(poly):
+            if e.length_m <= 1e-6:
+                continue
+            line = LineString([(a.x_m, a.y_m), (b.x_m, b.y_m)])
+            if line.intersects(poly):
                 crossing.append(f'{a.key}-{b.key}')
-        if inside or crossing:
+            elif line.buffer(e.width_m / 2, cap_style=2).intersects(poly):
+                beside.append(f'{a.key}-{b.key}')
+        if inside or crossing or beside:
+            more = (f', and {len(beside)} more edge(s) whose width it covers part of '
+                    f'({", ".join(beside)}): robots driving in a lane there would run into it') if beside else ''
             findings.append(_finding(WARNING, 'keep_out_crossed',
                                      f'Keep-out zone {z.name} has route graph in it: '
-                                     f'{len(inside)} node(s) and {len(crossing)} edge(s).',
-                                     {'zones': [z.name], 'nodes': inside, 'edges': crossing}))
+                                     f'{len(inside)} node(s) and {len(crossing)} edge(s){more}.',
+                                     {'zones': [z.name], 'nodes': inside, 'edges': crossing + beside}))
 
     # The whole graph.
     if nodes:
