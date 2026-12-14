@@ -133,6 +133,29 @@ class FaultTest(TestCase):
                          .exclude(from_status='validated').exists())
         self.assertFalse(Alert.objects.filter(key__startswith='manual:').exists(), 'back well within 10 minutes')
 
+    def test_manual_on_the_way_to_park_is_parked_afresh_when_back(self):
+        # GZ01, put in MANUAL on its way to park, was sent nothing after AUTOMATIC (WIP-0001 step 7).
+        h = self.harness(robots=1)
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(400, until=all_ended)
+        serial = next(iter(h.sim.robots))
+        robot = h.sim.robots[serial]
+
+        def parking(h):
+            plan = next(iter(h.dispatcher.traffic.plans.values()), None)
+            return plan is not None and plan.kind == 'park' and robot.order_active()
+        h.run(60, until=parking)
+        self.assertTrue(parking(h), 'on its way to park')
+        first = next(iter(h.dispatcher.traffic.plans.values())).order_id
+        robot.take_over('MANUAL')
+        h.run(10)
+        robot.take_over('AUTOMATIC')
+        h.run(120, until=lambda h: robot.order_id not in (first, '') and not robot.order_active())
+        self.assertNotEqual(robot.order_id, first, 'sent a new park order')
+        self.assertFalse(robot.order_active(), 'and parked')
+        self.assertTrue(robot.order_id.startswith('park-'))
+
     def test_manual_with_the_load_aboard_goes_straight_on_to_the_drop(self):
         h = self.harness()
         mission = ask(h.stations, now=at(h.now))

@@ -193,6 +193,7 @@ class Dispatcher:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
         self._stuck_alerts(views, active, now)
+        self._taken_over_unasked(views, now)
         self._turn_back(views, now)
         self._reroute_blocked(views, now)
         self._replan_runs(views, now)
@@ -542,6 +543,21 @@ class Dispatcher:
         alerts.clear_alert(f'manual:{view.key}', at=at)
         if mission.order_id != self.taken_over[mission.pk][1]:
             del self.taken_over[mission.pk]
+
+    def _taken_over_unasked(self, views, now):
+        """A robot taken over (MANUAL, SERVICE) while on a trip no mission asked for, parking or moving aside for
+        traffic: it dropped the order (amr CONVENTIONS 21), so the trip is let go of, and once it is back in
+        AUTOMATIC it is parked afresh (_park). Missions' own orders are dealt with in _follow (_taken_over).
+        Found in WIP-0001 step 7: GZ01, put in MANUAL on its way to park, got nothing after AUTOMATIC."""
+        for pk, view in views.items():
+            if view.live.get('operating_mode') not in ('MANUAL', 'SERVICE') or not view.live.get('online'):
+                continue
+            plan = self.traffic.plans.get(view.key)
+            if plan is not None and plan.kind in ('park', 'nudge') and plan.cancelled_at is None:
+                self.traffic.cancel(view.key, now, plan.order_id)
+                self.parking.pop(pk, None)
+                fleetlog.log(logger, logging.INFO, f'robot taken over on a {plan.kind} trip: trip dropped',
+                             robot=view.key, order=plan.order_id)
 
     def _stuck_alerts(self, views, active, now):
         """An alert for a robot that has reported stuck for STUCK_ALERT_S, cleared once it stops reporting it. Not
