@@ -22,6 +22,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Errors: `validationError` for an order or instant action that fails the JSON Schemas; `mapDownloadRefused` also covers a malformed package (12 December 2026, from the robot adapter).
 - JSON Schemas: absolute `$id` values, so older validators resolve them (12 December 2026).
 - Manual and service modes: the robot drops its order on a takeover; `MANUAL` keeps the mission and sends it again when the robot is back, `SERVICE` fails it (14 December 2026).
+- An edge into a `keep_out` zone: the robot holds at the node before it and reports `pathBlocked` at once, not `stuck` 30 s later (15 December 2026, from the robot adapter, amr 7c23795).
 - Built in the FMS (commit f6b9f60): order updates sent again until shown; the map push in two steps, with refusals shown and the first map pushed; rollbacks that loosen zones need a second person.
 
 ### Changes from Draft 1
@@ -293,7 +294,7 @@ To load the grid into Nav2's map server, write a YAML beside it with `resolution
 
 | Zone kind | Parameters | Robot |
 | --- | --- | --- |
-| `keep_out` | none | Never drives inside, also when getting round something in a corridor (Nav2 keepout filter) |
+| `keep_out` | none | Never drives inside, also when getting round something in a corridor (Nav2 keepout filter). A released edge whose line, in its lane, comes within 0.33 m of one (half the robot's width and a little padding) is not driven: the robot stops at the node before it and reports `pathBlocked` at once |
 | `slow` | `max_speed_mps` | Keeps to that speed inside (Nav2 speed filter), as well as the edge's `maxSpeed` |
 | `no_stop` | none | Does not stop or hold inside, except for safety. The FMS puts no hold, parking or end of release inside one |
 | `one_way` | as set | Nothing: the FMS keeps traffic one way through its edges |
@@ -362,7 +363,7 @@ The robot reports each problem in `state.errors` for as long as it lasts, and ta
 | `lampFailure` | FATAL | A UV-C lamp or its sensor has failed | By maintenance, in `SERVICE` mode |
 | `batteryEmpty` | FATAL | Below the cut-off; the robot cannot move | Once charged above the cut-off |
 | `stuck` | WARNING | Released path, not paused, not blocked, and no progress along it for 30 s (localisation or drive trouble, a wheel caught) | When it moves along the path again |
-| `pathBlocked` | WARNING | Something has been in the way on a released edge for 5 s and it cannot pass inside the corridor, or it cannot return to its last node; description says what | When the way is clear or a new order takes it elsewhere |
+| `pathBlocked` | WARNING | Something has been in the way on a released edge for 5 s and it cannot pass inside the corridor, or it cannot return to its last node; or, as soon as it is released, an edge goes into a `keep_out` zone (the robot holds at the node before it, and `stuck` does not follow); description says what | When the way is clear or a new order (or `cancelOrder`) takes it elsewhere |
 | `noRouteError` | WARNING | The order does not start where the robot is | With the next order taken |
 | `validationError` | WARNING | An order or instant action is not valid against the JSON Schemas (a required field missing, a wrong type, or not JSON); it is refused whole, and nothing in it is taken | With the next order taken |
 | `orderError` | WARNING | A new order arrived while another is running, or while not `AUTOMATIC` | With the next order taken |
@@ -522,7 +523,7 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 - [ ] `startPause`, `stopPause`, `cancelOrder` mid-edge; back to the last node after the cancel, and `pathBlocked` when the way back is blocked
 - [ ] UV-C: `startIrradiation` with each interlock failing in turn; lamps never come back on by themselves; refused inside a `uv_prohibited` zone
 - [ ] Link loss: heartbeat stopped for 2 s (carries on), then 4 s (holds at the next node, lamps off); reconnect
-- [ ] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed
+- [ ] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed, and an edge into a keep-out zone gets `pathBlocked` at once
 - [ ] Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot
 - [ ] `MANUAL` mode: orders refused, back to work in `AUTOMATIC`
 - [ ] `mapChanges`: an obstacle placed in a corridor shows in the FMS within 5 s
