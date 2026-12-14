@@ -9,3 +9,12 @@ topic write uagv/v2/amr/GZ01/visualization
 topic write uagv/v2/amr/GZ01/connection
 topic write uagv/v2/amr/GZ01/factsheet
 topic write uagv/v2/amr/GZ01/mapChanges
+
+user GZ02
+topic read uagv/v2/amr/GZ02/order
+topic read uagv/v2/amr/GZ02/instantActions
+topic write uagv/v2/amr/GZ02/state
+topic write uagv/v2/amr/GZ02/visualization
+topic write uagv/v2/amr/GZ02/connection
+topic write uagv/v2/amr/GZ02/factsheet
+topic write uagv/v2/amr/GZ02/mapChanges
