@@ -44,6 +44,20 @@ class AllocatorTest(SimpleTestCase):
         result = allocate(needs[:3], [offer('A')], table(times))
         self.assertEqual(list(result.assignments), [3])
 
+    def test_a_low_mission_counts_as_normal_after_half_an_hour(self):
+        def claim(priority, minutes):
+            return allocator.defer_cost(need(1, priority, waited=minutes * 60))
+
+        # From the back of the normal queue: level with a normal one asked for half an hour after it.
+        self.assertEqual(claim('low', 90), claim('normal', 60))
+        self.assertLess(claim('low', 90), claim('normal', 61))
+        self.assertEqual(claim('low', 29), 0.3 * (300 + 29 * 60))
+        # Nothing else is raised, however long it waits: urgent work is not held up by a backlog.
+        self.assertEqual(claim('normal', 600), 300 + 36000)
+        self.assertEqual(claim('high', 600), 5 * (300 + 36000))
+        claims = [claim('low', m) for m in range(0, 200)]   # waiting longer never loses it its place
+        self.assertEqual(claims, sorted(claims))
+
     def test_lateness_is_weighted_by_priority(self):
         # Robot A is fast, B slow. Both missions are due in 60 s; the high one must get A.
         times = {(1, 'A'): 50, (1, 'B'): 90, (2, 'A'): 50, (2, 'B'): 90}

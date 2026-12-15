@@ -7,7 +7,9 @@ Cost of giving mission m to robot r:
   + battery penalty (seconds per % below the robot model's opportunistic charge level)
 
 Leaving m in the queue costs its priority weight x (DEFER_S + how long it has already waited), so urgent
-and long-waiting missions are served first. Robots below their must-charge level, and pairs the robot cannot
+and long-waiting missions are served first. A low-priority mission that has waited RAISE_AFTER_S counts as a
+normal one just asked for, so it is not passed over for as long as normal work keeps coming; nothing is raised
+to high, so urgent work does not wait behind a backlog (CONVENTIONS 152). Robots below their must-charge level, and pairs the robot cannot
 do (the dispatcher's eta is inf, which includes a mission that would leave too little charge), are not
 considered.
 
@@ -24,6 +26,7 @@ from dataclasses import dataclass, field
 
 PRIORITY_WEIGHT = {'emergency': 20.0, 'high': 5.0, 'normal': 1.0, 'low': 0.3}
 DEFER_S = 300.0
+RAISE_AFTER_S = 1800.0
 BATTERY_PENALTY_S_PER_PCT = 2.0
 BUDGET_S = 2.0
 DEFER_GAIN_FLOOR = 1e6   # serve a mission a robot can do, however far: waiting never gets it there sooner
@@ -69,7 +72,11 @@ def can_do(need, offer):
 
 
 def defer_cost(need):
-    return PRIORITY_WEIGHT[need.priority] * (DEFER_S + need.waited_s)
+    own = PRIORITY_WEIGHT[need.priority] * (DEFER_S + need.waited_s)
+    raised_s = need.waited_s - RAISE_AFTER_S
+    if need.priority == 'low' and raised_s >= 0:
+        return max(own, PRIORITY_WEIGHT['normal'] * (DEFER_S + raised_s))   # never less than it had
+    return own
 
 
 def cost(need, offer, eta_s):
