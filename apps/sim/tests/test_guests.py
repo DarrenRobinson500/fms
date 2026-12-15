@@ -53,8 +53,16 @@ class GuestsTest(TestCase):
         kept = Mission.objects.create(kind='transport', floor=version.floor, status=Status.QUEUED,
                                       destination=Station.objects.first(), requested_via=Mission.Via.API,
                                       requested_at=timezone.now())
-        self.assertEqual(guests.leave(version.floor, since), (1, []))
-        mission.refresh_from_db(), kept.refresh_from_db(), self.real.refresh_from_db()
+        # One a guest still carries would never end; one the floor's own robot carries goes on.
+        carried, going_on = (Mission.objects.create(
+            kind='transport', floor=version.floor, status=Status.IN_TRANSIT, robot=robot,
+            destination=Station.objects.first(), requested_via=Mission.Via.SIMULATOR, requested_at=timezone.now())
+            for robot in (robots['SIM01'], self.real))
+        self.assertEqual(guests.leave(version.floor, since), (1, [carried.pk]))
+        for m in (mission, kept, carried, going_on, self.real):
+            m.refresh_from_db()
+        self.assertEqual((carried.status, going_on.status), (Status.CANCELLED, Status.IN_TRANSIT))
+        self.assertIsNotNone(carried.ended_at)
         self.assertEqual((mission.status, kept.status), (Status.CANCELLED, Status.QUEUED))
         self.assertEqual(self.real.current_map_version_id, self.version.pk)
         self.assertFalse(Robot.objects.filter(manufacturer='fleetsim', current_map_version__isnull=False).exists())

@@ -92,26 +92,31 @@ def join(scenario, read_live):
 
 
 def leave(floor, since):
-    """The run is over: its missions no robot has are cancelled, and the simulator's robots are taken off the floor,
-    so traffic lets go of what they held. Returns (missions cancelled, missions a guest was still on)."""
+    """The run is over: its missions no robot has are cancelled, and so are those a guest still has (its robot never
+    comes back, so they would stay open for ever). Then the simulator's robots are taken off the floor, so traffic lets
+    go of what they held. Returns (how many were waiting, the ids of those cut short)."""
+    from django.db.models import Q
+
     from apps.mission.intake import transition
     from apps.mission.models import Mission, Status
 
-    cancelled = 0
-    queued = Mission.objects.filter(floor=floor, requested_via=Mission.Via.SIMULATOR, status=Status.QUEUED,
-                                    requested_at__gte=since)
-    for pk in list(queued.values_list('pk', flat=True)):
+    waiting, cut_short = 0, []
+    theirs = (Q(requested_via=Mission.Via.SIMULATOR, status=Status.QUEUED, requested_at__gte=since)
+              | Q(robot__manufacturer=MANUFACTURER))
+    for pk in list(Mission.objects.filter(theirs, floor=floor, ended_at=None).order_by('pk')
+                   .values_list('pk', flat=True)):
         with transaction.atomic():
-            mission = Mission.objects.select_for_update().filter(pk=pk, status=Status.QUEUED).first()
-            if mission is None:
+            mission = Mission.objects.select_for_update(of=('self',)).filter(theirs, pk=pk, ended_at=None).first()
+            if mission is None:   # fleetcore gave it to one of the floor's own robots meanwhile, or ended it
                 continue
             before = audit.snapshot(mission)
+            if mission.status == Status.QUEUED:
+                waiting += 1
+            else:
+                cut_short.append(pk)
             transition(mission, Status.CANCELLED, reason='simulation ended: simulated robots left the floor')
             mission.ended_at = timezone.now()
             mission.save()
             audit.record(None, 'cancel', mission, before, audit.snapshot(mission), reason='simulation ended')
-            cancelled += 1
-    unfinished = list(Mission.objects.filter(floor=floor, robot__manufacturer=MANUFACTURER, ended_at=None)
-                      .values_list('pk', flat=True))
     _clear_left_behind(floor, {})
-    return cancelled, unfinished
+    return waiting, cut_short

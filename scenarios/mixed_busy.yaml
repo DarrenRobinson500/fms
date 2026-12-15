@@ -1,0 +1,32 @@
+name: mixed_busy
+description: >-
+  A busy hour of a mixed fleet (WIP-0001 step 8): mixed_trial's floor and robots with three times the deliveries,
+  simulated robots no faster than GZ01, and two of them soon needing the one charger. Only with run_sim --join.
+seed: 9
+duration_min: 60
+speed: 1          # the Gazebo robots cannot go faster
+site: Gazebo
+floor: gazebo_hall
+robots:           # must charge at 25 %
+  - {serial: MX01, model: tug_1200wh_slow, node: P1, battery_pct: 30}
+  - {serial: MX02, model: tug_1200wh_slow, node: P3, battery_pct: 55}
+  - {serial: MX03, model: tug_1200wh_slow, node: P4, battery_pct: 27}
+  - {serial: MX04, model: uv, node: P5, battery_pct: 70}
+script:           # faults on the simulated robots only
+  - {at: 900, robot: MX02, fault: bumper, duration_s: 20}
+  - {at: 1500, robot: MX01, fault: comms_loss, duration_s: 20}
+  - {at: 2100, robot: MX02, fault: estop, duration_s: 20}
+missions:         # none after 50 minutes, so the floor can clear
+  - {at: 20, every_s: 33, until: 3000, priorities: {normal: 7, high: 2, low: 1},
+     paths: [[West 1, East 1], [West 1, North], [West 2, East 2], [West 2, East 3], [West 3, East 3],
+             [West 3, North], [South, East 2], [South, North]]}
+  - {at: 60, kind: uv_surface, destination: East 1, duration_s: 60}
+  - {at: 360, kind: uv_surface, destination: West 3, duration_s: 60}
+  - {at: 660, kind: uv_surface, destination: North, duration_s: 60}
+  - {at: 960, kind: uv_surface, destination: East 3, duration_s: 60}
+  - {at: 1260, kind: uv_surface, destination: West 2, duration_s: 60}
+  - {at: 1560, kind: uv_surface, destination: South, duration_s: 60}
+  - {at: 1860, kind: uv_surface, destination: East 2, duration_s: 60}
+  - {at: 2160, kind: uv_surface, destination: North, duration_s: 60}
+  - {at: 2460, kind: uv_surface, destination: West 3, duration_s: 60}
+  - {at: 2760, kind: uv_surface, destination: South, duration_s: 60}

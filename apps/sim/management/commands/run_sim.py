@@ -62,9 +62,9 @@ class Command(BaseCommand):
                 run_service(main)
             finally:
                 if options['join']:
-                    cancelled, unfinished = guests.leave(version.floor, since)
-                    self.stdout.write(f'The simulated robots have left {version.floor}: {cancelled} waiting missions '
-                                      f'cancelled; still on one of them: {unfinished or "none"}.')
+                    waiting, cut_short = guests.leave(version.floor, since)
+                    self.stdout.write(f'The simulated robots have left {version.floor}: {waiting} waiting missions '
+                                      f'cancelled, and those cut short: {cut_short or "none"}.')
             stats = result.get('stats')
             if stats is None:
                 raise CommandError('The run was interrupted before it finished.')
