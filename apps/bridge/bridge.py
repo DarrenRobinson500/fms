@@ -31,6 +31,8 @@ from apps.robot.models import RobotEvent
 from .messages import InvalidMessage, decode, encode
 from .vda5050 import INFO_LAMP, INFO_UV_SENSOR, ConnectionState, State, Visualization, vda_time
 
+REASON_MAX = 200   # of a failed action's resultDescription
+
 logger = logging.getLogger(__name__)
 
 INVALID_EVENT_EVERY_S = 10.0
@@ -68,6 +70,9 @@ def live_fields(message):
             nodes_left=len(message.nodeStates),
             actions={a.actionId: a.actionStatus.value for a in message.actionStates
                      if a.actionType != 'fmsHeartbeat'},
+            # Why an action failed, in the robot's words, for staff: shown as it is, never matched on.
+            action_reasons={a.actionId: a.resultDescription.strip()[:REASON_MAX] for a in message.actionStates
+                            if a.actionStatus.value == 'FAILED' and (a.resultDescription or '').strip()},
             # What the robot carries, by compartment (ICD Draft 3): a load left on after a failed drop keeps its
             # compartment from new picks (apps.mission.dispatcher).
             loads=[{'id': load.loadId, 'position': load.loadPosition} for load in message.loads],

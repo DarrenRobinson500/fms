@@ -41,9 +41,14 @@ def set_position(user, robot, x, y, theta, reason):
     return pose
 
 
-def init_position_message(pose, now):
-    """The instant action fleetcore sends for one pose."""
+def init_position_message(pose, now, live=None):
+    """What fleetcore sends for one pose: initPosition, after cancelOrder if the robot still has an order under way
+    (live: its live state), which it would otherwise go on with from the wrong place. The cancel has traffic's id
+    for it, so traffic sending it again is a repeat the robot ignores."""
     from apps.mission import orders
-    return orders.instant(orders.action(
+    live = live or {}
+    cancel = ([orders.action('cancelOrder', f'{live["order_id"]}-cancel', 'NONE')]
+              if live.get('order_id') and live.get('nodes_left') else [])
+    return orders.instant(*cancel, orders.action(
         'initPosition', f'init-{int(now * 1000)}', 'NONE', x=pose['x'], y=pose['y'], theta=pose['theta'],
         mapId=pose['mapId'], lastNodeId=pose['lastNodeId']))

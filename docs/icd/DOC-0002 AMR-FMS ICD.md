@@ -340,9 +340,9 @@ Safety never depends on the link: the robot's own safety controller stops it and
 
 - **Stops:** e-stop buttons, bumpers, the safety lidar fields and the safety speed limit run on the safety controller and STM32H7, not on the Orin Nano. The robot reports them in `safetyState` (`eStop`, `fieldViolation`) and as errors.
 - **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above the lamp reserve; not paused; not e-stopped; `operatingMode` `AUTOMATIC`; no part of the robot inside a `uv_prohibited` zone. All of them are checked when `startIrradiation` arrives and the whole time the lamps are on.
-- **Lamp reserve:** 20 % of the battery. At or below it the robot refuses `startIrradiation`, and turns lamps that are on off. The FMS keeps its own reserve for UV-C robots above this, so that it never sends a clean the robot would refuse or cut short. FMS: to build (its reserve is 15 % today).
+- **Lamp reserve:** 20 % of the battery. At or below it the robot refuses `startIrradiation`, and turns lamps that are on off. The FMS keeps its own reserve for UV-C robots above this, so that it never sends a clean the robot would refuse or cut short: it gives a robot a clean only if it expects at least 25 % left at the end of the lamp time.
 - **No restart by itself:** when an interlock turns the lamps off, the irradiation is over and `startIrradiation` is `FAILED`. The lamps never come back on by themselves; the FMS must send `startIrradiation` again. The robot reports `startIrradiation` `FAILED` if any interlock fails when it is asked.
-- **Why:** whenever `startIrradiation` is `FAILED`, refused or cut short, the robot says which interlock or what else ended it in that action's `resultDescription`, in words for staff, e.g. "person detected". FMS: to build (it does not show this today).
+- **Why:** whenever `startIrradiation` is `FAILED`, refused or cut short, the robot says which interlock or what else ended it in that action's `resultDescription`, in words for staff, e.g. "a person is detected near the robot". The FMS shows those words in the mission's failure and its alert, as they are, and never acts on them.
 - **Telemetry:** `lampState` and `uvIrradiance` in every state, so the FMS can see the lamp is really off.
 
 ### FMS side
@@ -510,7 +510,7 @@ The robot software passes each stage against the real FMS before moving to the n
 
 ### The FMS's simulated robots
 
-To be the reference, the FMS's simulated robots are brought into line with this ICD before desktop testing. FMS: to build. Where they differ today: state at 1 Hz and visualization at 2 Hz; no factsheet; `connection` `headerId` always 0; no `loads`; a new `candidateId` every second; the lamp ignores pause, e-stop and battery reserve; unknown instant actions reported `FINISHED`; order actions reported only on arrival, and left `WAITING` on cancel; `orderUpdateError` never cleared; no package fetch or hash check.
+To be the reference, the FMS's simulated robots are brought into line with this ICD before desktop testing. FMS: to build. Where they differ today: state at 1 Hz and visualization at 2 Hz; no factsheet; `connection` `headerId` always 0; no `loads`; a new `candidateId` every second; the lamp does not check `uv_prohibited` zones; unknown instant actions reported `FINISHED`; order actions reported only on arrival, and left `WAITING` on cancel; `orderUpdateError` never cleared; no package fetch or hash check.
 
 ### Checks every stage repeats
 

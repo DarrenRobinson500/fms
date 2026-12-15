@@ -409,6 +409,51 @@ class StaleStateTest(TestCase):
         self.assertEqual(mission.status, 'closed')
         self.assertEqual(h.dispatcher.refusals, {}, 'its count starts again')
 
+    def in_transit(self):
+        h = FleetHarness(scenario(robots=1))
+        h.run(2)
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        self.assertTrue(h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit'))
+        h.run(3)
+        return h, mission, h.sim.robots['TUG01']
+
+    def test_a_refused_order_with_the_load_aboard_stays_with_its_robot(self):
+        """Found in WIP-0001 step 7 (mission 2946): it went back to the queue as if nothing had been picked."""
+        h, mission, robot = self.in_transit()
+        deaf = []
+        robot._order = lambda body, now: deaf.append(body['orderId'])   # refuses every order from here on
+        h.dispatcher.positioned.add('fleetsim/TUG01')   # its order is cancelled and its work sent again
+        h.run(40)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('in_transit', 'TUG01'))
+        self.assertFalse(mission.log.filter(to_status='queued', from_status='in_transit').exists())
+        h.run(120)
+        self.assertTrue(Alert.objects.filter(kind=Alert.Kind.REFUSING, cleared_at__isnull=True).exists())
+        sent = len(set(deaf))
+        self.assertLess(sent, REFUSALS_BEFORE_ALERT + 1)
+        h.run(60)
+        self.assertEqual(len(set(deaf)), sent, 'no more orders until the alert is acknowledged')
+        del robot._order
+        Alert.objects.filter(kind=Alert.Kind.REFUSING).update(cleared_at=at(h.now))
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertEqual(len(robot.truth['drops']), 1)
+
+    def test_setting_a_position_cancels_the_order_and_sends_the_work_again(self):
+        h, mission, robot = self.in_transit()
+        before = Mission.objects.get(pk=mission.pk).order_id
+        h.dispatcher.positioned.add('fleetsim/TUG01')
+        self.assertTrue(h.run(30, until=lambda h: Mission.objects.get(pk=mission.pk).order_id != before))
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'in_transit', 'its load is aboard')
+        self.assertTrue(any(a['actionType'] == 'cancelOrder' for _, _, k, b in h.sent if k == 'instantActions'
+                            for a in b['actions']))
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+
     def test_an_order_stamped_ahead_of_the_clock_still_goes_back_to_the_queue(self):
         # A faster simulator run sent the order; its clock has gone and the FMS clock is back an hour.
         h = FleetHarness(scenario(robots=1))
@@ -454,6 +499,21 @@ class UvTest(TestCase):
         self.assertEqual(mission.status, 'failed')
         self.assertIn('interrupted after', mission.log.last().reason)
         self.assertFalse(h.sim.robots['UV01'].lamp_on)
+        self.assertIn('a person is detected near the robot', mission.log.last().reason, "the robot's own words, for staff")
+
+    def test_no_clean_that_would_end_at_the_robots_lamp_reserve(self):
+        h = FleetHarness(scenario(robots=1, uv=True))
+        robot = h.sim.robots['UV01']
+        mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=600, now=at(h.now))
+        h.missions.append(mission.pk)
+        robot.inject('battery', h.now, params={'pct': 28})   # 600 s of lamp takes about 7 %: it would end near 21 %
+        h.run(20)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'queued', 'above the must-charge level, but the robot would cut it short')
+        robot.inject('battery', h.now, params={'pct': 60})
+        h.run(20)
+        mission.refresh_from_db()
+        self.assertNotEqual(mission.status, 'queued')
 
     def irradiating(self, duration_s):
         h = FleetHarness(scenario(robots=1, uv=True))
@@ -467,8 +527,7 @@ class UvTest(TestCase):
     def test_a_lamp_not_on_within_10_s_fails_the_mission(self):
         h = FleetHarness(scenario(robots=1, uv=True))
         robot = h.sim.robots['UV01']
-        do = robot._do   # takes startIrradiation, but the lamp never lights
-        robot._do = lambda kind, params, now: True if kind == 'startIrradiation' else do(kind, params, now)
+        robot._start_lamp = lambda aid, params, now: robot._action_state(aid, 'startIrradiation', 'RUNNING')   # but dark
         mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=60, now=at(h.now))
         h.missions.append(mission.pk)
         h.run(600, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'irradiating')

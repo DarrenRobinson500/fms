@@ -78,10 +78,10 @@ class HeartbeatTest(SimpleTestCase):
 
     def test_stops_at_the_next_node_when_the_heartbeat_stops(self):
         d = Driver(scenario()).run(0.1).order(['A', 'B', 'C', 'D', 'E'])   # one heartbeat first
-        lamp = d.instant('startIrradiation')
+        lamp = d.instant('startIrradiation', duration_s=600)
         d.run(5.5)
         self.assertTrue(d.robot.lamp_on)
-        self.assertEqual(d.action_status(lamp), 'FINISHED')
+        self.assertEqual(d.action_status(lamp), 'RUNNING')
         d.heartbeat = False
         while d.robot.heartbeat_ok(d.sim.now):
             d.run(0.05)
@@ -102,7 +102,7 @@ class HeartbeatTest(SimpleTestCase):
     def test_will_not_start_the_lamp_without_a_heartbeat(self):
         d = Driver(scenario())
         d.heartbeat = False
-        lamp = d.instant('startIrradiation')
+        lamp = d.instant('startIrradiation', duration_s=600)
         d.run(1)
         self.assertEqual(d.action_status(lamp), 'FAILED')
         self.assertFalse(d.robot.lamp_on)
@@ -120,10 +120,50 @@ class LampTest(SimpleTestCase):
         d.run(5)
         self.assertEqual(d.robot.lamp_on, False, 'duration_s ends it')
 
+    def test_the_action_runs_while_the_lamp_is_on(self):
+        d = Driver(scenario()).run(0.1)
+        lamp = d.instant('startIrradiation', duration_s=5)
+        second = d.instant('startIrradiation', duration_s=5)
+        d.run(2)
+        self.assertEqual((d.action_status(lamp), d.action_status(second)), ('RUNNING', 'FAILED'))
+        d.run(5)
+        self.assertEqual(d.action_status(lamp), 'FINISHED')
+
+    def test_stop_irradiation_fails_the_cycle_it_cuts_short(self):
+        d = Driver(scenario()).run(0.1)
+        lamp = d.instant('startIrradiation', duration_s=60)
+        d.run(2)
+        stop = d.instant('stopIrradiation')
+        d.run(0.2)
+        self.assertEqual((d.action_status(lamp), d.action_status(stop)), ('FAILED', 'FINISHED'))
+        self.assertFalse(d.robot.lamp_on)
+
+    def test_each_interlock_cuts_the_lamp_and_refuses_it(self):
+        def pause(r): r.paused = True
+        def manual(r): r.take_over('MANUAL')
+        def battery(r): r.energy_wh = r.model.battery.capacity_wh * 0.2   # at the reserve is not above it
+        trips = {'e-stop': lambda r: r.inject('estop', d.sim.now), 'person': lambda r: r.inject('person', d.sim.now),
+                 'lamp has failed': lambda r: r.inject('lamp_failure', d.sim.now), 'paused': pause,
+                 'taken the robot over': manual, 'lamp reserve': battery}
+        for words, trip in trips.items():
+            with self.subTest(words):
+                d = Driver(scenario()).run(0.1)
+                lamp = d.instant('startIrradiation', duration_s=60)
+                d.run(2)
+                trip(d.robot)
+                d.run(0.2)
+                again = d.instant('startIrradiation', duration_s=60)
+                d.run(0.2)
+                self.assertFalse(d.robot.lamp_on)
+                for action in (lamp, again):
+                    state = d.robot.action_states[action]
+                    self.assertEqual(state['actionStatus'], 'FAILED')
+                    self.assertIn(words, state['resultDescription'])
+
     def test_a_person_ends_the_irradiation(self):
         sc = scenario([{'at': 3, 'robot': 'R1', 'fault': 'person', 'duration_s': 2}])
         d = Driver(sc).run(0.1)
-        d.instant('startIrradiation')
+        d.instant('startIrradiation', duration_s=600)
         d.run(2.8)
         self.assertTrue(d.robot.lamp_on)
         d.run(0.2)
@@ -134,14 +174,14 @@ class LampTest(SimpleTestCase):
     def test_a_lamp_failure_is_fatal(self):
         sc = scenario([{'at': 1, 'robot': 'R1', 'fault': 'lamp_failure', 'duration_s': 60}])
         d = Driver(sc).run(0.1)
-        d.instant('startIrradiation')
+        d.instant('startIrradiation', duration_s=600)
         d.run(2)
         self.assertFalse(d.robot.lamp_on)
         self.assertIn(('lampFailure', 'FATAL'), errors(d.last_state()))
 
     def test_lamp_draws_power(self):
         on, off = Driver(scenario()).run(0.1), Driver(scenario()).run(0.1)
-        on.instant('startIrradiation')
+        on.instant('startIrradiation', duration_s=600)
         on.run(60)
         off.run(60)
         self.assertAlmostEqual(off.robot.energy_wh - on.robot.energy_wh, 300 / 60, places=1)

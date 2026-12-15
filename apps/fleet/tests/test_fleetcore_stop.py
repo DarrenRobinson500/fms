@@ -115,3 +115,12 @@ class FleetcorePositionTest(FleetcoreStopTest):
         self.assertEqual({p['key']: p['value'] for p in action['actionParameters']},
                          {'x': 4.3, 'y': 2.4, 'theta': 1.57, 'mapId': 'floor1-v3', 'lastNodeId': 'N1'})
         self.assertFalse(self.redis.smembers(POSITIONS), 'sent once')
+
+    def test_an_order_under_way_is_cancelled_first(self):
+        from apps.fleet.position import init_position_message
+        pose = {'x': 4.3, 'y': 2.4, 'theta': 1.57, 'mapId': 'floor1-v3', 'lastNodeId': 'N1'}
+        sent = init_position_message(pose, 1.0, {'order_id': 'm7-1', 'nodes_left': 2})['actions']
+        self.assertEqual([(a['actionType'], a['actionId']) for a in sent],
+                         [('cancelOrder', 'm7-1-cancel'), ('initPosition', 'init-1000')])
+        done = init_position_message(pose, 1.0, {'order_id': 'm7-1', 'nodes_left': 0})['actions']
+        self.assertEqual([a['actionType'] for a in done], ['initPosition'])

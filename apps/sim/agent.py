@@ -16,9 +16,10 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
 - Battery: idle draw, plus drive power in proportion to speed, plus the lamp; charges when docked at a
   charger with startCharging. Empty is a fatal error.
 - Docking: finePositioning takes 8 s and ends within the model's docking precision.
-- Lamp: startIrradiation turns it on only while heartbeats are current, no person is detected and the lamp
-  has not failed; the moment any of those stops holding it turns off and the irradiation is over (the
-  robot's own interlocks): it does not come back on until the FMS asks again.
+- Lamp: startIrradiation (duration_s) runs only while every interlock holds: heartbeats current, no e-stop, no
+  person detected, the lamp healthy, not paused, AUTOMATIC, and the battery above the ICD's lamp reserve. The
+  moment one fails the lamp goes off and the irradiation is over (the action FAILED, with why in
+  resultDescription): it never comes back on by itself.
 - Faults injected by the scenario: comms_loss, bumper, localisation_lost, estop, lamp_failure, person,
   stuck, battery.
 - Change candidates: an obstacle within sensor range is reported once a second (FMS spec 5.1), with its
@@ -26,6 +27,8 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
 """
 import math
 import random
+
+from apps.mission.energy import LAMP_RESERVE_PCT
 
 HEARTBEAT_LOST_AFTER_S = 3.0
 STATE_EVERY_S = 1.0
@@ -85,7 +88,7 @@ class VirtualRobot:
         self.e_stop = 'NONE'
         self.mode = 'AUTOMATIC'   # operatingMode: MANUAL or SERVICE while a person has it (take_over)
         self.faults = {}     # kind -> until (sim seconds) or None for until cleared
-        self.lamp_requested = False
+        self.lamp_action = None   # the startIrradiation under way
         self.lamp_until = None
         self.lamp_on = False
         self.localised = True
@@ -173,7 +176,10 @@ class VirtualRobot:
             self.paused = True
         elif kind == 'stopPause':
             self.paused = False
-        elif kind in ('startIrradiation', 'stopIrradiation', 'startCharging', 'stopCharging', 'initPosition',
+        elif kind == 'startIrradiation':
+            self._start_lamp(aid, params, now)
+            return
+        elif kind in ('stopIrradiation', 'startCharging', 'stopCharging', 'initPosition',
                       'downloadMap', 'enableMap'):
             ok = self._do(kind, params, now)
             self._action_state(aid, kind, 'FINISHED' if ok else 'FAILED')
@@ -182,17 +188,8 @@ class VirtualRobot:
 
     def _do(self, kind, params, now):
         """Actions that take no time. False if the robot cannot do it."""
-        if kind == 'startIrradiation':
-            if self.model.lamp_irradiance_w_m2 <= 0:
-                return False
-            self.lamp_requested = True
-            duration = params.get('duration_s')
-            self.lamp_until = now + float(duration) if duration else None
-            self._update_lamp(now)
-            return self.lamp_on
         if kind == 'stopIrradiation':
-            self.lamp_requested, self.lamp_until = False, None
-            self._update_lamp(now)
+            self._lamp_off('FAILED', 'lamps off: the lamps were switched off by a stop request')
             return True
         if kind == 'startCharging':
             if not (self.docked and self.world and self.world.is_charger(self.last_node_id)):
@@ -305,7 +302,7 @@ class VirtualRobot:
     def step(self, dt, now, others=()):
         self._clear_faults(now)
         if self.lamp_until is not None and now >= self.lamp_until:
-            self.lamp_requested, self.lamp_until = False, None
+            self._lamp_off('FINISHED')
         self._update_lamp(now)
         self._run_actions(now)
         x, y = self.x, self.y   # after docking's small correction, which is not driving
@@ -323,15 +320,48 @@ class VirtualRobot:
         self._was_fatal = fatal
 
     def _update_lamp(self, now):
-        safe = (self.heartbeat_ok(now) and 'person' not in self.faults and 'lamp_failure' not in self.faults
-                and self.energy_wh > 0)
-        if self.lamp_requested and not safe:
+        if self.lamp_on:
             # An interlock ends the irradiation: it never comes back on by itself; the FMS must ask again.
-            self.lamp_requested, self.lamp_until = False, None
-        on = self.lamp_requested and safe
-        if on != self.lamp_on:
-            self.lamp_on = on
-            self.dirty = True
+            why = self._lamp_interlock(now)
+            if why:
+                self._lamp_off('FAILED', f'lamps off: {why}')
+
+    def _lamp_interlock(self, now):
+        """Why the lamps may not be on now (ICD, Safety and UV-C interlocks), or None. Not checked here: a
+        uv_prohibited zone, as the simulator's robots do not read their map's zones; the FMS does."""
+        battery = 100 * self.energy_wh / self.model.battery.capacity_wh
+        checks = ((self.heartbeat_ok(now), 'no FMS heartbeat for 3 s'),
+                  (self.e_stop == 'NONE', 'the e-stop is pressed'),
+                  ('person' not in self.faults, 'a person is detected near the robot'),
+                  ('lamp_failure' not in self.faults, 'the lamp has failed (lampFailure)'),
+                  (not self.paused, 'the robot is paused'),
+                  (self.mode == 'AUTOMATIC', 'a person has taken the robot over (not AUTOMATIC)'),
+                  (battery > LAMP_RESERVE_PCT, f'the battery is at {battery:.1f} %, not above the lamp reserve of '
+                                               f'{LAMP_RESERVE_PCT:g} %'))
+        return next((why for ok, why in checks if not ok), None)
+
+    def _start_lamp(self, aid, params, now):
+        """startIrradiation as the ICD has it: RUNNING while the lamps are on, then FINISHED; FAILED, with why, if
+        refused or cut short."""
+        duration = params.get('duration_s')
+        if self.model.lamp_irradiance_w_m2 <= 0:
+            why = 'this robot has no lamp'
+        elif not isinstance(duration, (int, float)) or duration < 1.0:
+            why = 'the lamp time is missing or shorter than 1 s'
+        elif self.lamp_on:
+            why = f'the lamps are already on for another cycle ({self.lamp_action})'
+        else:
+            why = self._lamp_interlock(now)
+        if why:
+            return self._action_state(aid, 'startIrradiation', 'FAILED', f'refused: {why}')
+        self.lamp_on, self.lamp_action, self.lamp_until = True, aid, now + duration
+        self._action_state(aid, 'startIrradiation', 'RUNNING')
+
+    def _lamp_off(self, status, why=None):
+        if self.lamp_on:
+            self._action_state(self.lamp_action, 'startIrradiation', status, why)
+        self.lamp_on, self.lamp_action, self.lamp_until = False, None, None
+        self.dirty = True
 
     def _free_compartment(self):
         return next(str(i) for i in range(1, self.model.compartments + 2) if str(i) not in self.loads)
@@ -373,6 +403,9 @@ class VirtualRobot:
                 self.running = (action, now + seconds)
                 self._action_state(action['actionId'], kind, 'RUNNING')
                 return
+            if kind == 'startIrradiation':
+                self._start_lamp(action['actionId'], params, now)
+                continue
             ok = self._do(kind, params, now)
             self._action_state(action['actionId'], kind, 'FINISHED' if ok else 'FAILED')
 
@@ -493,8 +526,10 @@ class VirtualRobot:
 
     # Outbound.
 
-    def _action_state(self, action_id, kind, status):
+    def _action_state(self, action_id, kind, status, why=None):
         self.action_states[action_id] = {'actionId': action_id, 'actionType': kind, 'actionStatus': status}
+        if why:
+            self.action_states[action_id]['resultDescription'] = why
         if len(self.action_states) > 20:
             for key in list(self.action_states)[:len(self.action_states) - 20]:
                 del self.action_states[key]

@@ -8,9 +8,16 @@ health (FMS-NRG-05) come later.
 
 Levels (FMS-NRG-03), per robot model, as % of a full battery: opportunistic (charge when idle below it),
 must (no new missions below it until charged), critical (give up unstarted work and charge at once). The
-reserve (FMS-NRG-02) is what a robot must still have on reaching a charger after a mission."""
+reserve (FMS-NRG-02) is what a robot must still have on reaching a charger after a mission.
+
+Lamps (ICD, Lamp reserve): a UV-C robot refuses its lamps, or turns them off, at or below LAMP_RESERVE_PCT. The FMS
+gives it a clean only if it would end the lamp time LAMP_MARGIN_PCT above that."""
 import math
 from enum import IntEnum
+
+
+LAMP_RESERVE_PCT = 20.0   # the robot's (ICD, Safety and UV-C interlocks)
+LAMP_MARGIN_PCT = 5.0     # the FMS's on top: the prediction is not exact
 
 
 class Level(IntEnum):
@@ -61,3 +68,8 @@ def enough(model, battery_pct, mission_wh, to_charger_wh):
         return True
     left = battery_pct - pct(model, mission_wh + to_charger_wh)
     return left >= model.charge_reserve_pct
+
+
+def enough_for_lamp(model, battery_pct, mission_wh):
+    """At the end of a clean's lamp time the robot is still above its lamp reserve, with the FMS's margin."""
+    return battery_pct is None or battery_pct - pct(model, mission_wh) >= LAMP_RESERVE_PCT + LAMP_MARGIN_PCT

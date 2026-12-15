@@ -188,7 +188,10 @@ class Fleetcore:
         from apps.fleet.position import init_position_message
         for raw in positions or []:   # set on the live map by an operator (apps.fleet.position)
             pose = json.loads(raw)
-            await self.store.send(pose['robot'], 'instantActions', init_position_message(pose, now), created=now)
+            live = await self.store.get(pose['robot']) or {}
+            await self.store.send(pose['robot'], 'instantActions', init_position_message(pose, now, live), created=now)
+            if self.dispatcher is not None:
+                self.dispatcher.positioned.add(pose['robot'])   # its work is sent again from where it is
             fleetlog.log(logger, logging.WARNING, 'position set by an operator', robot=pose['robot'],
                          x=pose['x'], y=pose['y'], theta=pose['theta'])
         for key in resumes:

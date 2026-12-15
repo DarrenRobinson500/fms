@@ -100,6 +100,7 @@ class RobotView:
     stale: str = ''             # why its live state is not to be acted on now ('' if it is)
     map_behind: bool = False    # on an earlier map of its floor (the new one goes to it when it is idle)
     map_missing: str = ''       # on no map, or another floor's: why it gets no work until it has its floor's
+    refusing: bool = False      # its refusing alert is open: no orders at all until someone acknowledges it
     held: str = ''              # why it takes no new work though it keeps what it has ('' if it would)
 
     @property
@@ -107,6 +108,12 @@ class RobotView:
         live = self.live
         return (not live.get('nodes_left') and not live.get('driving')
                 and not any(s in NOT_DONE for s in (live.get('actions') or {}).values()))
+
+
+def because(view, action_id):
+    """The robot's own words for why this action failed (resultDescription), as ' (...)', or ''."""
+    reason = (view.live.get('action_reasons') or {}).get(action_id)
+    return f' ({reason})' if reason else ''
 
 
 def left_aboard(view):
@@ -126,6 +133,7 @@ def emergency_reserve(in_service):
 
 
 class Dispatcher:
+    because = staticmethod(because)   # for charging.py
 
     def __init__(self, traffic=None):
         self.traffic = traffic if traffic is not None else Traffic()
@@ -153,6 +161,7 @@ class Dispatcher:
         self.blocked = {}      # robot key -> (edge, since): reporting pathBlocked on that edge (BLOCKED_REROUTE_S)
         self.avoid = {}        # robot id -> {edge: until}: edges kept out of its own routes after a reroute
         self.taken_over = {}   # mission id -> (since, order id the robot dropped): its robot was taken into MANUAL
+        self.positioned = set()   # robot keys whose position an operator has just set (fleetcore's)
         self.stuck_since = {}  # robot key -> when it first reported stuck, this time (STUCK_ALERT_S)
 
     # The step.
@@ -183,6 +192,7 @@ class Dispatcher:
         self._queued = None
         self._assigned = set()
         self.charging.new_step()
+        self._position_set(views, now)   # before following: the actions its cancel fails are not failures
         active = list(Mission.objects.filter(status__in=WITH_ROBOT).select_related('source', 'destination', 'robot'))
         self.patrol.new_step(now, active)
         busy = set()
@@ -235,6 +245,7 @@ class Dispatcher:
             return
         for view in views.values():
             if f'refusing:{view.key}' in refusing:
+                view.refusing = True
                 view.held = view.held or 'refusing orders (acknowledge its alert to give it work again)'
 
     def _refused(self, mission, view, at, why):
@@ -412,6 +423,10 @@ class Dispatcher:
                     self._refused(mission, view, at, errors or 'no reason given')
                     if own:
                         return self._end(mission, Status.FAILED, at, why)
+                    if mission.status in LOADED_OR_LATER:
+                        # Its load is aboard: no other robot can do it. It is sent again from where the robot is.
+                        self.replan.add(view.robot.pk)
+                        return
                     self._requeue(mission, at, why)
                 return
             self.refusals.pop(view.robot.pk, None)   # it took this one
@@ -449,7 +464,8 @@ class Dispatcher:
                 # Nothing aboard to deliver (ICD: after a failed pick the robot waits for its next order): its
                 # order is cancelled, so it does not drive on to the destination; the rest of a run is sent again.
                 self._leave_run(mission, view, now)
-            return self._end(mission, Status.FAILED, at, f'{view.robot.name} could not {which}')
+            failed = orders.pick_id(mission) if pick == 'FAILED' else orders.drop_id(mission)
+            return self._end(mission, Status.FAILED, at, f'{view.robot.name} could not {which}{because(view, failed)}')
         started, done = ('RUNNING', 'FINISHED'), 'FINISHED'
         # (from, condition, to, task finished, task started): followed as far as the robot has got.
         steps = [(Status.ASSIGNED, True, Status.TO_SOURCE, None, 1),
@@ -494,13 +510,14 @@ class Dispatcher:
             started, last, was_on = self.lamp.get(mission.pk, (now, now, False))
             on = bool(view.live.get('lamp_on'))
             action = (view.live.get('actions') or {}).get(f'm{mission.pk}-uv')
+            why = because(view, f'm{mission.pk}-uv')
             # After a gap (link lost, fleet stop) with the lamp now off, when it went off is not known: the gap
             # is not lamp time, whatever the action's status says. Too little is safe; too much is not.
             if was_on and (on or now - last <= UV_SAMPLE_GAP_S):
                 mission.irradiated_s += max(0.0, now - last)
             self.lamp[mission.pk] = (started, now, on)
             if action == 'FAILED' and not was_on and not mission.irradiated_s:
-                return self._end(mission, Status.FAILED, at, f'{view.robot.name} refused to start its lamp')
+                return self._end(mission, Status.FAILED, at, f'{view.robot.name} refused to start its lamp{why}')
             if not on:
                 if mission.irradiated_s >= (mission.duration_s or 0) - UV_TOLERANCE_S:
                     transition(mission, Status.COMPLETED, at=at, reason=f'lamp on for {mission.irradiated_s:.0f} s')
@@ -509,7 +526,7 @@ class Dispatcher:
                 if was_on or mission.irradiated_s > 0:
                     return self._end(mission, Status.FAILED, at,
                                      f'irradiation interrupted after {mission.irradiated_s:.0f} s of '
-                                     f'{mission.duration_s:.0f} s')
+                                     f'{mission.duration_s:.0f} s{why}')
                 if now - started > LAMP_START_TIMEOUT_S:
                     return self._end(mission, Status.FAILED, at, f'{view.robot.name} did not turn its lamp on')
             mission.save()
@@ -585,7 +602,7 @@ class Dispatcher:
                 with_ = f' with mission {mission.pk}' if mission else ''
                 alerts.raise_alert(f'robot-stuck:{view.key}', Alert.Kind.FAULT, Alert.Severity.WARNING,
                                    f'{view.robot.name} has reported stuck{with_} for over {round(STUCK_ALERT_S / 60)} '
-                                   f'minutes: {stuck.get("description") or "no progress along its path"}. '
+                                   f'minutes: {(stuck.get("description") or "no progress along its path").rstrip(". ")}. '
                                    f'Someone should look at it.', robot=view.robot, mission=mission, at=_dt(now))
 
     def _robot_trouble(self, mission, view, now, at):
@@ -618,7 +635,18 @@ class Dispatcher:
                 continue
             self._send_another_way(view, plan, now, 'way closed ahead: order cancelled, sent again another way')
 
-    def _send_another_way(self, view, plan, now, why):
+    def _position_set(self, views, now):
+        """An operator has set a robot's position: its order is from where it thought it was, so it is cancelled
+        (fleetcore sends cancelOrder ahead of initPosition) and its work is sent again from where it is. Found in
+        WIP-0001 step 7: GZ01, set after it got lost, tried to drive its old order (mission 2946)."""
+        positioned, self.positioned = self.positioned, set()
+        for view in views.values():
+            plan = self.traffic.plans.get(view.key)
+            if view.key in positioned and plan is not None and plan.cancelled_at is None:
+                self._send_another_way(view, plan, now, 'position set by an operator: order cancelled, sent again',
+                                       'its position was set by an operator')
+
+    def _send_another_way(self, view, plan, now, why, ended='its way was closed'):
         """Cancels the robot's order and sends its work again, by the routes it has now (_turn_back)."""
         key, pk, at = view.key, view.robot.pk, _dt(now)
         missions = list(Mission.objects.filter(robot_id=pk, order_id=plan.order_id).exclude(status__in=FINAL))
@@ -629,13 +657,14 @@ class Dispatcher:
             if m.kind == Mission.Kind.TRANSPORT and m.status in WITH_ROBOT:
                 self.replan.add(pk)
             elif m.kind == Mission.Kind.CHARGE and m.status in CHARGE_ACTIVE:
-                self.charging.end_for(m, view, now, 'its way to the charger was closed')
+                self.charging.end_for(m, view, now, 'its way to the charger was closed'
+                                      if ended == 'its way was closed' else ended)
             elif m.kind == Mission.Kind.PATROL:
-                self._end(m, Status.CLOSED, at, 'ended: its way was closed')
+                self._end(m, Status.CLOSED, at, f'ended: {ended}')
                 self.patrol._active.pop(pk, None)
             elif m.status in (Status.ASSIGNED, Status.TO_AREA):
                 with transaction.atomic():
-                    self._requeue(m, at, f'{view.robot.name}: its way was closed')
+                    self._requeue(m, at, f'{view.robot.name}: {ended}')
 
     def _reroute_blocked(self, views, now):
         """A robot that has reported pathBlocked on the same edge of its order for BLOCKED_REROUTE_S is sent
@@ -710,7 +739,7 @@ class Dispatcher:
             if view is None:
                 self.replan.discard(pk)
                 continue
-            if (view.problem or view.stale or not view.order_done or self.traffic.busy(view.key)
+            if (view.problem or view.stale or view.refusing or not view.order_done or self.traffic.busy(view.key)
                     or view.node is None or view.routes is None):
                 continue   # once it has stopped, at a node, and traffic has let go of its old order
             self.replan.discard(pk)
@@ -872,6 +901,8 @@ class Dispatcher:
         after = self.charging.to_nearest_s(view, end) if self.charging.chargers(view) else 0.0
         if not energy.enough(model, view.live.get('battery'), energy.wh(model, travel, still, lamp),
                              energy.wh(model, after)):
+            return allocator.INF
+        if lamp and not energy.enough_for_lamp(model, view.live.get('battery'), energy.wh(model, travel, still, lamp)):
             return allocator.INF
         return travel + still + lamp
 

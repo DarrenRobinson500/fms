@@ -95,7 +95,8 @@ class Charging:
             self.d._tasks(mission, 1, None, at)
         if dock == 'FAILED' or charge == 'FAILED':
             return self.d._end(mission, Status.FAILED, at,
-                               f'{view.robot.name} could not {"dock" if dock == "FAILED" else "start charging"}')
+                               f'{view.robot.name} could not {"dock" if dock == "FAILED" else "start charging"}'
+                               + self.d.because(view, dock_id(mission) if dock == 'FAILED' else charge_id(mission)))
         battery = view.live.get('battery')
         if mission.status == Status.TO_CHARGER and charge == 'FINISHED' and view.live.get('charging'):
             transition(mission, Status.CHARGING, at=at, reason=f'from {battery:.0f}%' if battery is not None else '')

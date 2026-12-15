@@ -98,6 +98,20 @@ class ChargingTest(TestCase):
         self.assertFalse(robot.charging)
         self.assertIn(robot.last_node_id, {'P1', 'P2', 'P3', 'P4', 'P5', 'P6'}, 'charged, it parked')
 
+    def test_setting_a_position_on_the_way_to_a_charger_is_not_a_failed_charge(self):
+        h = charging_world([('A', 'G00', 20)])
+        self.assertTrue(h.run(60, until=lambda h: charges('A').filter(status='to_charger').exists()))
+        h.run(2)
+        # As fleetcore does it: the cancel goes out, and the robot may answer before the dispatcher's next step.
+        order, robot = charges('A').get().order_id, h.sim.robots['A']
+        robot.receive('instantActions', {'actions': [{'actionType': 'cancelOrder', 'actionId': f'{order}-cancel'}]}, h.now)
+        h.run(0.5)   # its answer is in, the next dispatch step is not yet
+        h.dispatcher.positioned.add(key('A'))
+        h.run(60)
+        self.assertEqual(charges('A').order_by('pk').first().status, 'closed')
+        self.assertFalse(Alert.objects.filter(kind=Alert.Kind.MISSION_FAILED).exists())
+        self.assertGreater(charges('A').count(), 1, 'sent to charge again')
+
     def test_a_robot_above_the_opportunistic_level_parks_without_charging(self):
         h = charging_world([('CT01', 'G11', 70)])
         h.run(120)
