@@ -23,6 +23,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - JSON Schemas: absolute `$id` values, so older validators resolve them (12 December 2026).
 - Manual and service modes: the robot drops its order on a takeover; `MANUAL` keeps the mission and sends it again when the robot is back, `SERVICE` fails it (14 December 2026).
 - An edge into a `keep_out` zone: the robot holds at the node before it and reports `pathBlocked` at once, not `stuck` 30 s later (15 December 2026, from the robot adapter, amr 7c23795).
+- UV-C, from the desktop check with GZ02 (15 December 2026): what `stopIrradiation` and a second `startIrradiation` do; `AUTOMATIC` as an interlock, and every interlock checked the whole time the lamps are on; the lamp reserve, 20 %; the reason in `resultDescription`; a UV mission fails as soon as its lamps are seen off, and no longer stays with a faulted robot.
 - Built in the FMS (commit f6b9f60): order updates sent again until shown; the map push in two steps, with refusals shown and the first map pushed; rollbacks that loosen zones need a second person.
 
 ### Changes from Draft 1
@@ -127,7 +128,7 @@ The robot reports every action it is given, order or instant, in `state.actionSt
 ### Charging
 
 - **Leaving a charger:** an order whose first edge leaves a charger ends the charge: the robot stops charging (`batteryState.charging` false) and undocks along that edge. The FMS sends `stopCharging` before such an order today; the robot treats it as normal, but does not need it.
-- **The FMS decides when to charge:** the robot never goes to a charger, refuses an order or leaves one because of its battery. Charging is the FMS's job, from `batteryState.batteryCharge`. The only exceptions are the robot's own: it stops with `batteryEmpty` below its cut-off, and refuses `startIrradiation` below its lamp reserve.
+- **The FMS decides when to charge:** the robot never goes to a charger, refuses an order or leaves one because of its battery. Charging is the FMS's job, from `batteryState.batteryCharge`. The only exceptions are the robot's own: it stops with `batteryEmpty` below its cut-off, and refuses `startIrradiation`, or cuts it short, at or below its lamp reserve (Safety and UV-C interlocks).
 
 ### Instant actions
 
@@ -137,8 +138,8 @@ The robot reports every action it is given, order or instant, in `state.actionSt
 | `startPause` | HARD | none | Stops as soon as safely possible and holds. Lamps off. Sets `paused` true. `FINISHED` once stopped. |
 | `stopPause` | NONE | none | Ends the FMS's pause. The robot resumes the order where it left off, unless its pause button is also holding it (Pause button). |
 | `cancelOrder` | NONE | none | See Orders. `FINISHED` once stopped and the order is cleared. |
-| `startIrradiation` | NONE | `duration_s` (number, at least 1.0) | Custom. Lamps on for that long, if every interlock allows (see Safety). `RUNNING` while the lamps are on, `FINISHED` when the time is up, `FAILED` if an interlock refused it or cut it short. The lamps must show `ON` in `lampState` within 10 s, or the FMS fails the mission. |
-| `stopIrradiation` | NONE | none | Custom. Lamps off now. |
+| `startIrradiation` | NONE | `duration_s` (number, at least 1.0) | Custom. Lamps on for that long, if every interlock allows (see Safety). `RUNNING` while the lamps are on, `FINISHED` when the time is up, `FAILED` if an interlock refused it, or if an interlock or `stopIrradiation` cut it short. A second `startIrradiation` while the lamps are on is `FAILED`; the first carries on. The lamps must show `ON` in `lampState` within 10 s, or the FMS fails the mission. |
+| `stopIrradiation` | NONE | none | Custom. Lamps off now. `FINISHED`; the `startIrradiation` it cuts short is `FAILED`. |
 | `startCharging` | NONE | none | Restarts charging when the robot is already docked. |
 | `stopCharging` | NONE | none | Stops charging; the robot stays docked until its next order. |
 | `initPosition` | NONE | VDA 5050 standard: `x`, `y`, `theta`, `mapId`, `lastNodeId` | Resets localisation to that pose. `FAILED` if it cannot localise there. Sent when an operator sets a robot's position on the FMS's live map. |
@@ -338,14 +339,16 @@ Safety never depends on the link: the robot's own safety controller stops it and
 ### Robot side (always)
 
 - **Stops:** e-stop buttons, bumpers, the safety lidar fields and the safety speed limit run on the safety controller and STM32H7, not on the Orin Nano. The robot reports them in `safetyState` (`eStop`, `fieldViolation`) and as errors.
-- **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above its reserve; not paused; not e-stopped; not inside a `uv_prohibited` zone.
+- **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above the lamp reserve; not paused; not e-stopped; `operatingMode` `AUTOMATIC`; no part of the robot inside a `uv_prohibited` zone. All of them are checked when `startIrradiation` arrives and the whole time the lamps are on.
+- **Lamp reserve:** 20 % of the battery. At or below it the robot refuses `startIrradiation`, and turns lamps that are on off. The FMS keeps its own reserve for UV-C robots above this, so that it never sends a clean the robot would refuse or cut short. FMS: to build (its reserve is 15 % today).
 - **No restart by itself:** when an interlock turns the lamps off, the irradiation is over and `startIrradiation` is `FAILED`. The lamps never come back on by themselves; the FMS must send `startIrradiation` again. The robot reports `startIrradiation` `FAILED` if any interlock fails when it is asked.
+- **Why:** whenever `startIrradiation` is `FAILED`, refused or cut short, the robot says which interlock or what else ended it in that action's `resultDescription`, in words for staff, e.g. "person detected". FMS: to build (it does not show this today).
 - **Telemetry:** `lampState` and `uvIrradiance` in every state, so the FMS can see the lamp is really off.
 
 ### FMS side
 
 - **Before `startIrradiation`:** the robot is online with fresh state, it is on the mission's station, and that station is outside every UV-prohibited zone.
-- **During:** if the lamps do not show `ON` within 10 s, or go off before the time is up, the FMS fails that UV mission and does not try again by itself.
+- **During:** if the lamps do not show `ON` within 10 s, or go off before the time is up, whatever turned them off, the FMS fails that UV mission and does not try again by itself. If it could not follow the robot at the time (link lost, fleet stop), it does so once it can again, and does not count the time in between as lamp time.
 - **Fleet stop:** an operator's fleet stop, for the whole site or chosen floors, sends `startPause` (HARD) to every robot there, repeated every second while it lasts, and `stopIrradiation` to every robot whose lamps show on. Resuming, per robot or per floor, sends `stopPause`.
 - **Zone changes:** any change to a floor's zones needs a second person, other than the one who edited it, to publish it before it reaches robots. A rollback to an earlier map that loosens zones (removes or shrinks a keep-out, UV-prohibited, no-stop or one-way zone, makes a slow zone faster or smaller, or grows a UV-permitted area) needs a second person to confirm it too; one that only tightens goes through at once.
 
@@ -353,7 +356,7 @@ Safety never depends on the link: the robot's own safety controller stops it and
 
 The robot reports each problem in `state.errors` for as long as it lasts, and takes it out as soon as it is over. The FMS acts on `errorLevel`, not on `errorType`; the type and description are for the people reading them.
 
-- **`FATAL`:** the robot cannot carry on without help. The FMS gives it no new work and raises a fault alert. Missions it had not yet loaded go to other robots; missions already loaded, or irradiating, stay with it until it recovers. The FMS treats an `eStop` other than `NONE` and `positionInitialized` false the same way.
+- **`FATAL`:** the robot cannot carry on without help. The FMS gives it no new work and raises a fault alert. Missions it had not yet loaded go to other robots; missions already loaded stay with it until it recovers. A mission that was irradiating fails as soon as the FMS sees the lamps off (Safety and UV-C interlocks, FMS side), as they never come back on by themselves. The FMS treats an `eStop` other than `NONE` and `positionInitialized` false the same way.
 - **`WARNING`:** the robot can carry on, or the FMS can work around it.
 
 | errorType | Level | When | Cleared |
