@@ -1,0 +1,29 @@
+name: mixed_trial
+description: >-
+  One hour of a mixed fleet (WIP-0001 step 8): four simulated robots beside GZ01 and GZ02 on the Gazebo floor.
+  Only with run_sim --join, which changes nothing on the floor.
+seed: 8
+duration_min: 60
+speed: 1          # the Gazebo robots cannot go faster
+site: Gazebo
+floor: gazebo_hall
+robots:
+  - {serial: MX01, model: tug_1200wh, node: P1, battery_pct: 90}
+  - {serial: MX02, model: tug_1200wh, node: P2, battery_pct: 75}
+  - {serial: MX03, model: tug_1200wh, node: P4, battery_pct: 62}
+  - {serial: MX04, model: uv, node: P6, battery_pct: 85}
+script:           # faults on the simulated robots only
+  - {at: 900, robot: MX01, fault: bumper, duration_s: 20}
+  - {at: 1500, robot: MX02, fault: comms_loss, duration_s: 20}
+  - {at: 2100, robot: MX03, fault: estop, duration_s: 20}
+missions:         # none after 50 minutes, so the floor can clear
+  - {at: 20, every_s: 100, until: 3000, priorities: {normal: 7, high: 2, low: 1},
+     paths: [[West 1, East 1], [West 1, North], [West 2, East 2], [West 2, East 3], [West 3, East 3],
+             [West 3, North], [South, East 2], [South, North]]}
+  - {at: 60, kind: uv_surface, destination: East 1, duration_s: 60}
+  - {at: 480, kind: uv_surface, destination: West 3, duration_s: 60}
+  - {at: 900, kind: uv_surface, destination: North, duration_s: 60}
+  - {at: 1320, kind: uv_surface, destination: East 3, duration_s: 60}
+  - {at: 1740, kind: uv_surface, destination: West 2, duration_s: 60}
+  - {at: 2160, kind: uv_surface, destination: South, duration_s: 60}
+  - {at: 2580, kind: uv_surface, destination: East 2, duration_s: 60}

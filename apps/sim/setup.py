@@ -168,6 +168,13 @@ def prepare(scenario):
         x, y = scenario.floor.nodes[s.node]
         _get_or_create(Station, {'floor': floor, 'name': s.name}, {'kind': s.kind, 'x_m': x, 'y_m': y})
     version = _map(scenario, floor)
+    robots = make_robots(scenario, version)
+    _clear_left_behind(floor, robots)
+    return version, robots
+
+
+def make_robots(scenario, version):
+    """The scenario's robot models and robots, made or updated, on this map version: {serial: Robot}."""
     models = {}
     for m in scenario.robot_models:
         models[m.name] = _get_or_create(RobotModel, {'name': m.name}, {
@@ -185,8 +192,7 @@ def prepare(scenario):
         robots[r.serial] = _get_or_create(Robot, {'manufacturer': MANUFACTURER, 'serial': r.serial}, {
             'name': f'Sim {r.serial}', 'model': models[r.model], 'is_virtual': True,
             'current_map_version': version})
-    _clear_left_behind(floor, robots)
-    return version, robots
+    return robots
 
 
 def _clear_left_behind(floor, robots):
