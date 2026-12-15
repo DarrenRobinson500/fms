@@ -455,6 +455,51 @@ class UvTest(TestCase):
         self.assertIn('interrupted after', mission.log.last().reason)
         self.assertFalse(h.sim.robots['UV01'].lamp_on)
 
+    def irradiating(self, duration_s):
+        h = FleetHarness(scenario(robots=1, uv=True))
+        mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=duration_s,
+                      now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(600, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'irradiating')
+        h.run(10)
+        return h, mission
+
+    def test_a_lamp_not_on_within_10_s_fails_the_mission(self):
+        h = FleetHarness(scenario(robots=1, uv=True))
+        robot = h.sim.robots['UV01']
+        do = robot._do   # takes startIrradiation, but the lamp never lights
+        robot._do = lambda kind, params, now: True if kind == 'startIrradiation' else do(kind, params, now)
+        mission = ask(h.stations, kind='uv_surface', source=None, destination='Ward 2', duration_s=60, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(600, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'irradiating')
+        h.run(8)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'irradiating', 'it has 10 s')
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertIn('did not turn its lamp on', mission.log.last().reason)
+        self.assertEqual(mission.irradiated_s, 0)
+
+    def test_a_fault_with_the_lamp_off_is_not_lamp_time(self):
+        """Found with GZ02's e-stop (mission 2954): the FMS followed nothing while the robot was faulted, then
+        counted the whole fault as lamp time, so a long enough one closed the mission as irradiated."""
+        h, mission = self.irradiating(60)
+        h.sim.robots['UV01'].inject('lamp_failure', h.now, 90)
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed', 'at once, not when the fault clears')
+        self.assertIn('interrupted after', mission.log.last().reason)
+        self.assertLess(mission.irradiated_s, 14)
+
+    def test_a_lost_link_is_not_lamp_time(self):
+        h, mission = self.irradiating(60)
+        h.sim.robots['UV01'].inject('comms_loss', h.now, 90)
+        h.run(100)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'failed')
+        self.assertLess(mission.irradiated_s, 17)
+
 
 class RestartedRobotTest(TestCase):
     """A robot that restarts mid-order reports no last node. The FMS places it by position, as far off a node as

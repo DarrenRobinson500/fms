@@ -67,6 +67,7 @@ DEMAND_WINDOW_S = 7200.0       # parking looks at where missions began in the la
 PARK_TRAVEL_WEIGHT = 0.25      # of the trip to a space, against its distance from that demand
 EARLY_DISPATCH_S = 60.0        # a mission with an earliest pickup is dispatched this long before it
 UV_TOLERANCE_S = 1.5           # lamp-on time counts as enough within this (the dispatcher samples once a second)
+UV_SAMPLE_GAP_S = 2.5          # longer than this between samples, a lamp found off is not counted as on until now
 EMERGENCY_RESERVE = {8: 1}     # FMS-SCH-05: from 8 robots in service, keep 1 free for emergencies
 NOT_DONE = ('WAITING', 'INITIALIZING', 'RUNNING', 'PAUSED')
 # A robot that has not taken this many orders in a row (e.g. it lacks an action the order needs) is not offered
@@ -385,6 +386,10 @@ class Dispatcher:
                 if (mission.kind == Mission.Kind.TRANSPORT and mode in ('MANUAL', 'SERVICE')
                         and view.live.get('online') and view.robot.status == Robot.Status.ACTIVE):
                     return self._taken_over(mission, view, mode, now, at)
+                if (mission.status == Status.IRRADIATING and ours and view.live.get('online')
+                        and view.robot.status == Robot.Status.ACTIVE):
+                    # Its lamp is still followed: the fault has turned it off, and that ends the irradiation (ICD).
+                    return self._follow_uv(mission, view, now, at, out)
                 self._robot_trouble(mission, view, now, at)
                 return
             if mission.pk in self.taken_over:
@@ -488,10 +493,13 @@ class Dispatcher:
         if mission.status == Status.IRRADIATING:
             started, last, was_on = self.lamp.get(mission.pk, (now, now, False))
             on = bool(view.live.get('lamp_on'))
-            if was_on:
+            action = (view.live.get('actions') or {}).get(f'm{mission.pk}-uv')
+            # After a gap (link lost, fleet stop) with the lamp now off, when it went off is not known: the gap
+            # is not lamp time, whatever the action's status says. Too little is safe; too much is not.
+            if was_on and (on or now - last <= UV_SAMPLE_GAP_S):
                 mission.irradiated_s += max(0.0, now - last)
             self.lamp[mission.pk] = (started, now, on)
-            if (view.live.get('actions') or {}).get(f'm{mission.pk}-uv') == 'FAILED':
+            if action == 'FAILED' and not was_on and not mission.irradiated_s:
                 return self._end(mission, Status.FAILED, at, f'{view.robot.name} refused to start its lamp')
             if not on:
                 if mission.irradiated_s >= (mission.duration_s or 0) - UV_TOLERANCE_S:
