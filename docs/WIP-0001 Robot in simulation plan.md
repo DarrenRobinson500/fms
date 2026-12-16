@@ -1,5 +1,3 @@
-12 December 2026 · Work in progress · Darren
-
 ## Purpose
 
 The next steps to get an amr robot, simulated in Gazebo on the Nitro, doing FMS missions over Wi-Fi as the ICD (DOC-0002) describes. Fleet works on fms, Nitro on amr (see `docs/operating-procedure.md` in the fms repo). This plan is the shared to-do list: tick a step when it's done, and change the plan here, not in either session's memory.

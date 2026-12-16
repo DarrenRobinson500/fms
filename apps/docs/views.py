@@ -198,13 +198,32 @@ class PublishView(APIView):
         return Response(_document(version.document, request.user))
 
 
+def _day(moment):
+    day = timezone.localtime(moment)
+    return f'{day.day} {day:%B %Y}'
+
+
+def _details_line(version):
+    """The line a downloaded file starts with: the document's details as the system holds them, so a copy away
+    from the system still says what it is (the text itself no longer carries a hand-typed date, draft and author)."""
+    document = version.document
+    if version.status == Version.Status.DRAFT:
+        state = f'Draft, saved {_day(version.saved_at)}'
+    elif version.status == Version.Status.PUBLISHED:
+        state = f'Published {_day(version.published_at)}'
+    else:
+        state = f'Superseded (published {_day(version.published_at)})'
+    return f'{document.reference} · v{version.number} · {state} · {services.person(document.author)}'
+
+
 class DownloadView(APIView):
     permission_classes = READ
 
     def get(self, request, pk):
         version = get_object_or_404(Version.objects.select_related('document'), pk=pk)
         name = f'{version.document.reference} v{version.number}.md'
-        response = HttpResponse(version.content, content_type='text/markdown; charset=utf-8')
+        text = f'{_details_line(version)}\n\n{version.content}'
+        response = HttpResponse(text, content_type='text/markdown; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{name}"'
         return response
 

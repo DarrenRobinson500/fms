@@ -1,7 +1,5 @@
 # FMS Build Spec for Claude Code
 
-4 December 2026 · Darren
-
 This spec tells Claude Code how to build the first release of the Fleet Management System (FMS) for 20 robots by September 2027, using the same stack and conventions as blue, the life insurance platform. It is the build-ready reduction of the Robot Fleet Management System Specification: requirement IDs (FMS-xxx) refer to that document.
 
 ## 1. Instructions to Claude Code

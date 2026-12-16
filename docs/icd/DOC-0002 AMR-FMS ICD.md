@@ -1,5 +1,3 @@
-8 December 2026 · Draft 3 · Darren
-
 ## Purpose and scope
 
 This ICD fixes every message, timing and behaviour that crosses the link between the robot software and the Fleet Management System (FMS). It is the contract both sides build and test against. Draft 2 corrected Draft 1 against the FMS as built (8 December 2026) and added Darren's decisions of the same day; Draft 3 fills the gaps a robot engineer would hit. Claude writes both sides until the robotics software engineer joins in February 2027, who reviews it then (see Changing this document).
@@ -164,7 +162,7 @@ Reserved for later top modules: `startAirTreatment` and `stopAirTreatment` (cust
 
 Messages go at QoS 0 and can be lost, so the FMS repeats what matters, and the robot must take a repeat calmly.
 
-- **Same `actionId`, not run twice:** the robot remembers every `actionId` of its current order, and every instant `actionId` it has had in the last 60 s. An action with an `actionId` it already holds is not started again; the robot keeps reporting the state it already has. This covers the stitching node repeated in each order update, a repeated `cancelOrder`, and a repeated map push.
+- **Same** `actionId`**, not run twice:** the robot remembers every `actionId` of its current order, and every instant `actionId` it has had in the last 60 s. An action with an `actionId` it already holds is not started again; the robot keeps reporting the state it already has. This covers the stitching node repeated in each order update, a repeated `cancelOrder`, and a repeated map push.
 - **Same order update, ignored:** an update whose `orderUpdateId` is not higher than the one held is ignored (Orders).
 - **What the FMS repeats:**
 
@@ -176,7 +174,7 @@ Messages go at QoS 0 and can be lost, so the FMS repeats what matters, and the r
 | Order update | Every 2 s, same `orderUpdateId`; nothing newer until it is shown | `state.orderUpdateId` shows it |
 | `downloadMap` and `enableMap` | Every 30 s, same `actionId`s | `agvPosition.mapId` shows the new map |
 
-- **`actionStates` size:** order actions stay until the order is replaced. Instant actions other than the heartbeat stay for at least 10 s after they finish and are then dropped, so `state` does not grow without limit.
+- `actionStates` **size:** order actions stay until the order is replaced. Instant actions other than the heartbeat stay for at least 10 s after they finish and are then dropped, so `state` does not grow without limit.
 
 ## State
 
@@ -211,7 +209,7 @@ The FMS rejects out-of-range values, such as a battery of 140 % or a heading of 
 | `wifi` | `rssi_dbm` = number as a string, e.g. `"-61"`; `bssid` = access point MAC | Every state | Proposed, for the Wi-Fi coverage map |
 | `pause` | `fms` = `"true"` or `"false"`; `button` = `"true"` or `"false"` | Every state while `paused` is true | Read |
 
-All entries use `infoLevel` `INFO`. **Every `referenceValue`, in `information` and in `errors`, is a JSON string, as VDA 5050 defines it.** A number there makes the FMS drop the whole message.
+All entries use `infoLevel` `INFO`. **Every** `referenceValue`**, in** `information` **and in** `errors`**, is a JSON string, as VDA 5050 defines it.** A number there makes the FMS drop the whole message.
 
 ## Other topics
 
@@ -265,7 +263,7 @@ A mapId names one version of one floor's map, such as `floor3-v7`. It is the FMS
 
 ### Steps
 
-1. **Mapping:** a robot builds the occupancy grid with slam\_toolbox. The grid (PNG or PGM plus its YAML) is imported into the FMS (or, proposed, comes straight from the robot: Scanning a floor), where people add the route graph, stations, zones, doors and lifts, then publish it.
+1. **Mapping:** a robot builds the occupancy grid with slam_toolbox. The grid (PNG or PGM plus its YAML) is imported into the FMS (or, proposed, comes straight from the robot: Scanning a floor), where people add the route graph, stations, zones, doors and lifts, then publish it.
 2. **Push:** when a floor's current map changes (published, an approved map change, or a rollback), the FMS waits until each robot on that floor is idle or parked, and gives it no new work until it has the map. Then it sends `downloadMap`. Once the robot reports it `FINISHED`, the FMS sends `enableMap`. Each repeats every 30 s, unchanged, until the robot answers it.
 3. **Check:** the robot verifies `signature` (Ed25519, base64) over the text `mapId|sequence|mapHash`, using the FMS public key it was given when provisioned. It refuses a bad signature or a sequence not newer than its own with `mapDownloadRefused`. A rollback gets a new, higher sequence too.
 4. **Fetch:** `mapDownloadLink` is a path on the FMS, such as `/api/map/versions/41/package/`. The robot fetches it with HTTPS GET from the FMS address it was given when provisioned, sending its FMS API token as `Authorization: Token <token>`. The robot checks that the package matches `mapHash`.
@@ -315,13 +313,13 @@ A zone kind the robot does not know is ignored and logged. New kinds are added t
 
 ### Scanning a floor (proposed)
 
-Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is made outside the FMS and uploaded by hand: someone drives a robot round the floor with slam\_toolbox running, saves the map on the robot, copies the two files off and uploads them. This proposal lets the FMS run the scan with a robot, so that no files change hands. Uploading stays as a second way in: for scans made elsewhere, other makes of robot, or when the link is poor.
+Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is made outside the FMS and uploaded by hand: someone drives a robot round the floor with slam_toolbox running, saves the map on the robot, copies the two files off and uploads them. This proposal lets the FMS run the scan with a robot, so that no files change hands. Uploading stays as a second way in: for scans made elsewhere, other makes of robot, or when the link is poor.
 
 **Who drives:** on a floor it has never seen, the robot has no map, so the FMS cannot send it orders. It either explores on its own or a person drives it. The FMS starts and finishes the scan and shows its progress, but never steers the robot: on a floor not yet surveyed, Wi-Fi dead spots are unknown, steering through the FMS adds delay, and the person beside the robot is the one who can see what it is about to do.
 
 **Two modes:**
 
-- `explore`: the robot maps the floor on its own. slam\_toolbox builds the grid; an exploration node (such as m-explore, the ROS 2 port of explore\_lite) finds the edges between known and unknown space and sends Nav2 to each in turn, until none is left. A person stays with it, with a joystick paired to the robot, and can take over at any time.
+- `explore`: the robot maps the floor on its own. slam_toolbox builds the grid; an exploration node (such as m-explore, the ROS 2 port of explore_lite) finds the edges between known and unknown space and sends Nav2 to each in turn, until none is left. A person stays with it, with a joystick paired to the robot, and can take over at any time.
 - `drive`: a person drives the robot with the joystick the whole time. For floors where exploring is not safe or not allowed, and for filling in what `explore` missed.
 
 **Supervised, always.** In both modes the robot moves only while its joystick is connected to it. The joystick connects to the robot directly, not through the FMS, so a person with it is always within range. If the joystick drops out, the robot stops and holds until it is back. In `explore`, moving the stick pauses exploring and the person drives; exploring resumes when they press resume on the joystick or in the FMS. The pause button and `startPause` work as always.
@@ -332,7 +330,7 @@ Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is mad
 
 | Message | Kind | Parameters or fields | What happens |
 | --- | --- | --- | --- |
-| `startMapping` | Instant action, custom | `scanId` (string), `mode` (`explore` or `drive`), `maxSpeed_mps` (number, default 0.5), `maxDuration_s` (number, default 7200); optional `x`, `y`, `theta` (numbers: where the robot stands, in metres and radians) | The robot must be idle, with no order, and its joystick connected. It puts its current map aside, starts slam\_toolbox from where it stands (with `x`, `y` and `theta` as its starting pose, so the scan comes out in that frame; at 0, 0, 0 without them), sets `operatingMode` `TEACHIN` (VDA 5050's mode for a robot being taught, such as mapping, with a person supervising) and takes no orders until the scan ends. `RUNNING` for the whole scan; `FINISHED` once the grid has been uploaded; `FAILED` if it cannot start (`errorDescription` says why), or if the scan is thrown away or runs out of time. |
+| `startMapping` | Instant action, custom | `scanId` (string), `mode` (`explore` or `drive`), `maxSpeed_mps` (number, default 0.5), `maxDuration_s` (number, default 7200); optional `x`, `y`, `theta` (numbers: where the robot stands, in metres and radians) | The robot must be idle, with no order, and its joystick connected. It puts its current map aside, starts slam_toolbox from where it stands (with `x`, `y` and `theta` as its starting pose, so the scan comes out in that frame; at 0, 0, 0 without them), sets `operatingMode` `TEACHIN` (VDA 5050's mode for a robot being taught, such as mapping, with a person supervising) and takes no orders until the scan ends. `RUNNING` for the whole scan; `FINISHED` once the grid has been uploaded; `FAILED` if it cannot start (`errorDescription` says why), or if the scan is thrown away or runs out of time. |
 | `resumeExploring` | Instant action, custom | `scanId` | In `explore`, starts exploring again after the joystick or a pause stopped it. `FAILED` in `drive`. |
 | `stopMapping` | Instant action, custom | `scanId`, `keep` (boolean) | Stops the robot. With `keep` true, it saves the grid and uploads it (below); with `keep` false, it throws the scan away. Either way it then goes back to the map it had, or to none, and `operatingMode` returns to what it was. |
 | `scan` | Information entry, custom, in `state` | `infoReferences`: `scanId`, `phase` (`exploring`, `driving`, `explored`, `held`, `saving`, `uploading`), `area_m2` (mapped so far), `distance_m` (driven), `frontiers` (edges left to explore) | Sent with every `state` while a scan runs. `explored` means exploring found nothing left: the robot stops and waits for `stopMapping`, so the person can drive it into anything it missed. `held` means the joystick dropped out. |
@@ -340,7 +338,7 @@ Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is mad
 
 **Starting pose:** the person starting a scan may mark on the floor's plan where the robot stands and which way it faces. The FMS sends that as `x`, `y` and `theta`, so the grid comes out in the floor plan's frame, and a route graph already drawn on the plan lines up with it, give or take how well the plan was placed and marked. Without them the grid's frame starts wherever the robot stood.
 
-**Upload:** on `stopMapping` with `keep` true, the robot saves the map as ROS `map_saver` does (YAML and PGM, the same files the Maps page takes today) and sends them with HTTPS POST to `/api/map/scans/{scanId}/grid/`, using its FMS API token as for map downloads. It also sends slam\_toolbox's saved pose graph, so that a later scan of the same floor can carry on from this one. If the link is down, the robot keeps the files and tries again every 30 s; they can still be copied off the robot and uploaded by hand. The FMS answers 200 with `{"scanId", "status": "done", "version"}`, also to the same files sent again; 400 with `detail` saying why when it cannot take them (a grid it cannot read, or a scan thrown away or already done with another grid).
+**Upload:** on `stopMapping` with `keep` true, the robot saves the map as ROS `map_saver` does (YAML and PGM, the same files the Maps page takes today) and sends them with HTTPS POST to `/api/map/scans/{scanId}/grid/`, using its FMS API token as for map downloads. It also sends slam_toolbox's saved pose graph, so that a later scan of the same floor can carry on from this one. If the link is down, the robot keeps the files and tries again every 30 s; they can still be copied off the robot and uploaded by hand. The FMS answers 200 with `{"scanId", "status": "done", "version"}`, also to the same files sent again; 400 with `detail` saying why when it cannot take them (a grid it cannot read, or a scan thrown away or already done with another grid).
 
 **Link loss during a scan:** unlike `AUTOMATIC`, losing the FMS does not hold the robot, because the person with the joystick, not the FMS, is supervising it, and the scan is how the dead spots are found. The robot keeps mapping and sends its `scanMap` and `state` again when the link comes back.
 
@@ -355,7 +353,7 @@ Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is mad
 - The FMS's simulated robots scan too, revealing the scenario's own walls as they explore, so the flow can be tried without Gazebo. They stand in for frontier exploration by visiting the route graph's nodes, and `frontiers` counts the nodes left.
 - The FMS sends `startMapping` and `stopMapping` again, unchanged, every 30 s until the robot reports them, as for map pushes; the robot ignores an `actionId` it has had. `resumeExploring` is sent once each time a person asks, with a new `actionId`.
 
-**Trying it first:** on the Nitro, in Gazebo, with Nav2 and slam\_toolbox as they are today: explore the simulated floors and compare each grid with the walls it was drawn from. That shows how good an explored map is before any robot arrives in April 2027.
+**Trying it first:** on the Nitro, in Gazebo, with Nav2 and slam_toolbox as they are today: explore the simulated floors and compare each grid with the walls it was drawn from. That shows how good an explored map is before any robot arrives in April 2027.
 
 ## Timing and link loss
 
@@ -395,7 +393,7 @@ Safety never depends on the link: the robot's own safety controller stops it and
 
 ### FMS side
 
-- **Before `startIrradiation`:** the robot is online with fresh state, it is on the mission's station, and that station is outside every UV-prohibited zone.
+- **Before** `startIrradiation`**:** the robot is online with fresh state, it is on the mission's station, and that station is outside every UV-prohibited zone.
 - **During:** if the lamps do not show `ON` within 10 s, or go off before the time is up, whatever turned them off, the FMS fails that UV mission and does not try again by itself. If it could not follow the robot at the time (link lost, fleet stop), it does so once it can again, and does not count the time in between as lamp time.
 - **Fleet stop:** an operator's fleet stop, for the whole site or chosen floors, sends `startPause` (HARD) to every robot there, repeated every second while it lasts, and `stopIrradiation` to every robot whose lamps show on. Resuming, per robot or per floor, sends `stopPause`.
 - **Zone changes:** any change to a floor's zones needs a second person, other than the one who edited it, to publish it before it reaches robots. A rollback to an earlier map that loosens zones (removes or shrinks a keep-out, UV-prohibited, no-stop or one-way zone, makes a slow zone faster or smaller, or grows a UV-permitted area) needs a second person to confirm it too; one that only tightens goes through at once.
@@ -404,8 +402,8 @@ Safety never depends on the link: the robot's own safety controller stops it and
 
 The robot reports each problem in `state.errors` for as long as it lasts, and takes it out as soon as it is over. The FMS acts on `errorLevel`, not on `errorType`; the type and description are for the people reading them.
 
-- **`FATAL`:** the robot cannot carry on without help. The FMS gives it no new work and raises a fault alert. Missions it had not yet loaded go to other robots; missions already loaded stay with it until it recovers. A mission that was irradiating fails as soon as the FMS sees the lamps off (Safety and UV-C interlocks, FMS side), as they never come back on by themselves. The FMS treats an `eStop` other than `NONE` and `positionInitialized` false the same way.
-- **`WARNING`:** the robot can carry on, or the FMS can work around it.
+- `FATAL`**:** the robot cannot carry on without help. The FMS gives it no new work and raises a fault alert. Missions it had not yet loaded go to other robots; missions already loaded stay with it until it recovers. A mission that was irradiating fails as soon as the FMS sees the lamps off (Safety and UV-C interlocks, FMS side), as they never come back on by themselves. The FMS treats an `eStop` other than `NONE` and `positionInitialized` false the same way.
+- `WARNING`**:** the robot can carry on, or the FMS can work around it.
 
 | errorType | Level | When | Cleared |
 | --- | --- | --- | --- |
@@ -562,23 +560,23 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 
 ### Checks every stage repeats
 
-- [ ] Connect: `ONLINE`, factsheet, state at 2 Hz or faster; pull the network and see `CONNECTIONBROKEN` within 4 s; reconnect by itself
-- [ ] Every message valid against the JSON Schemas; reference values as strings
-- [ ] Order with updates: drives only on released edges, stays inside each corridor, holds at the end of what is released
-- [ ] Repeated update ignored; update from the wrong node refused with `orderUpdateError`; repeated actions (same `actionId`) not run twice
-- [ ] `pick` and `drop` with compartments: confirm button, a full compartment (`FAILED`), and no confirm within `confirmTimeout_s` (`FAILED`, compartment closed)
-- [ ] Dock and charge: `finePositioning` to a charger's docking pose by `stationName`, `startCharging`, `stopCharging`; an order off the charger ends the charge and undocks
-- [ ] Pause button: pauses; `stopPause` does not resume it; a second press does; both pauses held, both needed to resume
-- [ ] Speed: never above the lowest of edge, slow zone and own cap
-- [ ] Blocked: `pathBlocked` after 5 s unable to pass; `stuck` after 30 s with no progress
-- [ ] `startPause`, `stopPause`, `cancelOrder` mid-edge; back to the last node after the cancel, and `pathBlocked` when the way back is blocked
-- [ ] UV-C: `startIrradiation` with each interlock failing in turn; lamps never come back on by themselves; refused inside a `uv_prohibited` zone
-- [ ] Link loss: heartbeat stopped for 2 s (carries on), then 4 s (holds at the next node, lamps off); reconnect
-- [ ] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed, and an edge into a keep-out zone gets `pathBlocked` at once
-- [ ] Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot
-- [ ] `MANUAL` mode: orders refused, back to work in `AUTOMATIC`
-- [ ] `mapChanges`: an obstacle placed in a corridor shows in the FMS within 5 s
-- [ ] Every error type in the Errors table raised once, seen in the FMS, and cleared as the table says
+- \[ \] Connect: `ONLINE`, factsheet, state at 2 Hz or faster; pull the network and see `CONNECTIONBROKEN` within 4 s; reconnect by itself
+- \[ \] Every message valid against the JSON Schemas; reference values as strings
+- \[ \] Order with updates: drives only on released edges, stays inside each corridor, holds at the end of what is released
+- \[ \] Repeated update ignored; update from the wrong node refused with `orderUpdateError`; repeated actions (same `actionId`) not run twice
+- \[ \] `pick` and `drop` with compartments: confirm button, a full compartment (`FAILED`), and no confirm within `confirmTimeout_s` (`FAILED`, compartment closed)
+- \[ \] Dock and charge: `finePositioning` to a charger's docking pose by `stationName`, `startCharging`, `stopCharging`; an order off the charger ends the charge and undocks
+- \[ \] Pause button: pauses; `stopPause` does not resume it; a second press does; both pauses held, both needed to resume
+- \[ \] Speed: never above the lowest of edge, slow zone and own cap
+- \[ \] Blocked: `pathBlocked` after 5 s unable to pass; `stuck` after 30 s with no progress
+- \[ \] `startPause`, `stopPause`, `cancelOrder` mid-edge; back to the last node after the cancel, and `pathBlocked` when the way back is blocked
+- \[ \] UV-C: `startIrradiation` with each interlock failing in turn; lamps never come back on by themselves; refused inside a `uv_prohibited` zone
+- \[ \] Link loss: heartbeat stopped for 2 s (carries on), then 4 s (holds at the next node, lamps off); reconnect
+- \[ \] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed, and an edge into a keep-out zone gets `pathBlocked` at once
+- \[ \] Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot
+- \[ \] `MANUAL` mode: orders refused, back to work in `AUTOMATIC`
+- \[ \] `mapChanges`: an obstacle placed in a corridor shows in the FMS within 5 s
+- \[ \] Every error type in the Errors table raised once, seen in the FMS, and cleared as the table says
 
 ## Open items
 

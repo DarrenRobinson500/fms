@@ -137,8 +137,17 @@ class PublishTest(DocsTestCase):
     def test_a_version_downloads_as_markdown(self):
         doc = self.create(content='# Charging\n\nDock at C1.')
         res = self.client.get(f"/api/docs/versions/{self.draft_of(doc)['id']}/download/")
-        self.assertEqual(res.content.decode(), '# Charging\n\nDock at C1.')
+        details, text = res.content.decode().split('\n\n', 1)
+        self.assertEqual(text, '# Charging\n\nDock at C1.')
+        self.assertRegex(details, rf"^{doc['reference']} · v1 · Draft, saved \d{{1,2}} \w+ 20\d\d · \S")
         self.assertIn(f"{doc['reference']} v1.md", res['Content-Disposition'])
+
+    def test_a_published_version_downloads_with_its_publish_date(self):
+        doc = self.create(content='Dock at C1.')
+        draft = self.draft_of(doc)['id']
+        self.publish(draft)
+        details = self.client.get(f'/api/docs/versions/{draft}/download/').content.decode().split('\n\n')[0]
+        self.assertRegex(details, rf"^{doc['reference']} · v1 · Published \d{{1,2}} \w+ 20\d\d · ")
 
 
 class ResetTest(DocsTestCase):
