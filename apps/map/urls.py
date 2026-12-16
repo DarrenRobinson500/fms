@@ -29,6 +29,12 @@ urlpatterns = [
     path('floors/<int:floor>/staleness/', views.StalenessView.as_view()),
     path('versions/<int:pk>/package/', views.PackageView.as_view()),
     path('signing-key/', views.SigningKeyView.as_view()),
+    path('versions/<int:pk>/scans/', views.VersionScansView.as_view()),
+    path('scans/<int:pk>/', views.ScanDetailView.as_view()),
+    path('scans/<int:pk>/resume/', views.ScanActionView.as_view(action='resume')),
+    path('scans/<int:pk>/finish/', views.ScanActionView.as_view(action='finish')),
+    path('scans/<int:pk>/discard/', views.ScanActionView.as_view(action='discard')),
+    path('scans/<str:scan_id>/grid/', views.ScanGridView.as_view()),   # the robot's upload (ICD)
     path('changes/', views.ChangeListView.as_view()),
     path('changes/<int:pk>/', views.ChangeDetailView.as_view()),
     path('changes/<int:pk>/approve/', views.ChangeDecisionView.as_view(action='approve')),

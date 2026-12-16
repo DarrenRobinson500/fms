@@ -21,7 +21,7 @@ from . import checks, graph, graph_yaml, services
 from .grid import GridError
 from .models import FloorPlan, MapCurrent, MapEdge, MapLocked, MapNode, MapVersion, MapZone
 from .serializers import (FloorPlanSerializer, GridUploadSerializer, MapCurrentSerializer, MapEdgeSerializer, MapNodeSerializer,
-                          MapVersionSerializer, MapZoneSerializer, PlanAlignmentSerializer)
+                          MapScanSerializer, MapVersionSerializer, MapZoneSerializer, PlanAlignmentSerializer)
 
 EDIT = [IsAuthenticated, HasCapability('site', 'maps')]
 PUBLISH = [IsAuthenticated, HasCapability('site', 'map_publish')]
@@ -44,7 +44,8 @@ class MapView(APIView):
     """A MapLocked raised anywhere below a view (the models' own guard) is a 409, not a 500.
 
     `scoped_by` says what the URL names, so the floor it is on can be checked against the person's scope
-    before the view runs: 'version' (pk is a map version), 'change' (pk is a map change) or 'floor'."""
+    before the view runs: 'version' (pk is a map version), 'change' (pk is a map change), 'scan' (pk is a scan),
+    'scan_id' (a scan's scanId) or 'floor'."""
     scoped_by = None
 
     def initial(self, request, *args, **kwargs):
@@ -55,6 +56,10 @@ class MapView(APIView):
             floor = kwargs['floor']
         elif self.scoped_by == 'version':
             floor = MapVersion.objects.filter(pk=kwargs['pk']).values_list('floor_id', flat=True).first()
+        elif self.scoped_by in ('scan', 'scan_id'):
+            from .models import MapScan
+            lookup = {'pk': kwargs['pk']} if self.scoped_by == 'scan' else {'scan_id': kwargs['scan_id']}
+            floor = MapScan.objects.filter(**lookup).values_list('floor_id', flat=True).first()
         else:
             from .models import MapChange
             floor = MapChange.objects.filter(pk=kwargs['pk']).values_list('floor_id', flat=True).first()
@@ -138,6 +143,8 @@ class VersionDetailView(MapView):
         except ProtectedError:
             return Response({'detail': 'Another draft was copied from this one; remove that first.'},
                             status=status.HTTP_409_CONFLICT)
+        except services.MapError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -609,3 +616,118 @@ class PackageView(MapView):
             body['sequence'] = current.sequence
             body['signature'] = signing.sign(version.vda_map_id, current.sequence, version.content_sha256)
         return Response(body)
+
+
+# Scanning a floor with a robot (ICD Draft 4, Maps: Scanning a floor; apps.map.scans).
+
+def _scan_error(exc):
+    return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _robot_choice(robot, floor_id, live):
+    """A robot as the Scan with a robot form lists it, with why it cannot scan now (None: it can)."""
+    from apps.robot.models import Robot
+    why = None
+    if robot.status != Robot.Status.ACTIVE:
+        why = 'in maintenance'
+    elif robot.current_map_version_id and robot.current_map_version.floor_id != floor_id:
+        why = f'on {robot.current_map_version.floor}'
+    elif not live.get('online'):
+        why = 'offline'
+    elif live.get('operating_mode') not in (None, 'AUTOMATIC'):
+        why = f'in {live["operating_mode"].lower()} mode'
+    elif live.get('nodes_left') or live.get('driving'):
+        why = 'busy'
+    return {'id': robot.pk, 'name': robot.name, 'why_not': why, 'battery': live.get('battery')}
+
+
+class VersionScansView(MapView):
+    """GET: the draft's scans, and the robots that could scan for it. POST (robot, mode, x_m, y_m, theta_rad,
+    reason): start a scan."""
+    scoped_by = 'version'
+    permission_classes = EDIT
+
+    def get(self, request, pk):
+        from apps.robot.live import read_live, robot_key
+        from apps.robot.models import Robot
+        version = get_object_or_404(MapVersion, pk=pk)
+        robots = [r for r in Robot.objects.select_related('current_map_version__floor')
+                  if r.current_map_version_id is None or r.current_map_version.floor_id == version.floor_id]
+        live = read_live([robot_key(r.manufacturer, r.serial) for r in robots])
+        return Response({
+            'scans': MapScanSerializer(version.scans.select_related('robot', 'started_by', 'stopped_by'), many=True).data,
+            'robots': [_robot_choice(r, version.floor_id, live[robot_key(r.manufacturer, r.serial)]) for r in robots]})
+
+    def post(self, request, pk):
+        from apps.robot.models import Robot
+
+        from . import scans
+        from .serializers import ScanStartSerializer
+        version = get_object_or_404(MapVersion, pk=pk)
+        data = ScanStartSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        d = data.validated_data
+        robot = Robot.objects.select_related('current_map_version__floor').filter(pk=d['robot']).first()
+        if robot is None:
+            return _scan_error('No such robot.')
+        pose = (d['x_m'], d['y_m'], d['theta_rad']) if d['x_m'] is not None else None
+        try:
+            scan = scans.start(request.user, version, robot, d['mode'], pose, d['reason'])
+        except scans.ScanError as exc:
+            return _scan_error(exc)
+        return Response(MapScanSerializer(scan).data, status=status.HTTP_201_CREATED)
+
+
+class ScanDetailView(MapView):
+    """GET: a scan with its live view: the robot's state, its progress and the map so far."""
+    scoped_by = 'scan'
+    permission_classes = EDIT
+
+    def get(self, request, pk):
+        from . import scans
+        from .models import MapScan
+        scan = get_object_or_404(MapScan.objects.select_related('robot', 'started_by', 'stopped_by'), pk=pk)
+        return Response({**MapScanSerializer(scan).data, 'live': scans.live_view(scan)})
+
+
+class ScanActionView(MapView):
+    """POST resume/: explore again. POST finish/ (reason): the robot saves and uploads its grid. POST discard/
+    (reason): throw the scan away."""
+    scoped_by = 'scan'
+    permission_classes = EDIT
+    action = None
+
+    def post(self, request, pk):
+        from . import scans
+        from .models import MapScan
+        scan = get_object_or_404(MapScan.objects.select_related('robot'), pk=pk)
+        reason = request.data.get('reason', '')
+        try:
+            if self.action == 'resume':
+                scan = scans.resume(request.user, scan)
+            else:
+                scan = scans.stop(request.user, scan, keep=self.action == 'finish', reason=reason)
+        except scans.ScanError as exc:
+            return _scan_error(exc)
+        return Response(MapScanSerializer(scan).data)
+
+
+class ScanGridView(MapView):
+    """POST multipart (yaml, image, pose_graph): the robot's grid at the end of a scan, with its FMS API token, as
+    for map downloads. The scanId in the URL is the robot's own, sent only to it."""
+    scoped_by = 'scan_id'
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, scan_id):
+        from . import scans
+        from .serializers import ScanGridUploadSerializer
+        upload = ScanGridUploadSerializer(data=request.data)
+        upload.is_valid(raise_exception=True)
+        d = upload.validated_data
+        try:
+            scan = scans.receive_grid(request.user, scan_id, d['yaml'].read().decode('utf-8', errors='replace'),
+                                      d['image'].read(), d['pose_graph'].read() if d.get('pose_graph') else b'')
+        except (scans.ScanError, GridError) as exc:
+            return _scan_error(exc)
+        return Response({'scanId': scan.scan_id, 'status': scan.status, 'version': scan.version_id})

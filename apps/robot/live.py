@@ -37,10 +37,22 @@ POSITIONS = PREFIX + 'positions'                # positions operators set on the
 RESUME = PREFIX + 'resume'                      # stopped robots an operator asked to resume (set of keys)
 MAP_CHANGES = PREFIX + 'mapchanges'             # change candidates from robots, for fleetcore (stream)
 MAP_CHANGES_MAXLEN = 20000
+SCANS = PREFIX + 'scans'                        # scan commands people gave (start, resume, stop), for fleetcore (list)
+SCAN_MAP_KEEP_S = 3600
 
 
 def robot_key(manufacturer, serial):
     return f'{manufacturer}/{serial}'
+
+
+def scan_map_key(key):
+    """fleet:scanmap:<robot key>: the latest scanMap the robot sent (apps.map.scans)."""
+    return f'{PREFIX}scanmap:{key}'
+
+
+def read_scan_map(key):
+    raw = sync_client().get(scan_map_key(key))
+    return json.loads(raw) if raw else None
 
 
 def state_key(key):
@@ -124,6 +136,10 @@ class LiveStore:
         """Queues a robot's change candidates for fleetcore (apps.map.changes), with when they arrived."""
         await self.r.xadd(MAP_CHANGES, {'robot': key, 'at': at, 'candidates': json.dumps(candidates)},
                           maxlen=MAP_CHANGES_MAXLEN, approximate=True)
+
+    async def scan_map(self, key, data):
+        """The latest map so far from a robot scanning a floor (ICD scanMap), for the scan's live view. Kept an hour."""
+        await self.r.set(scan_map_key(key), json.dumps(data), ex=SCAN_MAP_KEEP_S)
 
     async def send(self, key, kind, body, created):
         """Queues an outbound message for the bridge (only fleetcore calls this: build spec rule 5). created

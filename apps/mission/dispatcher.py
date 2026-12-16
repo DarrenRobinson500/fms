@@ -144,6 +144,7 @@ class Dispatcher:
         self.seen = {}         # mission id -> what it was last followed on (skip it while that is unchanged)
         self.stale_logged = set()   # robot ids whose staleness has been logged
         self.stopped = set()   # robot keys under a fleet stop (fleetcore's): left alone, as if stale
+        self.scanning = set()  # robot keys scanning a floor (apps.map.scans, fleetcore's): no work, no map pushes
         self._spaces = {}      # floor id -> parking nodes, for one step
         self._demand = {}      # floor id -> {node: missions begun there lately}, for one step
         self.charging = Charging(self)
@@ -290,6 +291,9 @@ class Dispatcher:
             view.problem = f'e-stop {state["e_stop"]}'
         elif state.get('position_initialized') is False:
             view.problem = 'not localised'
+        elif key in self.scanning or state.get('operating_mode') == 'TEACHIN':
+            # Scanning a floor (ICD Draft 4): from the moment it is asked, so no work reaches it before it says so.
+            view.problem = 'scanning a floor'
         elif state.get('operating_mode') not in (None, 'AUTOMATIC'):
             # A person has it (ICD Draft 3, Recovery): no new work, missions as for a fatal error. Traffic keeps
             # holding the nodes under it as it moves, so others keep clear.

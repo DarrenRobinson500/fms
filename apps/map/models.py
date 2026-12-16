@@ -250,6 +250,69 @@ class FloorPlan(models.Model):
         return f'Plan of {self.floor}'
 
 
+class MapScan(models.Model):
+    """A robot scanning a floor for a draft version (ICD Draft 4, Maps: Scanning a floor; apps.map.scans). The FMS
+    starts and stops it and follows it; it never steers the robot, which explores by itself or is driven with a
+    joystick, with a person always with it. The grid the robot uploads at the end goes into the draft."""
+
+    class Mode(models.TextChoices):
+        EXPLORE = 'explore', 'Explores by itself'
+        DRIVE = 'drive', 'Driven with the joystick'
+
+    class Status(models.TextChoices):
+        STARTING = 'starting', 'Starting'      # startMapping sent, not yet RUNNING
+        RUNNING = 'running', 'Scanning'
+        SAVING = 'saving', 'Saving'            # stopMapping (keep) sent: waiting for the upload
+        DONE = 'done', 'Done'                  # the grid is in the draft
+        DISCARDED = 'discarded', 'Thrown away'
+        FAILED = 'failed', 'Failed'
+
+    OPEN = ('starting', 'running', 'saving')
+
+    scan_id = models.CharField(max_length=64, unique=True, help_text='The scanId the robot is sent; also its upload URL.')
+    floor = models.ForeignKey(Floor, on_delete=models.PROTECT, related_name='scans')
+    version = models.ForeignKey(MapVersion, on_delete=models.CASCADE, related_name='scans',
+                                help_text='The draft the grid goes into.')
+    robot = models.ForeignKey('robot.Robot', on_delete=models.PROTECT, related_name='scans')
+    mode = models.CharField(max_length=10, choices=Mode.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.STARTING)
+    # Where the robot stood, on the floor plan, sent as startMapping's x, y and theta (None: not given).
+    start_x_m = models.FloatField(null=True, blank=True)
+    start_y_m = models.FloatField(null=True, blank=True)
+    start_theta_rad = models.FloatField(null=True, blank=True)
+    # The robot's last word on it (state's scan entry).
+    phase = models.CharField(max_length=20, blank=True)
+    area_m2 = models.FloatField(null=True, blank=True)
+    distance_m = models.FloatField(null=True, blank=True)
+    frontiers = models.IntegerField(null=True, blank=True)
+    # Where it went, with the Wi-Fi signal there when the robot reports it: [[seconds from start, x, y, rssi_dbm]].
+    trail = models.JSONField(default=list, blank=True)
+    pose_graph = models.BinaryField(blank=True, default=b'', help_text="slam_toolbox's saved pose graph, as uploaded.")
+    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
+    started_at = models.DateTimeField()
+    stopped_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name='+')
+    ended_at = models.DateTimeField(null=True, blank=True)
+    why = models.TextField(blank=True, help_text='Why it failed or ended, in the robot\'s words where it gave them.')
+
+    class Meta:
+        db_table = 'map_scan'
+        ordering = ['-started_at']
+        constraints = [
+            models.UniqueConstraint(fields=['floor'], condition=models.Q(status__in=('starting', 'running', 'saving')),
+                                    name='map_scan_one_open_per_floor'),
+            models.UniqueConstraint(fields=['robot'], condition=models.Q(status__in=('starting', 'running', 'saving')),
+                                    name='map_scan_one_open_per_robot'),
+        ]
+
+    def __str__(self):
+        return f'Scan {self.scan_id[:8]} of {self.floor} by {self.robot}'
+
+    @property
+    def is_open(self):
+        return self.status in self.OPEN
+
+
 class MapChange(models.Model):
     """Something robots saw that differs from the published map (FMS spec 5.2): reports from robots clustered by
     where they are, counted in passes and classified by how long they persist. Written by fleetcore only

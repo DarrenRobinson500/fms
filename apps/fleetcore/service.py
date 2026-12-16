@@ -20,6 +20,10 @@ and runs the watchdog; S5 adds dispatch (apps.mission.dispatcher), and traffic (
   This happens even when halted: a resume is an operator's deliberate act.
 - Alerts (S7). A robot going offline, one with a fatal error or an e-stop, and fleetcore halting raise
   alerts, cleared when the condition ends (apps.fleet.alerts).
+- Scans (ICD Draft 4, Maps: Scanning a floor). Once a second the scans people started, resumed or stopped
+  (fleet:scans) are sent, sent again until the robot answers, and followed from its state (apps.map.scans). A robot
+  scanning gets no work, and no offline alert: the person with it supervises it, through Wi-Fi dead spots. This
+  happens even when halted, as resumes do.
 - Test pause (development only, apps.core.clock): while a tester has paused everything, fleetcore does nothing
   but mark that it is alive: no heartbeat (time is frozen, so none is due), watchdog, dispatch, traffic, fleet
   stop resends or alerts.
@@ -39,7 +43,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import EPOCH, FLEETCORE, POSITIONS, RESUME, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import EPOCH, FLEETCORE, POSITIONS, RESUME, SCANS, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,7 @@ TICK_S = 0.1
 STOP_READ_EVERY_S = 0.05   # real seconds: well inside a tick at normal speed, so every tick reads it
 REGISTRY_REFRESH_S = 10.0
 LOCK_CHECK_S = 1.0
+SCANS_EVERY_S = 1.0
 
 
 def _conninfo():
@@ -114,6 +119,9 @@ class Fleetcore:
         self.stopped = set()      # robot keys under a fleet stop
         self._alerts_at = float('-inf')
         self._stop_read_at = float('-inf')
+        from apps.map.scans import ScanFollower
+        self.scans = ScanFollower()
+        self._scans_at = float('-inf')
 
     async def activate(self):
         """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
@@ -151,7 +159,8 @@ class Fleetcore:
                                       {'reason': 'watchdog', 'silent_for_s': silent},
                                       datetime.fromtimestamp(self.clock(), timezone.utc))
                 fleetlog.log(logger, logging.WARNING, 'went offline', robot=key, reason='watchdog', silent_for_s=silent)
-                await self.db.run(_offline_alert, key, self.clock())
+                if key not in self.scans.scanning:   # a robot scanning goes quiet in dead spots on purpose
+                    await self.db.run(_offline_alert, key, self.clock())
         return marked
 
     async def heartbeat(self):
@@ -226,6 +235,10 @@ class Fleetcore:
         await self.watchdog()
         await self.alerts()
         try:
+            await self.follow_scans()
+        except Exception:   # a scan must not stop the heartbeat, the watchdog or dispatch
+            logger.exception('following scans failed')
+        try:
             await self.release_work()
         except Exception as exc:  # rule 2: stop releasing, keep the heartbeat and watchdog going
             if not self.halted:
@@ -233,6 +246,24 @@ class Fleetcore:
                 logger.exception('halted: no new work will be released')
                 await self.store.r.hset(FLEETCORE, 'halted', self.halted)
         await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})  # wall: for /health/
+
+    async def follow_scans(self):
+        """Once a clock second: scans people asked for are sent, and open scans followed (apps.map.scans)."""
+        now = self.clock()
+        if 0 <= now - self._scans_at < SCANS_EVERY_S:
+            return
+        self._scans_at = now
+        raw = await self.store.r.lpop(SCANS, 100) or []
+        commands = [json.loads(c) for c in raw]
+        live = {key: await self.store.get(key) or {} for key in set(self.robots) | {c['robot'] for c in commands}}
+        online = await self.store.online()
+        for key, state in live.items():
+            state['online'] = key in online
+        messages = await self.db.run(self.scans.step, commands, live, now)
+        for key, kind, body in messages:
+            await self.store.send(key, kind, body, created=now)
+        if self.dispatcher is not None:
+            self.dispatcher.scanning = set(self.scans.scanning)
 
     async def release_work(self):
         """Dispatch (S5) and traffic (S6) release orders here, unless halted."""

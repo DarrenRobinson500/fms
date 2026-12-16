@@ -59,7 +59,7 @@ def run(version):
     # The grid.
     grid = Grid.of(version)
     if grid is None:
-        findings.append(_finding(ERROR, 'no_grid', 'The version has no robot scan (occupancy grid): upload one.'))
+        findings.append(_finding(ERROR, 'no_grid', 'No robot scan yet: scan this floor with a robot, or upload a scan.'))
     if not nodes:
         findings.append(_finding(ERROR, 'no_nodes', 'The route graph has no nodes.'))
 

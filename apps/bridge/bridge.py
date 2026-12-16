@@ -16,6 +16,7 @@ than none."""
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 
@@ -29,7 +30,8 @@ from apps.robot.live import EPOCH, OUTBOUND, LiveStore, robot_key
 from apps.robot.models import RobotEvent
 
 from .messages import InvalidMessage, decode, encode
-from .vda5050 import INFO_LAMP, INFO_UV_SENSOR, ConnectionState, State, Visualization, vda_time
+from .vda5050 import (INFO_LAMP, INFO_SCAN, INFO_UV_SENSOR, INFO_WIFI, SCAN_PHASES, ConnectionState, State,
+                      Visualization, vda_time)
 
 REASON_MAX = 200   # of a failed action's resultDescription
 
@@ -39,6 +41,15 @@ INVALID_EVENT_EVERY_S = 10.0
 OUTBOUND_MAX_AGE_S = 2.0
 REGISTRY_REFRESH_S = 10.0
 ALIVE_EVERY_S = 2.0          # wall seconds: how often the bridge tells the overview page it is up
+
+def _number(text):
+    """A number the robot sent as a string (information entries hold strings), or None."""
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
 
 def _pose(position, velocity):
     fields = {}
@@ -89,6 +100,14 @@ def live_fields(message):
                     fields['uv_irradiance_w_m2'] = float(refs.get('irradiance_w_m2', ''))
                 except ValueError:
                     pass
+            elif info.infoType == INFO_WIFI:
+                fields['wifi_rssi_dbm'] = _number(refs.get('rssi_dbm'))
+            elif info.infoType == INFO_SCAN and refs.get('scanId'):   # ICD Draft 4, Scanning a floor
+                fields['scan'] = {'scan_id': refs['scanId'][:64],
+                                  'phase': refs.get('phase') if refs.get('phase') in SCAN_PHASES else None,
+                                  **{k: _number(refs.get(k)) for k in ('area_m2', 'distance_m', 'frontiers')}}
+        if not any(info.infoType == INFO_SCAN for info in message.information):
+            fields['scan'] = None
         fields.update(_pose(message.agvPosition, message.velocity))
     elif isinstance(message, Visualization):
         fields.update(_pose(message.agvPosition, message.velocity))
@@ -151,6 +170,11 @@ class Bridge:
 
         if t.kind == 'mapChanges':
             await self.store.map_changes(key, [c.model_dump(mode='json') for c in message.candidates], self.clock())
+            return 'ok'
+
+        if t.kind == 'scanMap':   # the map so far, for the scan's live view (apps.map.scans)
+            await self.store.scan_map(key, {**message.model_dump(mode='json', include={'scanId', 'grid', 'agvPosition'}),
+                                            'received_at': self.clock()})
             return 'ok'
 
         if t.kind == 'factsheet':

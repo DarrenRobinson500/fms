@@ -1,0 +1,170 @@
+{
+  "$defs": {
+    "AgvPosition": {
+      "properties": {
+        "deviationRange": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviationrange"
+        },
+        "localizationScore": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Localizationscore"
+        },
+        "mapDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapdescription"
+        },
+        "mapId": {
+          "title": "Mapid",
+          "type": "string"
+        },
+        "positionInitialized": {
+          "title": "Positioninitialized",
+          "type": "boolean"
+        },
+        "theta": {
+          "maximum": 3.141592653589793,
+          "minimum": -3.141592653589793,
+          "title": "Theta",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "theta",
+        "mapId",
+        "positionInitialized"
+      ],
+      "title": "AgvPosition",
+      "type": "object"
+    },
+    "ScanGrid": {
+      "description": "The map so far, as the map package's grid: an 8-bit PNG (0 occupied, 254 free, 205 unknown), base64.",
+      "properties": {
+        "origin": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Origin",
+          "type": "array"
+        },
+        "png_base64": {
+          "maxLength": 240000,
+          "title": "Png Base64",
+          "type": "string"
+        },
+        "resolution_m": {
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Resolution M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "png_base64",
+        "resolution_m",
+        "origin"
+      ],
+      "title": "ScanGrid",
+      "type": "object"
+    }
+  },
+  "$id": "urn:fleet:icd:robot-to-fms:scanMap",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Custom topic scanMap (ICD Draft 4, Scanning a floor): the map so far, every 5 s while a robot scans, at no\nfiner than 0.1 m a cell. The bridge keeps only the latest, for the live view.",
+  "properties": {
+    "agvPosition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgvPosition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "grid": {
+      "$ref": "#/$defs/ScanGrid"
+    },
+    "headerId": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Headerid",
+      "type": "integer"
+    },
+    "manufacturer": {
+      "minLength": 1,
+      "title": "Manufacturer",
+      "type": "string"
+    },
+    "scanId": {
+      "minLength": 1,
+      "title": "Scanid",
+      "type": "string"
+    },
+    "serialNumber": {
+      "minLength": 1,
+      "title": "Serialnumber",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "headerId",
+    "timestamp",
+    "version",
+    "manufacturer",
+    "serialNumber",
+    "scanId",
+    "grid"
+  ],
+  "title": "ScanMap",
+  "type": "object"
+}

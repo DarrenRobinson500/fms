@@ -20,6 +20,9 @@ CUSTOM_ACTIONS = ('startIrradiation', 'stopIrradiation', 'startAirTreatment', 's
 # Map distribution (VDA 5050 2.1's downloadMap and enableMap, with the FMS's sequence and signature added:
 # build spec rule 6). downloadMap: mapId, mapVersion, sequence, mapHash, mapDownloadLink, signature.
 MAP_ACTIONS = ('downloadMap', 'enableMap')
+# Scanning a floor (ICD Draft 4, Maps: Scanning a floor): the FMS starts, resumes and stops a robot's scan; it never
+# steers the robot.
+SCAN_ACTIONS = ('startMapping', 'resumeExploring', 'stopMapping')
 
 Theta = Annotated[float, Field(ge=-math.pi, le=math.pi, allow_inf_nan=False)]
 Metres = Annotated[float, Field(allow_inf_nan=False)]
@@ -257,6 +260,21 @@ class Candidate(Model):
         return geometry
 
 
+class ScanGrid(Model):
+    """The map so far, as the map package's grid: an 8-bit PNG (0 occupied, 254 free, 205 unknown), base64."""
+    png_base64: str = Field(max_length=240_000)
+    resolution_m: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]
+    origin: list[Annotated[float, Field(allow_inf_nan=False)]] = Field(min_length=3, max_length=3)
+
+
+class ScanMap(Inbound):
+    """Custom topic scanMap (ICD Draft 4, Scanning a floor): the map so far, every 5 s while a robot scans, at no
+    finer than 0.1 m a cell. The bridge keeps only the latest, for the live view."""
+    scanId: str = Field(min_length=1)
+    grid: ScanGrid
+    agvPosition: AgvPosition | None = None
+
+
 class MapChanges(Inbound):
     """Custom topic mapChanges (ICD): change candidates from robots, about once a second while something
     differs (FMS spec 5.1). The bridge queues them for fleetcore (apps.map.changes)."""
@@ -265,11 +283,14 @@ class MapChanges(Inbound):
 
 INBOUND = {'state': State, 'visualization': Visualization, 'connection': Connection, 'factsheet': Factsheet}
 # Custom inbound topics agreed in the ICD.
-CUSTOM_INBOUND = {'mapChanges': MapChanges}
+CUSTOM_INBOUND = {'mapChanges': MapChanges, 'scanMap': ScanMap}
 
 # ICD conventions inside state.information: the UV lamp and its sensor (FMS-SAF-01 telemetry).
 INFO_LAMP = 'lampState'          # infoReferences: lamp = ON | OFF
 INFO_UV_SENSOR = 'uvIrradiance'  # infoReferences: irradiance_w_m2 = <number>
+INFO_SCAN = 'scan'               # infoReferences: scanId, phase, area_m2, distance_m, frontiers (Scanning a floor)
+INFO_WIFI = 'wifi'               # infoReferences: rssi_dbm = <number>, bssid (proposed, for the coverage map)
+SCAN_PHASES = ('exploring', 'driving', 'explored', 'held', 'saving', 'uploading')
 
 
 # Outbound messages.

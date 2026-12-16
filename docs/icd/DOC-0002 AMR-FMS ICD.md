@@ -15,7 +15,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 
 ### Changes in Draft 4 (proposed)
 
-- Scanning a floor (Maps): the FMS starts and finishes a robot's scan, which explores on its own or is driven with a joystick, always with a person with it; the grid goes straight into the floor's draft version. New: `startMapping`, `resumeExploring`, `stopMapping`, the `scan` information entry and the `scanMap` topic (16 December 2026, not yet agreed).
+- Scanning a floor (Maps): the FMS starts and finishes a robot's scan, which explores on its own or is driven with a joystick, always with a person with it; the grid goes straight into the floor's draft version. New: `startMapping`, `resumeExploring`, `stopMapping`, the `scan` information entry and the `scanMap` topic (16 December 2026, not yet agreed). Its starting pose (`x`, `y`, `theta`), so a scan lines up with the floor plan (16 December 2026).
 
 ### Changes in Draft 3
 
@@ -332,25 +332,28 @@ Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is mad
 
 | Message | Kind | Parameters or fields | What happens |
 | --- | --- | --- | --- |
-| `startMapping` | Instant action, custom | `scanId` (string), `mode` (`explore` or `drive`), `maxSpeed_mps` (number, default 0.5), `maxDuration_s` (number, default 7200) | The robot must be idle, with no order, and its joystick connected. It puts its current map aside, starts slam\_toolbox from where it stands, sets `operatingMode` `TEACHIN` (VDA 5050's mode for a robot being taught, such as mapping, with a person supervising) and takes no orders until the scan ends. `RUNNING` for the whole scan; `FINISHED` once the grid has been uploaded; `FAILED` if it cannot start (`errorDescription` says why), or if the scan is thrown away or runs out of time. |
+| `startMapping` | Instant action, custom | `scanId` (string), `mode` (`explore` or `drive`), `maxSpeed_mps` (number, default 0.5), `maxDuration_s` (number, default 7200); optional `x`, `y`, `theta` (numbers: where the robot stands, in metres and radians) | The robot must be idle, with no order, and its joystick connected. It puts its current map aside, starts slam\_toolbox from where it stands (with `x`, `y` and `theta` as its starting pose, so the scan comes out in that frame; at 0, 0, 0 without them), sets `operatingMode` `TEACHIN` (VDA 5050's mode for a robot being taught, such as mapping, with a person supervising) and takes no orders until the scan ends. `RUNNING` for the whole scan; `FINISHED` once the grid has been uploaded; `FAILED` if it cannot start (`errorDescription` says why), or if the scan is thrown away or runs out of time. |
 | `resumeExploring` | Instant action, custom | `scanId` | In `explore`, starts exploring again after the joystick or a pause stopped it. `FAILED` in `drive`. |
 | `stopMapping` | Instant action, custom | `scanId`, `keep` (boolean) | Stops the robot. With `keep` true, it saves the grid and uploads it (below); with `keep` false, it throws the scan away. Either way it then goes back to the map it had, or to none, and `operatingMode` returns to what it was. |
 | `scan` | Information entry, custom, in `state` | `infoReferences`: `scanId`, `phase` (`exploring`, `driving`, `explored`, `held`, `saving`, `uploading`), `area_m2` (mapped so far), `distance_m` (driven), `frontiers` (edges left to explore) | Sent with every `state` while a scan runs. `explored` means exploring found nothing left: the robot stops and waits for `stopMapping`, so the person can drive it into anything it missed. `held` means the joystick dropped out. |
 | `scanMap` | Topic, custom: `uagv/v2/{manufacturer}/{serialNumber}/scanMap` | `scanId`, `grid` (as the map package's `grid`: `png_base64`, `resolution_m`, `origin`), `agvPosition` | The map so far, every 5 s while a scan runs, at no finer than 0.1 m a cell to keep it small. QoS 0, not retained: a lost one is replaced 5 s later. The FMS shows it live. |
 
-**Upload:** on `stopMapping` with `keep` true, the robot saves the map as ROS `map_saver` does (YAML and PGM, the same files the Maps page takes today) and sends them with HTTPS POST to `/api/map/scans/{scanId}/grid/`, using its FMS API token as for map downloads. It also sends slam\_toolbox's saved pose graph, so that a later scan of the same floor can carry on from this one. If the link is down, the robot keeps the files and tries again every 30 s; they can still be copied off the robot and uploaded by hand.
+**Starting pose:** the person starting a scan may mark on the floor's plan where the robot stands and which way it faces. The FMS sends that as `x`, `y` and `theta`, so the grid comes out in the floor plan's frame, and a route graph already drawn on the plan lines up with it, give or take how well the plan was placed and marked. Without them the grid's frame starts wherever the robot stood.
+
+**Upload:** on `stopMapping` with `keep` true, the robot saves the map as ROS `map_saver` does (YAML and PGM, the same files the Maps page takes today) and sends them with HTTPS POST to `/api/map/scans/{scanId}/grid/`, using its FMS API token as for map downloads. It also sends slam\_toolbox's saved pose graph, so that a later scan of the same floor can carry on from this one. If the link is down, the robot keeps the files and tries again every 30 s; they can still be copied off the robot and uploaded by hand. The FMS answers 200 with `{"scanId", "status": "done", "version"}`, also to the same files sent again; 400 with `detail` saying why when it cannot take them (a grid it cannot read, or a scan thrown away or already done with another grid).
 
 **Link loss during a scan:** unlike `AUTOMATIC`, losing the FMS does not hold the robot, because the person with the joystick, not the FMS, is supervising it, and the scan is how the dead spots are found. The robot keeps mapping and sends its `scanMap` and `state` again when the link comes back.
 
 **Battery:** at its charge cut-off the robot stops exploring and reports `scan` `held`; the person drives it back, since there is no map of the chargers yet. A scan of a large floor can be done in parts: finish one, charge, and carry on from the saved pose graph (open items).
 
-#### In the FMS (to build)
+#### In the FMS (built 16 December 2026)
 
 - On a floor's draft version: **Scan with a robot**, choosing an online, idle robot standing on that floor and the mode. The FMS records who started it, when, and with which robot.
 - A live view for the person, on a tablet: the map growing, the robot's position, the edges still to explore, and the Wi-Fi signal along the way. That last one gives a first coverage map of the floor for free (Timing and link loss, Weak Wi-Fi zones).
 - **Finish** or **Throw away**. The uploaded grid goes into the draft version, the version's checks run, and people add the route graph, stations, zones, doors and lifts as for an uploaded grid.
 - The check's message becomes: "No robot scan yet. Scan this floor with a robot, or upload a scan."
-- The FMS's simulated robots scan too, revealing the scenario's own walls as they explore, so the flow can be tried without Gazebo.
+- The FMS's simulated robots scan too, revealing the scenario's own walls as they explore, so the flow can be tried without Gazebo. They stand in for frontier exploration by visiting the route graph's nodes, and `frontiers` counts the nodes left.
+- The FMS sends `startMapping` and `stopMapping` again, unchanged, every 30 s until the robot reports them, as for map pushes; the robot ignores an `actionId` it has had. `resumeExploring` is sent once each time a person asks, with a new `actionId`.
 
 **Trying it first:** on the Nitro, in Gazebo, with Nav2 and slam\_toolbox as they are today: explore the simulated floors and compare each grid with the walls it was drawn from. That shows how good an explored map is before any robot arrives in April 2027.
 

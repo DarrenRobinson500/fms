@@ -13,7 +13,7 @@ from apps.core.models import AuditLog
 from apps.site.models import Floor
 
 from . import checks, graph, grid
-from .models import FloorPlan, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+from .models import FloorPlan, MapCurrent, MapEdge, MapNode, MapScan, MapVersion, MapZone
 
 
 class MapError(ValueError):
@@ -109,7 +109,8 @@ def _drop_untouched_drafts(user, floor_id, keep=None):
     those made by publishing (_follow_with_draft) that nobody has changed. Left behind, one would be a copy of an
     old map, and publishing it would undo what was published since. keep: a version not to remove."""
     drafts = MapVersion.objects.filter(floor_id=floor_id, status=MapVersion.Status.DRAFT, reason='',
-                                       based_on__isnull=False).exclude(pk=getattr(keep, 'pk', None))
+                                       based_on__isnull=False).exclude(pk=getattr(keep, 'pk', None)).exclude(
+        scans__status__in=MapScan.OPEN)   # a robot is scanning for it
     for draft in drafts.select_for_update(of=('self',)):
         if not draft.drafts.exists() and _same_content(draft, draft.based_on):
             delete_draft(user, draft, 'an unchanged copy, replaced')
@@ -235,6 +236,8 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
         version = MapVersion.objects.select_for_update().get(pk=version.pk)
         if version.is_published:
             raise MapError('This version is already published.')
+        if version.scans.filter(status__in=MapScan.OPEN).exists():
+            raise MapError('A robot is scanning for this draft: finish or throw away the scan first.')
         findings = checks.run(version)
         counts = checks.summary(findings)
         if counts['error']:
@@ -369,6 +372,8 @@ def rollback(user, floor, version, reason):
 
 
 def delete_draft(user, version, reason=''):
+    if version.scans.filter(status__in=MapScan.OPEN).exists():
+        raise MapError('A robot is scanning for this draft: finish or throw away the scan first.')
     with transaction.atomic():
         before = version_snapshot(version)
         audit.record(user, 'delete', version, before, None, reason=reason)

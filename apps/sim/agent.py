@@ -24,6 +24,8 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
   stuck, battery.
 - Change candidates: an obstacle within sensor range is reported once a second (FMS spec 5.1), with its
   radius; a hazard as kind hazard.
+- Scanning (ICD Draft 4): startMapping puts it in TEACHIN and it explores the scenario's floor, seeing its walls
+  (apps.sim.scanning); stopMapping ends it, handing its grid to the run to upload when kept.
 """
 import math
 import random
@@ -91,6 +93,8 @@ class VirtualRobot:
         self.lamp_action = None   # the startIrradiation under way
         self.lamp_until = None
         self.lamp_on = False
+        self.scan = None          # apps.sim.scanning.SimScan while scanning a floor
+        self.uploads = []         # scans to upload (scanUpload, for the run)
         self.localised = True
         self.blocked_by = None
         # Messages.
@@ -179,6 +183,9 @@ class VirtualRobot:
         elif kind == 'startIrradiation':
             self._start_lamp(aid, params, now)
             return
+        elif kind in ('startMapping', 'resumeExploring', 'stopMapping'):
+            self._scan_action(kind, aid, params, now)
+            return
         elif kind in ('stopIrradiation', 'startCharging', 'stopCharging', 'initPosition',
                       'downloadMap', 'enableMap'):
             ok = self._do(kind, params, now)
@@ -239,6 +246,52 @@ class VirtualRobot:
             return False
         self.map_downloaded = (params['mapId'], sequence)
         return True
+
+    def _scan_action(self, kind, aid, params, now):
+        """Scanning a floor (ICD Draft 4): start, resume exploring, stop (keeping the grid or not)."""
+        if aid in self.action_states:
+            return   # sent again: already taken
+        if kind == 'startMapping':
+            why = None
+            if self.scan is not None:
+                why = 'already scanning'
+            elif self.mode != 'AUTOMATIC':
+                why = f'in {self.mode} mode'
+            elif self.order_active() or self.v != 0:
+                why = 'not idle: it has an order'
+            elif self.world is None:
+                why = 'no floor to scan'
+            elif params.get('mode') not in ('explore', 'drive'):
+                why = f'mode {params.get("mode")} is not explore or drive'
+            if why:
+                self._action_state(aid, kind, 'FAILED', why)
+                return
+            from .scanning import SimScan
+            self.scan = SimScan(self, str(params.get('scanId')), params['mode'], aid, now,
+                                float(params.get('maxSpeed_mps') or 0.5))
+            self.mode = 'TEACHIN'
+            self._action_state(aid, kind, 'RUNNING')
+            return
+        scan = self.scan
+        if scan is None or str(params.get('scanId')) != scan.scan_id:
+            self._action_state(aid, kind, 'FAILED', 'no such scan under way')
+            return
+        if kind == 'resumeExploring':
+            if scan.mode != 'explore':
+                self._action_state(aid, kind, 'FAILED', 'driven with the joystick: nothing to resume')
+                return
+            if scan.phase == 'held':
+                scan.phase = 'exploring'
+            self._action_state(aid, kind, 'FINISHED')
+            return
+        keep = params.get('keep') in (True, 'true', 'True')
+        if keep:
+            self.uploads.append(scan.upload())
+            self._action_state(scan.start_action, 'startMapping', 'FINISHED')
+        else:
+            self._action_state(scan.start_action, 'startMapping', 'FAILED', 'the scan was thrown away')
+        self._action_state(aid, kind, 'FINISHED')
+        self.scan, self.mode, self.v, self.omega = None, 'AUTOMATIC', 0.0, 0.0
 
     # Faults.
 
@@ -306,7 +359,10 @@ class VirtualRobot:
         self._update_lamp(now)
         self._run_actions(now)
         x, y = self.x, self.y   # after docking's small correction, which is not driving
-        self._move(dt, now, others)
+        if self.scan is not None:   # its scan moves it, not orders; link loss does not hold it (ICD Draft 4)
+            self.scan.step(dt, now, held=bool(self.fatal_errors() or self.e_stop != 'NONE' or self.paused))
+        else:
+            self._move(dt, now, others)
         self._battery(dt)
         truth = self.truth
         truth['distance_m'] += math.hypot(self.x - x, self.y - y)
@@ -576,6 +632,8 @@ class VirtualRobot:
                 edges.append({'edgeId': edge['edgeId'], 'sequenceId': edge['sequenceId'], 'released': edge['released']})
         info = [{'infoType': 'lampState', 'infoLevel': 'INFO',
                  'infoReferences': [{'referenceKey': 'lamp', 'referenceValue': 'ON' if self.lamp_on else 'OFF'}]}]
+        if self.scan is not None:
+            info.append(self.scan.info())
         if self.model.lamp_irradiance_w_m2 > 0:
             reading = self.model.lamp_irradiance_w_m2 * (1 + self.rng.uniform(-0.02, 0.02)) if self.lamp_on else 0.0
             info.append({'infoType': 'uvIrradiance', 'infoLevel': 'INFO',
@@ -643,4 +701,11 @@ class VirtualRobot:
         changes = self.candidates(now)
         if changes:
             out.append(('mapChanges', changes))
+        if self.scan is not None:
+            grid = self.scan.scan_map(now)
+            if grid:
+                out.append(('scanMap', {**self._header('scanMap', now), 'scanId': self.scan.scan_id, 'grid': grid,
+                                        'agvPosition': self._position()}))
+        while self.uploads:   # not MQTT: the run uploads it as a robot would (HTTPS), apps.sim.runner
+            out.append(('scanUpload', self.uploads.pop(0)))
         return out

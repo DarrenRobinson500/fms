@@ -5,6 +5,7 @@ import { labelBounds } from '../../../shared/mapLabels'
 import * as api from '../api'
 import { PlanControls, PlanSize, useImage, usePlan } from '../components/FloorPlan'
 import GraphDrawing from '../components/GraphDrawing'
+import ScanPanel from '../components/ScanPanel'
 import { corners, isAligned, originOf, svgTransform } from '../plan'
 import { useGraphText } from '../useGraphText'
 import { statusOf } from '../versions'
@@ -41,8 +42,9 @@ const label = (v) => (v.status === 'published' ? `v${v.number}` : `Draft ${v.id}
 // plan: the floor's plan, drawn behind everything once it has a size; the robots' scan is then shown only if asked for
 // (showScan). stations: the floor's, so those on no node of the graph are drawn too. version may be null when
 // there is a plan or stations to draw. svgProps(r): handlers for the drawing, where r is a twenty-fifth or so of
-// what is easy to click on; hold: keep the view as it is while something is dragged.
-export function Preview({ version, graph, findings, overlay, grid = true, title, plan, showScan = false, stations, svgProps, hold = false }) {
+// what is easy to click on; hold: keep the view as it is while something is dragged. extent: more points ({ x, y })
+// the view must take in, such as a robot's scan as it grows.
+export function Preview({ version, graph, findings, overlay, grid = true, title, plan, showScan = false, stations, svgProps, hold = false, extent }) {
   const view = useRef(null)
   const planShown = isAligned(plan)
   const scan = grid && version?.width_cells > 0 && (!planShown || showScan)
@@ -61,13 +63,13 @@ export function Preview({ version, graph, findings, overlay, grid = true, title,
   const nodes = graph?.nodes || []
   const onGraph = new Set(nodes.map(n => n.station).filter(Boolean))
   const loose = (stations || []).filter(s => s.is_active && !onGraph.has(s.name))
-  if (!version && !planShown && !loose.length) return null
+  if (!version && !planShown && !loose.length && !extent?.length) return null
   const res = version?.resolution_m || 0
   const gw = (version?.width_cells || 0) * res
   const gh = (version?.height_cells || 0) * res
   const ends = [
     ...(gw ? [{ x: version.origin_x_m, y: version.origin_y_m }, { x: version.origin_x_m + gw, y: version.origin_y_m + gh }] : []),
-    ...(planShown ? corners(plan) : []), ...nodes.concat(loose).map(n => ({ x: n.x_m, y: n.y_m })),
+    ...(planShown ? corners(plan) : []), ...nodes.concat(loose).map(n => ({ x: n.x_m, y: n.y_m })), ...(extent || []),
   ]
   if (!ends.length && svgProps) ends.push({ x: 0, y: 0 }, { x: 20, y: 10 })   // somewhere to start drawing
   if (!ends.length) return <p className="text-sm text-muted">Nothing to draw yet: add nodes to the route graph below, or a floor plan.</p>
@@ -532,6 +534,13 @@ export default function MapsPage({ canEdit, canPublish, canSimulate = false }) {
                 onChanged={afterChange} />
               {canSimulate && <SimulateForm version={version} />}
             </Panel>
+            {editable && (
+              <Panel title="Scan with a robot">
+                <ScanPanel version={version} onGrid={() => loadVersions(version.id).then(loadDetail)}
+                  preview={(props) => <Preview version={version} graph={drawn} plan={plan} showScan={showScan}
+                    stations={stations} title="Scan" {...props} />} />
+              </Panel>
+            )}
             <Panel title="Checks"><Findings checks={checks} /></Panel>
             <Panel title="Route graph and zones">
               <GraphEditor version={version} editable={editable} yaml={yaml} />

@@ -49,11 +49,13 @@ export function useFleetFeed(floorId) {
 
 // What a robot is doing, in a word or two, from its live state.
 export function robotState(r) {
-  if (!r.online) return { label: 'Offline', tone: 'muted' }
+  // Scanning a floor (ICD Draft 4): a person with it has the joystick, and it may pass through Wi-Fi dead spots.
+  if (!r.online) return r.operating_mode === 'TEACHIN' ? { label: 'Scanning a floor (out of touch)', tone: 'muted' } : { label: 'Offline', tone: 'muted' }
   if (r.e_stop && r.e_stop !== 'NONE') return { label: 'E-stop', tone: 'danger' }
   if ((r.errors || []).some(e => e.level === 'FATAL')) return { label: 'Fault', tone: 'danger' }
   if (r.stopped) return { label: 'Stopped (fleet stop)', tone: 'danger' }
   // A person at the robot is in charge of it (ICD Draft 3): the FMS gives it no work until they hand it back.
+  if (r.operating_mode === 'TEACHIN') return { label: 'Scanning a floor', tone: 'accent' }
   if (r.operating_mode && r.operating_mode !== 'AUTOMATIC') return { label: `${r.operating_mode[0]}${r.operating_mode.slice(1).toLowerCase().replaceAll('_', '-')} mode`, tone: 'warning' }
   if (r.paused) return { label: r.pause_button ? 'Paused at the robot' : 'Paused', tone: 'warning' }
   if (r.charging) return { label: 'Charging', tone: 'accent' }

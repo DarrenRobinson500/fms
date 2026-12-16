@@ -3,7 +3,7 @@ import math
 from rest_framework import serializers
 
 from .graph import polygon_problem, zone_parameters_problem
-from .models import FloorPlan, MapChange, MapChangePass, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+from .models import FloorPlan, MapChange, MapChangePass, MapCurrent, MapEdge, MapNode, MapScan, MapVersion, MapZone
 
 
 def _person(user):
@@ -200,3 +200,49 @@ class MapChangeDetailSerializer(MapChangeSerializer):
     class Meta(MapChangeSerializer.Meta):
         fields = [*MapChangeSerializer.Meta.fields, 'evidence']
         read_only_fields = fields
+
+
+class MapScanSerializer(serializers.ModelSerializer):
+    """A scan of a floor (apps.map.scans), without its pose graph."""
+    robot_name = serializers.CharField(source='robot.name', read_only=True)
+    started_by = serializers.SerializerMethodField()
+    stopped_by = serializers.SerializerMethodField()
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+    has_pose_graph = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MapScan
+        fields = ['id', 'scan_id', 'floor', 'version', 'robot', 'robot_name', 'mode', 'status', 'status_label',
+                  'start_x_m', 'start_y_m', 'start_theta_rad', 'phase', 'area_m2', 'distance_m', 'frontiers', 'trail',
+                  'started_by', 'started_at', 'stopped_by', 'ended_at', 'why', 'has_pose_graph']
+        read_only_fields = fields
+
+    def get_started_by(self, s):
+        return _person(s.started_by)
+
+    def get_stopped_by(self, s):
+        return _person(s.stopped_by)
+
+    def get_has_pose_graph(self, s):
+        return bool(s.pose_graph)
+
+
+class ScanStartSerializer(serializers.Serializer):
+    robot = serializers.IntegerField()
+    mode = serializers.ChoiceField(choices=MapScan.Mode.choices)
+    x_m = serializers.FloatField(required=False, allow_null=True, default=None)
+    y_m = serializers.FloatField(required=False, allow_null=True, default=None)
+    theta_rad = serializers.FloatField(required=False, allow_null=True, default=None)
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate(self, data):
+        given = [data[k] is not None for k in ('x_m', 'y_m', 'theta_rad')]
+        if any(given) and not all(given):
+            raise serializers.ValidationError('Give the starting pose in full (x, y and heading), or none of it.')
+        return data
+
+
+class ScanGridUploadSerializer(serializers.Serializer):
+    yaml = serializers.FileField()
+    image = serializers.FileField()
+    pose_graph = serializers.FileField(required=False)

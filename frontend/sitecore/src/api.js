@@ -139,3 +139,10 @@ export const checkScenario = (yaml, name, kind) =>
   request(`${base(kind)}/check/`, { method: 'POST', body: JSON.stringify({ yaml, name }) })
 export const scenarioDownloadUrl = (name, version, kind) =>
   `${base(kind)}/${enc(name)}/download/${version ? `?version=${version}` : ''}`
+
+// Scanning a floor with a robot (apps.map.scans): the draft's scans and the robots that could scan, starting one,
+// its live view, and resume, finish or throw away.
+export const getScans = (versionId) => request(`${MAP}/versions/${versionId}/scans/`)
+export const startScan = (versionId, payload) => mapPost(`/versions/${versionId}/scans/`, payload)
+export const getScan = (scanId) => request(`${MAP}/scans/${scanId}/`)
+export const scanAction = (scanId, action, reason = '') => mapPost(`/scans/${scanId}/${action}/`, { reason })

@@ -158,6 +158,25 @@ async def live(scenario, *, seed=None, speed=1.0, duration_s=None, map_id='sim',
     return stats
 
 
+def upload_scan(serial, body):
+    """A simulated robot's grid at the end of a kept scan, as a robot uploads it (POST /api/map/scans/<scanId>/grid/,
+    apps.map.scans.receive_grid), by the system rather than a robot's account. Never stops the run."""
+    import base64
+
+    from django.db import close_old_connections
+
+    from apps.map import scans
+    from apps.map.grid import GridError
+    close_old_connections()
+    try:
+        scans.receive_grid(None, body['scanId'], body['yaml'], base64.b64decode(body['image_base64']))
+        fleetlog.log(logger, logging.INFO, 'scan uploaded', robot=serial, scan=body['scanId'])
+    except (scans.ScanError, GridError) as exc:
+        fleetlog.log(logger, logging.WARNING, 'scan upload refused', robot=serial, scan=body['scanId'], why=str(exc))
+    finally:
+        close_old_connections()
+
+
 def _connection(serial, state, sim):
     from datetime import datetime, timezone as tz
 
@@ -206,6 +225,9 @@ async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag,
                     fleetlog.log(logger, logging.WARNING, 'simulator is behind its clock', behind_s=round(behind, 3))
             await asyncio.sleep(0)
         for serial, kind, body in sim.step():
+            if kind == 'scanUpload':   # a kept scan's grid: uploaded as a robot does it, not over MQTT
+                await asyncio.to_thread(upload_scan, serial, body)
+                continue
             await clients[serial].publish(str(topic_for(MANUFACTURER, serial, kind)),
                                           json.dumps(body, separators=(',', ':')), qos=0)
         if watch:

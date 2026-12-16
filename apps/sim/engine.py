@@ -42,6 +42,28 @@ class World:
         self.obstacles = {}   # name -> (x, y, radius, until or None)
         self.hazards = set()  # names of obstacles that are hazards (a spill, a cable on the floor)
         self.now = 0.0
+        self.floor = scenario.floor
+        self._truth = self._adjacent = None
+
+    def truth(self):
+        """The floor's walls as grid cells, for a robot scanning it (apps.sim.scanning): (cells, resolution)."""
+        if self._truth is None:
+            from .scanning import truth_grid
+            self._truth = truth_grid(self.floor)
+        return self._truth
+
+    def adjacent(self):
+        """{node: [(next node, length)]}: where the route graph lets a robot go."""
+        if self._adjacent is None:
+            import math as _m
+            nodes, adj = self.floor.nodes, {}
+            for a, b, _width, options in self.floor.edge_list():
+                length = _m.dist(nodes[a], nodes[b])
+                adj.setdefault(a, []).append((b, length))
+                if not options.get('one_way'):
+                    adj.setdefault(b, []).append((a, length))
+            self._adjacent = adj
+        return self._adjacent
 
     def is_charger(self, node):
         return node in self.chargers
