@@ -13,6 +13,10 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 
 **Changing this document:** a change to any message, field or timing needs both sides to agree and a new ICD version. Both sides then change together, and the FMS's simulated robot is updated in the same release. Version 1 is frozen in January 2027. The robotics software engineer reviews it in their first two weeks (February 2027); what they change is released as version 1.1, with a compatibility note.
 
+### Changes in Draft 4 (proposed)
+
+- Scanning a floor (Maps): the FMS starts and finishes a robot's scan, which explores on its own or is driven with a joystick, always with a person with it; the grid goes straight into the floor's draft version. New: `startMapping`, `resumeExploring`, `stopMapping`, the `scan` information entry and the `scanMap` topic (16 December 2026, not yet agreed).
+
 ### Changes in Draft 3
 
 - Docking: stations, with their docking pose and kind, in the map package; `finePositioning` takes VDA 5050's `stationType` and `stationName`.
@@ -261,7 +265,7 @@ A mapId names one version of one floor's map, such as `floor3-v7`. It is the FMS
 
 ### Steps
 
-1. **Mapping:** a robot builds the occupancy grid with slam\_toolbox. The grid (PNG or PGM plus its YAML) is imported into the FMS, where people add the route graph, stations, zones, doors and lifts, then publish it.
+1. **Mapping:** a robot builds the occupancy grid with slam\_toolbox. The grid (PNG or PGM plus its YAML) is imported into the FMS (or, proposed, comes straight from the robot: Scanning a floor), where people add the route graph, stations, zones, doors and lifts, then publish it.
 2. **Push:** when a floor's current map changes (published, an approved map change, or a rollback), the FMS waits until each robot on that floor is idle or parked, and gives it no new work until it has the map. Then it sends `downloadMap`. Once the robot reports it `FINISHED`, the FMS sends `enableMap`. Each repeats every 30 s, unchanged, until the robot answers it.
 3. **Check:** the robot verifies `signature` (Ed25519, base64) over the text `mapId|sequence|mapHash`, using the FMS public key it was given when provisioned. It refuses a bad signature or a sequence not newer than its own with `mapDownloadRefused`. A rollback gets a new, higher sequence too.
 4. **Fetch:** `mapDownloadLink` is a path on the FMS, such as `/api/map/versions/41/package/`. The robot fetches it with HTTPS GET from the FMS address it was given when provisioned, sending its FMS API token as `Authorization: Token <token>`. The robot checks that the package matches `mapHash`.
@@ -308,6 +312,47 @@ A zone kind the robot does not know is ignored and logged. New kinds are added t
 
 - **Public key:** `GET /api/map/signing-key/` returns `{"algorithm": "Ed25519", "public_key": ...}`. It is loaded onto each robot when it is provisioned, not fetched at run time.
 - **Hash:** `mapHash` is the SHA-256 (hex) of a JSON text built from the grid's own SHA-256, the resolution, the origin and the graph, with keys sorted. Rebuilding it outside the FMS means matching Python's JSON spacing and number formatting exactly, so the FMS publishes test vectors with each ICD version: packages, the exact JSON text and the expected hash, in `docs/icd/map-hash-vectors.json` in the FMS repository.
+
+### Scanning a floor (proposed)
+
+Proposed 16 December 2026, not yet agreed. Today a floor's occupancy grid is made outside the FMS and uploaded by hand: someone drives a robot round the floor with slam\_toolbox running, saves the map on the robot, copies the two files off and uploads them. This proposal lets the FMS run the scan with a robot, so that no files change hands. Uploading stays as a second way in: for scans made elsewhere, other makes of robot, or when the link is poor.
+
+**Who drives:** on a floor it has never seen, the robot has no map, so the FMS cannot send it orders. It either explores on its own or a person drives it. The FMS starts and finishes the scan and shows its progress, but never steers the robot: on a floor not yet surveyed, Wi-Fi dead spots are unknown, steering through the FMS adds delay, and the person beside the robot is the one who can see what it is about to do.
+
+**Two modes:**
+
+- `explore`: the robot maps the floor on its own. slam\_toolbox builds the grid; an exploration node (such as m-explore, the ROS 2 port of explore\_lite) finds the edges between known and unknown space and sends Nav2 to each in turn, until none is left. A person stays with it, with a joystick paired to the robot, and can take over at any time.
+- `drive`: a person drives the robot with the joystick the whole time. For floors where exploring is not safe or not allowed, and for filling in what `explore` missed.
+
+**Supervised, always.** In both modes the robot moves only while its joystick is connected to it. The joystick connects to the robot directly, not through the FMS, so a person with it is always within range. If the joystick drops out, the robot stops and holds until it is back. In `explore`, moving the stick pauses exploring and the person drives; exploring resumes when they press resume on the joystick or in the FMS. The pause button and `startPause` work as always.
+
+**What a 2D lidar misses**, and why the person stays with it on a first scan: glass walls and doors, table tops and other overhangs, low objects, and stairs and drop-offs. Sensors that see these, such as cliff sensors or a depth camera, are Alex's choice and would let `explore` run with less supervision. With no map yet there are no `keep_out` zones either, so rooms the robot must not enter are closed off, or the person stops it.
+
+#### Messages
+
+| Message | Kind | Parameters or fields | What happens |
+| --- | --- | --- | --- |
+| `startMapping` | Instant action, custom | `scanId` (string), `mode` (`explore` or `drive`), `maxSpeed_mps` (number, default 0.5), `maxDuration_s` (number, default 7200) | The robot must be idle, with no order, and its joystick connected. It puts its current map aside, starts slam\_toolbox from where it stands, sets `operatingMode` `TEACHIN` (VDA 5050's mode for a robot being taught, such as mapping, with a person supervising) and takes no orders until the scan ends. `RUNNING` for the whole scan; `FINISHED` once the grid has been uploaded; `FAILED` if it cannot start (`errorDescription` says why), or if the scan is thrown away or runs out of time. |
+| `resumeExploring` | Instant action, custom | `scanId` | In `explore`, starts exploring again after the joystick or a pause stopped it. `FAILED` in `drive`. |
+| `stopMapping` | Instant action, custom | `scanId`, `keep` (boolean) | Stops the robot. With `keep` true, it saves the grid and uploads it (below); with `keep` false, it throws the scan away. Either way it then goes back to the map it had, or to none, and `operatingMode` returns to what it was. |
+| `scan` | Information entry, custom, in `state` | `infoReferences`: `scanId`, `phase` (`exploring`, `driving`, `explored`, `held`, `saving`, `uploading`), `area_m2` (mapped so far), `distance_m` (driven), `frontiers` (edges left to explore) | Sent with every `state` while a scan runs. `explored` means exploring found nothing left: the robot stops and waits for `stopMapping`, so the person can drive it into anything it missed. `held` means the joystick dropped out. |
+| `scanMap` | Topic, custom: `uagv/v2/{manufacturer}/{serialNumber}/scanMap` | `scanId`, `grid` (as the map package's `grid`: `png_base64`, `resolution_m`, `origin`), `agvPosition` | The map so far, every 5 s while a scan runs, at no finer than 0.1 m a cell to keep it small. QoS 0, not retained: a lost one is replaced 5 s later. The FMS shows it live. |
+
+**Upload:** on `stopMapping` with `keep` true, the robot saves the map as ROS `map_saver` does (YAML and PGM, the same files the Maps page takes today) and sends them with HTTPS POST to `/api/map/scans/{scanId}/grid/`, using its FMS API token as for map downloads. It also sends slam\_toolbox's saved pose graph, so that a later scan of the same floor can carry on from this one. If the link is down, the robot keeps the files and tries again every 30 s; they can still be copied off the robot and uploaded by hand.
+
+**Link loss during a scan:** unlike `AUTOMATIC`, losing the FMS does not hold the robot, because the person with the joystick, not the FMS, is supervising it, and the scan is how the dead spots are found. The robot keeps mapping and sends its `scanMap` and `state` again when the link comes back.
+
+**Battery:** at its charge cut-off the robot stops exploring and reports `scan` `held`; the person drives it back, since there is no map of the chargers yet. A scan of a large floor can be done in parts: finish one, charge, and carry on from the saved pose graph (open items).
+
+#### In the FMS (to build)
+
+- On a floor's draft version: **Scan with a robot**, choosing an online, idle robot standing on that floor and the mode. The FMS records who started it, when, and with which robot.
+- A live view for the person, on a tablet: the map growing, the robot's position, the edges still to explore, and the Wi-Fi signal along the way. That last one gives a first coverage map of the floor for free (Timing and link loss, Weak Wi-Fi zones).
+- **Finish** or **Throw away**. The uploaded grid goes into the draft version, the version's checks run, and people add the route graph, stations, zones, doors and lifts as for an uploaded grid.
+- The check's message becomes: "No robot scan yet. Scan this floor with a robot, or upload a scan."
+- The FMS's simulated robots scan too, revealing the scenario's own walls as they explore, so the flow can be tried without Gazebo.
+
+**Trying it first:** on the Nitro, in Gazebo, with Nav2 and slam\_toolbox as they are today: explore the simulated floors and compare each grid with the walls it was drawn from. That shows how good an explored map is before any robot arrives in April 2027.
 
 ## Timing and link loss
 
@@ -548,3 +593,6 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 | `wifi` entry and weak zones | Agree the information entry; the FMS's coverage map and weak-zone marking are a later FMS slice | 30 September 2027 |
 | Lifts | Designed per site when its lift is known; release-through rule as above | First site with a lift |
 | Air treatment | Parameters for `startAirTreatment` and `stopAirTreatment` | When that module is designed |
+| Scan joystick | Which joystick, how it pairs with its robot, and its resume and stop buttons | 30 April 2027 |
+| Exploring unsupervised | Whether `explore` may ever run without a person with it; depends on the sensors for glass, overhangs and drop-offs | Before the first site scan |
+| Re-scanning a mapped floor | A new scan starts a new map frame, so the existing route graph would no longer line up. Carry on from the saved pose graph, or align the new grid to the old one in the FMS | Before a site's first re-scan |

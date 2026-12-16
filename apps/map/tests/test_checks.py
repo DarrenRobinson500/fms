@@ -53,6 +53,13 @@ class ChecksTest(TempMediaMixin, APITestCase):
         self.assertIn('not_connected', self.codes(version, 'warning'))
         self.assertEqual(self.finding(version, 'station_unreachable')['refs']['stations'], ['Ward 3'])
 
+    def test_a_station_away_from_its_node_is_flagged(self):
+        Station.objects.filter(name='Ward 3').update(x_m=8.4)
+        version = self.draft(graph_document())
+        self.assertNotIn('station_off_node', self.codes(version))
+        Station.objects.filter(name='Ward 3').update(x_m=9.2)
+        self.assertEqual(self.finding(version, 'station_off_node')['message'], 'Station Ward 3 is 1.2 m from its node B.')
+
     def test_a_station_without_a_node_is_flagged(self):
         Station.objects.create(floor=self.floor, name='Lab', kind='dropoff', x_m=3, y_m=5)
         Station.objects.create(floor=self.floor, name='Old dock', kind='dropoff', x_m=3, y_m=5, is_active=False)

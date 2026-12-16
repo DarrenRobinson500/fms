@@ -13,7 +13,7 @@ from apps.core.models import AuditLog
 from apps.site.models import Floor
 
 from . import checks, graph, grid
-from .models import MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+from .models import FloorPlan, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
 
 
 class MapError(ValueError):
@@ -50,6 +50,7 @@ def create_from_grid(user, floor, yaml_text, image_bytes, reason=''):
     version, its route graph and zones are copied in, so a re-scan keeps the graph."""
     normalised = grid.normalise(yaml_text, image_bytes)
     with transaction.atomic():
+        _drop_untouched_drafts(user, floor.pk)
         current = MapCurrent.objects.filter(floor=floor).select_related('version').first()
         version = MapVersion(floor=floor, reason=reason, created_by=user,
                              based_on=current.version if current else None)
@@ -57,6 +58,19 @@ def create_from_grid(user, floor, yaml_text, image_bytes, reason=''):
         version.save()
         if current:
             _copy_graph(current.version, version)
+        touch(user, version)
+        audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
+    return version
+
+
+def create_without_grid(user, floor, reason=''):
+    """An empty draft for a floor no robot has scanned yet, so its route graph can be started (over a floor plan,
+    say). The checks refuse to publish it until it has a grid. Only for a floor with nothing published: after
+    that a draft starts from a published version."""
+    with transaction.atomic():
+        if MapCurrent.objects.filter(floor=floor).exists():
+            raise MapError('This floor has a published map: make a draft from that instead.')
+        version = MapVersion.objects.create(floor=floor, reason=reason, created_by=user)
         touch(user, version)
         audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
     return version
@@ -85,9 +99,34 @@ def _copy_graph(source, target):
         MapZone.objects.create(version=target, name=z.name, kind=z.kind, polygon=z.polygon, parameters=z.parameters)
 
 
+def _same_content(a, b):
+    fields = ('grid_sha256', 'resolution_m', 'origin_x_m', 'origin_y_m', 'origin_theta_rad')
+    return all(getattr(a, f) == getattr(b, f) for f in fields) and graph.export(a) == graph.export(b)
+
+
+def _drop_untouched_drafts(user, floor_id, keep=None):
+    """Removes the floor's drafts that are still just a copy of the version they came from, with no reason given:
+    those made by publishing (_follow_with_draft) that nobody has changed. Left behind, one would be a copy of an
+    old map, and publishing it would undo what was published since. keep: a version not to remove."""
+    drafts = MapVersion.objects.filter(floor_id=floor_id, status=MapVersion.Status.DRAFT, reason='',
+                                       based_on__isnull=False).exclude(pk=getattr(keep, 'pk', None))
+    for draft in drafts.select_for_update(of=('self',)):
+        if not draft.drafts.exists() and _same_content(draft, draft.based_on):
+            delete_draft(user, draft, 'an unchanged copy, replaced')
+
+
+def _follow_with_draft(user, version):
+    """After `version` becomes the floor's current one: a draft identical to it, to make the next changes in. A
+    draft somebody has changed is kept instead, as it is."""
+    _drop_untouched_drafts(user, version.floor_id)
+    if not MapVersion.objects.filter(floor_id=version.floor_id, status=MapVersion.Status.DRAFT).exists():
+        new_draft(user, version)
+
+
 def new_draft(user, source, reason=''):
     """A draft copied from any version (usually the current one): same grid, graph and zones."""
     with transaction.atomic():
+        _drop_untouched_drafts(user, source.floor_id, keep=source)
         version = MapVersion(floor_id=source.floor_id, based_on=source, reason=reason, created_by=user,
                              grid_yaml=source.grid_yaml, grid_sha256=source.grid_sha256,
                              resolution_m=source.resolution_m, origin_x_m=source.origin_x_m,
@@ -98,6 +137,57 @@ def new_draft(user, source, reason=''):
         _copy_graph(source, version)
         audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
     return version
+
+
+ALIGNMENT = ('m_per_px', 'x_m', 'y_m', 'theta_rad')
+
+
+def plan_snapshot(plan):
+    """For the audit log: everything but the picture's bytes (its sha256 says which picture it was)."""
+    data = audit.snapshot(plan)
+    del data['data']
+    return data
+
+
+def set_plan(user, floor, data, name=''):
+    """Gives the floor this picture as its plan, in place of any it had. A different picture has to be lined up
+    again. Raises apps.docs.pictures.NotAPicture."""
+    from apps.docs.pictures import web_image
+    data, content_type, width, height = web_image(data, name)
+    digest = hashlib.sha256(data).hexdigest()
+    with transaction.atomic():
+        Floor.objects.select_for_update().get(pk=floor.pk)   # one change to a floor's plan at a time
+        plan = FloorPlan.objects.filter(floor=floor).first()
+        before = plan_snapshot(plan) if plan else None
+        if plan is None:
+            plan = FloorPlan(floor=floor)
+        elif plan.sha256 != digest:
+            for field in ALIGNMENT:
+                setattr(plan, field, None)
+        plan.data, plan.content_type, plan.name, plan.sha256 = data, content_type, (name or '')[:255], digest
+        plan.width_px, plan.height_px, plan.uploaded_by = width, height, user
+        plan.save()
+        if before is None:
+            audit.record(user, 'create', plan, None, plan_snapshot(plan))
+        else:
+            audit.record_update(user, plan, before, plan_snapshot(plan))
+    return plan
+
+
+def align_plan(user, plan, alignment):
+    with transaction.atomic():
+        before = plan_snapshot(plan)
+        for field in ALIGNMENT:
+            setattr(plan, field, alignment[field])
+        plan.save(update_fields=[*ALIGNMENT, 'updated_at'])
+        audit.record_update(user, plan, before, plan_snapshot(plan))
+    return plan
+
+
+def remove_plan(user, plan):
+    with transaction.atomic():
+        audit.record(user, 'delete', plan, plan_snapshot(plan), None)
+        plan.delete()
 
 
 def import_graph(user, version, document, reason=''):
@@ -135,7 +225,7 @@ def content_hash(version):
 
 
 def publish(user, version, *, acknowledge_warnings=False, reason=''):
-    """Publishes a draft and makes it the floor's current version (FMS-MAP-01).
+    """Publishes a draft and makes it the floor's current version (FMS-MAP-01). A new draft identical to it follows.
 
     Refused while the checks find errors, and while they find warnings nobody has acknowledged. A version
     whose zones differ from the current ones must be published by someone who did not edit it (FMS-SAF-10:
@@ -176,6 +266,7 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
                      {'status': 'published', 'number': version.number, 'current_version': version.pk,
                       'content_sha256': version.content_sha256, 'warnings_acknowledged': counts['warning']},
                      reason=reason or version.reason)
+        _follow_with_draft(user, version)
     return version
 
 
@@ -233,8 +324,8 @@ class SecondPersonNeeded(MapError):
 
 
 def rollback(user, floor, version, reason):
-    """Makes an earlier published version the floor's current one again (FMS-MAP-04). Nothing is copied or
-    changed but the pointer, so it takes as long as one row update.
+    """Makes an earlier published version the floor's current one again (FMS-MAP-04). No published version is
+    changed, only the pointer; the floor's draft, if nobody has changed it, becomes a copy of this version.
 
     A rollback that loosens zones (loosened) needs a second person, as publishing a zone change does
     (FMS-SAF-10): the first person's rollback is recorded as asked for (audit action rollback_requested) and
@@ -267,6 +358,7 @@ def rollback(user, floor, version, reason):
             current.sequence += 1
             current.save()
             audit.record(user, 'rollback', current, {'version': previous}, {'version': version.pk}, reason=reason)
+            _follow_with_draft(user, version)
     if asked is not None:
         with transaction.atomic():
             audit.record(user, 'rollback_requested', current, {'version': current.version_id},

@@ -3,7 +3,8 @@
   "private": true,
   "packageManager": "pnpm@11.3.0",
   "scripts": {
-    "dev": "pnpm run services && concurrently -k -n django,celery,beat,bridge,fleetcore,frontend -c green,magenta,cyan,yellow,red,blue \"pnpm run django\" \"python manage.py celery_dev\" \"pnpm run beat\" \"pnpm run vdabridge\" \"pnpm run fleetcore\" \"pnpm -r --parallel run dev\"",
+    "dev": "pnpm run ports:free && pnpm run services && concurrently -k -n django,celery,beat,bridge,fleetcore,frontend -c green,magenta,cyan,yellow,red,blue \"pnpm run django\" \"python manage.py celery_dev\" \"pnpm run beat\" \"pnpm run vdabridge\" \"pnpm run fleetcore\" \"pnpm -r --parallel run dev\"",
+    "ports:free": "node scripts/free_dev_ports.mjs 5277 5278 5279 5280 5281 8100",
     "services": "docker compose -f docker-compose.dev.yml up -d --wait",
     "services:stop": "docker compose -f docker-compose.dev.yml stop",
     "services:reset": "docker compose -f docker-compose.dev.yml down -v",

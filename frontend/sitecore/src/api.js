@@ -15,6 +15,7 @@ export const createSite = (payload) => post('/sites/', payload)
 export const updateSite = (id, payload) => patch(`/sites/${id}/`, payload)
 
 export const getFloors = (siteId) => request(`${BASE}/floors/?site=${siteId}`)
+export const getAllFloors = () => request(`${BASE}/floors/`)
 export const createFloor = (payload) => post('/floors/', payload)
 export const updateFloor = (id, payload) => patch(`/floors/${id}/`, payload)
 
@@ -48,6 +49,26 @@ export const uploadVersion = (floorId, yamlFile, imageFile, reason) => {
   form.append('reason', reason)
   return request(`${MAP}/versions/`, { method: 'POST', body: form })
 }
+// A draft for a floor not scanned yet, and the scan put into a draft later (its route graph stays).
+export const startWithoutScan = (floorId, reason) => mapPost('/versions/', { floor: floorId, without_scan: true, reason })
+export const putGrid = (versionId, yamlFile, imageFile, reason) => {
+  const form = new FormData()
+  form.append('yaml', yamlFile)
+  form.append('image', imageFile)
+  form.append('reason', reason)
+  return request(`${MAP}/versions/${versionId}/grid/`, { method: 'PUT', body: form })
+}
+// The picture of a floor shown behind its map (apps.map.models.FloorPlan).
+export const getPlan = (floorId) => request(`${MAP}/floors/${floorId}/plan/`)
+export const planImageUrl = (floorId, sha256) => `${MAP}/floors/${floorId}/plan/image/?v=${sha256}`
+export const putPlan = (floorId, file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return request(`${MAP}/floors/${floorId}/plan/`, { method: 'PUT', body: form })
+}
+export const alignPlan = (floorId, alignment) =>
+  request(`${MAP}/floors/${floorId}/plan/`, { method: 'PATCH', body: JSON.stringify(alignment) })
+export const deletePlan = (floorId) => request(`${MAP}/floors/${floorId}/plan/`, { method: 'DELETE' })
 export const newDraft = (versionId, reason) => mapPost(`/versions/${versionId}/draft/`, { reason })
 export const deleteDraft = (versionId) => request(`${MAP}/versions/${versionId}/`, { method: 'DELETE' })
 export const getGraph = (versionId) => request(`${MAP}/versions/${versionId}/graph/`)

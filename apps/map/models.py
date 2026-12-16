@@ -213,6 +213,43 @@ class MapCurrent(models.Model):
         return f'{self.floor}: {self.version}'
 
 
+class FloorPlan(models.Model):
+    """A picture of a floor (an architect's plan, say) shown behind its stations, route graph and zones. For people
+    only: robots never receive it, it is in no map version or hash, and it may be changed whatever is published.
+    (The occupancy grid is the robots' own map: text and furniture drawn on a plan would be walls in it.)
+
+    The alignment says where the picture is in the site frame: how big a pixel is, where its top-left corner is,
+    and how far it is turned (anticlockwise). It is empty until someone gives the picture's size, on the Sites or Maps page.
+    The picture is in the row, as documents' pictures are, so it goes wherever the database goes."""
+    floor = models.OneToOneField(Floor, on_delete=models.CASCADE, related_name='plan')
+    data = models.BinaryField()
+    content_type = models.CharField(max_length=50)
+    name = models.CharField(max_length=255, blank=True, help_text='The file it came from.')
+    sha256 = models.CharField(max_length=64)
+    width_px = models.PositiveIntegerField()
+    height_px = models.PositiveIntegerField()
+    m_per_px = models.FloatField(null=True, blank=True)
+    x_m = models.FloatField(null=True, blank=True)
+    y_m = models.FloatField(null=True, blank=True)
+    theta_rad = models.FloatField(null=True, blank=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'map_floor_plan'
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(m_per_px__isnull=True, x_m__isnull=True, y_m__isnull=True, theta_rad__isnull=True)
+                           | models.Q(m_per_px__gt=0, x_m__isnull=False, y_m__isnull=False, theta_rad__isnull=False)),
+                name='map_floor_plan_aligned_or_not'),
+        ]
+
+    def __str__(self):
+        return f'Plan of {self.floor}'
+
+
 class MapChange(models.Model):
     """Something robots saw that differs from the published map (FMS spec 5.2): reports from robots clustered by
     where they are, counted in passes and classified by how long they persist. Written by fleetcore only

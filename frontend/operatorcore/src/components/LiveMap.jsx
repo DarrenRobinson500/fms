@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchGrid } from '../api'
+import { labelBounds } from '../../../shared/mapLabels'
+import { mapPoint } from '../../../shared/mapPoint'
 
 // The live map of one floor: the occupancy grid, zones, the route graph and stations from the published map;
 // over them each robot's reservations and route ahead (released part solid, horizon dashed), and the robots
@@ -104,18 +106,6 @@ export function MapKey() {
   )
 }
 
-// Where a click on the SVG falls on the map, in metres (y up); null where the browser cannot say (jsdom).
-function mapPoint(event) {
-  const svg = event.currentTarget
-  const matrix = svg.getScreenCTM?.()
-  if (!matrix || typeof svg.createSVGPoint !== 'function') return null
-  const p = svg.createSVGPoint()
-  p.x = event.clientX
-  p.y = event.clientY
-  const at = p.matrixTransform(matrix.inverse())
-  return { x: at.x, y: -at.y }
-}
-
 // picking: clicks on the map go to onPick(x, y) instead of selecting robots; pose: where a robot is being put,
 // drawn as an outline over the map until it is sent.
 export default function LiveMap({ version, graph, robots, traffic, changes = [], selected, onSelect, picking = false,
@@ -134,12 +124,18 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
   const minY = Math.min(...ys) - 1
   const maxY = Math.max(...ys) + 1
   const r = Math.max((maxX - minX) / 200, 0.05)
+  const stationLabel = (n) => ({ text: n.station, x: n.x_m + r * 2.5, y: n.y_m + r * 2.5, size: r * 6 })
+  const nodeLabel = (n) => ({ text: n.key, x: n.x_m + r * 1.5, y: n.y_m - r * 4, size: r * 3 })
+  const reach = labelBounds([...nodes.filter(n => n.station).map(stationLabel), ...nodes.map(nodeLabel)])
+  const right = Math.max(maxX, reach.maxX)
+  const top = Math.max(maxY, reach.maxY)
+  const bottom = Math.min(minY, reach.minY)
   const colourOf = Object.fromEntries(robots.map((rb, i) => [rb.key, robotColour(rb, i)]))
   const point = (key) => byKey[key] && `${byKey[key].x_m},${-byKey[key].y_m}`
   const widthOf = (a, b) => (graph?.edges || []).find(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))?.width_m || 0
   return (
     <svg role="img" aria-label="Live map" className="w-full h-full bg-background border border-border rounded"
-      viewBox={`${minX} ${-maxY} ${maxX - minX} ${maxY - minY}`} style={picking ? { cursor: 'crosshair' } : undefined}
+      viewBox={`${minX} ${-top} ${right - minX} ${top - bottom}`} style={picking ? { cursor: 'crosshair' } : undefined}
       onClick={picking ? (e) => { const at = mapPoint(e); if (at) onPick?.(at.x, at.y) } : undefined}>
       {src && <image href={src} x={version.origin_x_m} y={-(version.origin_y_m + gh)} width={gw} height={gh}
         preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} opacity="0.6" />}
@@ -211,15 +207,15 @@ export default function LiveMap({ version, graph, robots, traffic, changes = [],
           </g>
         )
       })}
-      {nodes.map(n => (
+      {nodes.map(n => ({ n, name: nodeLabel(n), station: n.station && stationLabel(n) })).map(({ n, name, station }) => (
         <g key={n.key}>
           <circle cx={n.x_m} cy={-n.y_m} r={n.station ? r * 2 : r} fill={n.station ? '#16a34a' : '#64748b'}>
             <title>{n.station ? `${n.key}: ${n.station}` : n.key}</title>
           </circle>
-          {n.station && <text x={n.x_m + r * 2.5} y={-n.y_m - r * 2.5} fontSize={r * 6} fill="#334155">{n.station}</text>}
+          {station && <text x={station.x} y={-station.y} fontSize={station.size} fill="#334155">{station.text}</text>}
           {/* The node's own name, half the size of a station's and below it, so the two don't overlap. */}
-          <text x={n.x_m + r * 1.5} y={-n.y_m + r * 4} fontSize={r * 3} fill="#64748b" pointerEvents="none"
-            data-testid={`node-label-${n.key}`}>{n.key}</text>
+          <text x={name.x} y={-name.y} fontSize={name.size} fill="#64748b" pointerEvents="none"
+            data-testid={`node-label-${n.key}`}>{name.text}</text>
         </g>
       ))}
       {robots.filter(rb => rb.x != null && rb.y != null).map((rb, i) => {

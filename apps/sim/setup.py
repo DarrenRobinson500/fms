@@ -98,9 +98,9 @@ def _site_is_ours(site):
     if site.is_simulated:
         return True
     floors = Floor.objects.filter(site=site)
-    maps = MapVersion.objects.filter(floor__in=floors)
+    maps = MapVersion.objects.filter(floor__in=floors, status=MapVersion.Status.PUBLISHED)   # a draft follows each
     real_robots = Robot.objects.filter(current_map_version__floor__in=floors).exclude(manufacturer=MANUFACTURER)
-    # Made before sites were marked: every map the simulator's, and no real robot on it.
+    # Made before sites were marked: every published map the simulator's, and no real robot on it.
     return maps.exists() and not maps.exclude(reason__startswith=REASON_PREFIX).exists() and not real_robots.exists()
 
 

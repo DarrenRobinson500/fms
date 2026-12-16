@@ -47,18 +47,11 @@ function AddForm({ fields, initial, onSave, submitLabel }) {
   }
   return (
     <form onSubmit={submit} className="space-y-2 border-t border-border pt-3">
-      {fields.map(([name, label, type, options]) => (
+      {fields.map(([name, label, type]) => (
         <label key={name} className="flex items-center justify-between gap-2 text-sm text-muted">
           {label}
-          {options ? (
-            <select aria-label={label} className={inputCls} value={values[name]}
-              onChange={e => setValues({ ...values, [name]: e.target.value })}>
-              {options.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          ) : (
-            <input aria-label={label} className={`${inputCls} w-40`} type={type} step="any" value={values[name]}
-              onChange={e => setValues({ ...values, [name]: e.target.value })} required={type !== 'text-optional'} />
-          )}
+          <input aria-label={label} className={`${inputCls} w-40`} type={type} step="any" value={values[name]}
+            onChange={e => setValues({ ...values, [name]: e.target.value })} required={type !== 'text-optional'} />
         </label>
       ))}
       <ErrorText error={error} />
@@ -97,7 +90,7 @@ function StationRow({ station, editable, onSaved }) {
         <td className="text-right">{station.x_m}</td>
         <td className="text-right">{station.y_m}</td>
         <td className="text-right">{station.theta_rad}</td>
-        <td>{station.is_active ? 'Yes' : 'No'}</td>
+        <td className="pl-4">{station.is_active ? 'Yes' : 'No'}</td>
         <td>{editable && <button className={linkButtonCls} onClick={() => setEditing(true)}>Edit</button>}</td>
       </tr>
     )
@@ -112,9 +105,9 @@ function StationRow({ station, editable, onSaved }) {
         </select>
       </td>
       {['x_m', 'y_m', 'theta_rad'].map(k => (
-        <td key={k}><input aria-label={k} type="number" step="any" className={`${inputCls} w-20`} value={values[k]} onChange={set(k)} /></td>
+        <td key={k} className="text-right"><input aria-label={k} type="number" step="any" className={`${inputCls} w-20 text-right`} value={values[k]} onChange={set(k)} /></td>
       ))}
-      <td>
+      <td className="pl-4">
         <input aria-label="Active" type="checkbox" checked={values.is_active}
           onChange={e => setValues({ ...values, is_active: e.target.checked })} />
       </td>
@@ -124,6 +117,46 @@ function StationRow({ station, editable, onSaved }) {
         <ErrorText error={error} />
       </td>
     </tr>
+  )
+}
+
+const NEW_STATION = { name: '', kind: 'pickup', x_m: '', y_m: '', theta_rad: '0' }
+
+// The table's last row, for a new station. A form cannot wrap a table row, so the fields name theirs.
+function AddStationRow({ onSave }) {
+  const [values, setValues] = useState(NEW_STATION)
+  const [error, setError] = useState('')
+  const submit = async (e) => {
+    e.preventDefault()
+    const res = await onSave(values)
+    if (!res.ok) return setError(res.error)
+    setValues(NEW_STATION)
+    setError('')
+  }
+  const field = (k) => ({ form: 'add-station', value: values[k], onChange: e => setValues({ ...values, [k]: e.target.value }) })
+  return (
+    <>
+      <tr className="border-t border-border">
+        <td className="py-2"><input aria-label="Name" placeholder="New station" required className={`${inputCls} w-28`} {...field('name')} /></td>
+        <td>
+          <select aria-label="Kind" className={inputCls} {...field('kind')}>
+            {api.STATION_KINDS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </td>
+        {[['x_m', 'x (m)'], ['y_m', 'y (m)'], ['theta_rad', 'Heading (rad)']].map(([k, label]) => (
+          <td key={k} className="text-right">
+            <input aria-label={label} type="number" step="any" required className={`${inputCls} w-20 text-right`} {...field(k)} />
+          </td>
+        ))}
+        <td className="pl-4">Yes</td>
+        <td>
+          <form id="add-station" onSubmit={submit}>
+            <button type="submit" className={`${buttonCls} whitespace-nowrap`}>Add station</button>
+          </form>
+        </td>
+      </tr>
+      {error && <tr><td colSpan={7}><ErrorText error={error} /></td></tr>}
+    </>
   )
 }
 
@@ -189,25 +222,23 @@ export default function SitesPage({ editable }) {
         </Column>
         <Column title="Stations">
           {floorId ? (
-            <>
+            <div className="overflow-x-auto">
               <table className="w-full text-sm text-primary">
                 <thead className="text-left text-muted">
                   <tr><th>Name</th><th>Kind</th><th className="text-right">x (m)</th><th className="text-right">y (m)</th>
-                    <th className="text-right">Heading (rad)</th><th>Active</th><th /></tr>
+                    <th className="text-right">Heading (rad)</th><th className="pl-4">Active</th><th /></tr>
                 </thead>
                 <tbody>
                   {stations.map(s => <StationRow key={s.id} station={s} editable={editable} onSaved={loadStations} />)}
+                  {!stations.length && <tr><td colSpan={7} className="py-1 text-muted">No stations on this floor yet.</td></tr>}
+                  {editable && (
+                    <AddStationRow onSave={v => api.createStation({ floor: floorId, name: v.name, kind: v.kind,
+                      x_m: num(v.x_m), y_m: num(v.y_m), theta_rad: num(v.theta_rad),
+                    }).then(after(() => Promise.all([loadStations(), loadFloors()])))} />
+                  )}
                 </tbody>
               </table>
-              {!stations.length && <p className="text-sm text-muted">No stations on this floor yet.</p>}
-              {editable && (
-                <AddForm submitLabel="Add station" initial={{ name: '', kind: 'pickup', x_m: '', y_m: '', theta_rad: '0' }}
-                  fields={[['name', 'Name', 'text'], ['kind', 'Kind', null, api.STATION_KINDS],
-                    ['x_m', 'x (m)', 'number'], ['y_m', 'y (m)', 'number'], ['theta_rad', 'Heading (rad)', 'number']]}
-                  onSave={v => api.createStation({ floor: floorId, name: v.name, kind: v.kind, x_m: num(v.x_m),
-                    y_m: num(v.y_m), theta_rad: num(v.theta_rad) }).then(after(() => Promise.all([loadStations(), loadFloors()])))} />
-              )}
-            </>
+            </div>
           ) : <p className="text-sm text-muted">Pick a floor.</p>}
         </Column>
       </div>

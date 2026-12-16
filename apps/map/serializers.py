@@ -3,7 +3,7 @@ import math
 from rest_framework import serializers
 
 from .graph import polygon_problem, zone_parameters_problem
-from .models import MapChange, MapChangePass, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
+from .models import FloorPlan, MapChange, MapChangePass, MapCurrent, MapEdge, MapNode, MapVersion, MapZone
 
 
 def _person(user):
@@ -47,6 +47,28 @@ class MapVersionSerializer(serializers.ModelSerializer):
 
     def get_zone_count(self, v):
         return v.zones.count()
+
+
+class FloorPlanSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FloorPlan
+        fields = ['floor', 'name', 'sha256', 'width_px', 'height_px', 'm_per_px', 'x_m', 'y_m', 'theta_rad', 'updated_at']
+        read_only_fields = fields
+
+
+class PlanAlignmentSerializer(serializers.Serializer):
+    """Where a floor plan is in the site frame (models.FloorPlan): all of it, every time."""
+    m_per_px = serializers.FloatField()
+    x_m = serializers.FloatField()
+    y_m = serializers.FloatField()
+    theta_rad = serializers.FloatField(min_value=-math.pi, max_value=math.pi)
+
+    def validate(self, data):
+        if not all(math.isfinite(v) for v in data.values()):
+            raise serializers.ValidationError('The alignment must be finite numbers.')
+        if data['m_per_px'] <= 0:
+            raise serializers.ValidationError({'m_per_px': ['Must be more than 0.']})
+        return data
 
 
 class GridUploadSerializer(serializers.Serializer):

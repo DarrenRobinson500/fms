@@ -21,6 +21,7 @@ from .grid import OCCUPIED, Grid
 from .models import MapZone
 
 ERROR, WARNING, INFO = 'error', 'warning', 'info'
+STATION_OFF_M = 0.5   # a station further than this from its node is likely a mistake: robots dock at the station's own position
 
 
 def _finding(level, code, message, refs=None):
@@ -58,7 +59,7 @@ def run(version):
     # The grid.
     grid = Grid.of(version)
     if grid is None:
-        findings.append(_finding(ERROR, 'no_grid', 'The version has no occupancy grid: upload one.'))
+        findings.append(_finding(ERROR, 'no_grid', 'The version has no robot scan (occupancy grid): upload one.'))
     if not nodes:
         findings.append(_finding(ERROR, 'no_nodes', 'The route graph has no nodes.'))
 
@@ -136,6 +137,13 @@ def run(version):
         findings.append(_finding(WARNING, 'station_not_on_graph',
                                  f'{len(off_graph)} active station(s) have no node: {", ".join(sorted(off_graph))}.',
                                  {'stations': sorted(off_graph)}))
+
+    for n in station_nodes.values():
+        off = math.hypot(n.station.x_m - n.x_m, n.station.y_m - n.y_m)
+        if off > STATION_OFF_M:
+            findings.append(_finding(WARNING, 'station_off_node',
+                                     f'Station {n.station.name} is {off:.1f} m from its node {n.key}.',
+                                     {'nodes': [n.key], 'stations': [n.station.name]}))
 
     # Per robot model (FMS-MAP-06).
     models = list(RobotModel.objects.all())

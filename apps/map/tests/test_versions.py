@@ -161,12 +161,14 @@ class SecondApproverTest(TempMediaMixin, ApiMixin, APITestCase):
                         {'name': 'Theatre', 'kind': 'slow', 'polygon': square(2, 2, 3, 3),
                          'parameters': {'max_speed_mps': 0.3}})
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertTrue(self.client.get(f'/api/map/versions/{self.draft.pk}/checks/').data['zones_changed'])
+        checks = self.client.get(f'/api/map/versions/{self.draft.pk}/checks/').data
+        self.assertEqual((checks['zones_changed'], checks['edited_by_you']), (True, True))
         res = self.post(f'/api/map/versions/{self.draft.pk}/publish/', {'acknowledge_warnings': True})
         self.assertEqual(res.status_code, 400)
         self.assertIn('someone who did not edit it', res.data['detail'])
 
         self.as_user(self.other_token)
+        self.assertFalse(self.client.get(f'/api/map/versions/{self.draft.pk}/checks/').data['edited_by_you'])
         res = self.post(f'/api/map/versions/{self.draft.pk}/publish/', {'acknowledge_warnings': True})
         self.assertEqual(res.status_code, 200, res.data)
 
@@ -308,6 +310,54 @@ class RollbackTest(TempMediaMixin, ApiMixin, APITestCase):
         res = self.post(f'/api/map/floors/{other_floor.pk}/rollback/', {'version': self.v1.pk, 'reason': 'x'})
         self.assertIn('another floor', res.data['detail'])
         self.assertEqual(MapCurrent.objects.get(floor=self.floor).version, self.v2)
+
+
+class DraftAfterPublishingTest(TempMediaMixin, ApiMixin, APITestCase):
+    """Publishing is followed by a draft identical to what was published (CONVENTIONS 155)."""
+
+    def setUp(self):
+        self.floor, _ = make_floor()
+        self.user, token = make_user(email='ed@fleet.test', functions=['SITE_ADMIN'])
+        self.as_user(token)
+        zone = {'name': 'Store', 'kind': 'keep_out', 'polygon': square(6, 2, 7, 3), 'parameters': {}}
+        self.v1 = published_version(self.user, self.floor, graph_document(zones=[zone]))
+
+    def draft(self):
+        return MapVersion.objects.get(floor=self.floor, status='draft')   # there is exactly one
+
+    def change(self, draft, x=1.2):
+        node = draft.nodes.get(key='C')
+        self.assertEqual(self.patch(f'/api/map/versions/{draft.pk}/nodes/{node.pk}/', {'x_m': x}).status_code, 200)
+
+    def test_the_draft_is_the_same_map(self):
+        draft = self.draft()
+        self.assertEqual((draft.based_on, draft.number, draft.editors.count()), (self.v1, None, 0))
+        self.assertEqual(services.content_hash(draft), self.v1.content_sha256)
+
+    def test_publishing_the_draft_is_followed_by_another(self):
+        first = self.draft()
+        self.change(first)
+        res = self.post(f'/api/map/versions/{first.pk}/publish/', {'acknowledge_warnings': True})
+        self.assertEqual((res.status_code, res.data['number']), (200, 2))
+        draft = self.draft()
+        self.assertEqual((draft.based_on_id, draft.nodes.get(key='C').x_m), (first.pk, 1.2))
+
+    def test_an_untouched_draft_is_replaced_when_another_is_published(self):
+        other = services.new_draft(self.user, self.v1, 'a map change')
+        v2 = services.publish(self.user, other, acknowledge_warnings=True)
+        self.assertEqual(self.draft().based_on, v2)
+
+    def test_a_changed_draft_is_kept_when_another_is_published(self):
+        mine = self.draft()
+        self.change(mine)
+        services.publish(self.user, services.new_draft(self.user, self.v1, 'a map change'), acknowledge_warnings=True)
+        self.assertEqual(self.draft(), mine)
+        self.assertEqual(mine.nodes.get(key='C').x_m, 1.2)
+
+    def test_after_a_rollback_the_untouched_draft_is_of_the_map_in_use(self):
+        services.publish(self.user, self.draft(), acknowledge_warnings=True)
+        services.rollback(self.user, self.floor, self.v1, 'v2 was wrong')
+        self.assertEqual(self.draft().based_on, self.v1)
 
 
 class EveryMapChangeIsAuditedTest(TempMediaMixin, ApiMixin, APITestCase):

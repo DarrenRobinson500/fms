@@ -75,7 +75,7 @@ describe('maps', () => {
     serve()
     render(<App />)
     expect(await screen.findByText('Draft 3')).toBeTruthy()
-    expect(screen.getByRole('cell', { name: 'Current' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: 'Published' })).toBeTruthy()
     expect(await screen.findByRole('img', { name: 'Map v2' })).toBeTruthy()
     expect(await screen.findByText('0 error(s), 0 warning(s), 0 note(s)')).toBeTruthy()
     // A published version that is current cannot be rolled back to; v1 can.

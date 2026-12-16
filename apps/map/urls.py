@@ -23,6 +23,8 @@ urlpatterns = [
     path('versions/<int:pk>/zones/', views.ZoneListView.as_view()),
     path('versions/<int:pk>/zones/<int:part>/', views.ZoneDetailView.as_view()),
     path('floors/<int:floor>/current/', views.CurrentView.as_view()),
+    path('floors/<int:floor>/plan/', views.FloorPlanView.as_view()),
+    path('floors/<int:floor>/plan/image/', views.FloorPlanImageView.as_view()),
     path('floors/<int:floor>/rollback/', views.RollbackView.as_view()),
     path('floors/<int:floor>/staleness/', views.StalenessView.as_view()),
     path('versions/<int:pk>/package/', views.PackageView.as_view()),

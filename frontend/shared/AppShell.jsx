@@ -68,6 +68,8 @@ export function NoAccess({ app }) {
 // Small shared pieces, styled as blue's forms are.
 export const inputCls = 'border border-border rounded px-2 py-1 text-sm text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-accent'
 export const buttonCls = 'bg-primary text-white rounded px-3 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50'
+// A file input whose Choose File button looks like buttonCls.
+export const fileInputCls = 'text-sm text-muted file:mr-2 file:border-0 file:bg-primary file:text-white file:rounded file:px-3 file:py-1.5 file:text-sm file:font-medium file:cursor-pointer hover:file:opacity-90'
 export const linkButtonCls = 'text-accent hover:underline text-sm'
 
 export function ErrorText({ error }) {

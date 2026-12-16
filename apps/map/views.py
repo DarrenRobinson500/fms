@@ -3,7 +3,7 @@ publishing and rolling back need site.map_publish. Published versions never chan
 written to the audit log. Maps of floors outside a person's scope (apps.site.scope) are not found."""
 from django.db import transaction
 from django.db.models import ProtectedError, Q
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -19,9 +19,9 @@ from apps.site.models import Floor
 
 from . import checks, graph, graph_yaml, services
 from .grid import GridError
-from .models import MapCurrent, MapEdge, MapLocked, MapNode, MapVersion, MapZone
-from .serializers import (GridUploadSerializer, MapCurrentSerializer, MapEdgeSerializer, MapNodeSerializer,
-                          MapVersionSerializer, MapZoneSerializer)
+from .models import FloorPlan, MapCurrent, MapEdge, MapLocked, MapNode, MapVersion, MapZone
+from .serializers import (FloorPlanSerializer, GridUploadSerializer, MapCurrentSerializer, MapEdgeSerializer, MapNodeSerializer,
+                          MapVersionSerializer, MapZoneSerializer, PlanAlignmentSerializer)
 
 EDIT = [IsAuthenticated, HasCapability('site', 'maps')]
 PUBLISH = [IsAuthenticated, HasCapability('site', 'map_publish')]
@@ -75,7 +75,7 @@ def _draft(pk):
 
 class VersionListView(MapView):
     """GET (?floor=<id>, ?status=draft|published). POST multipart (floor, yaml, image, reason): a new draft
-    from a ROS map."""
+    from a ROS map. POST {floor, without_scan: true, reason}: an empty one, for a floor not scanned yet."""
     permission_classes = EDIT
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -92,6 +92,12 @@ class VersionListView(MapView):
         floor = Floor.objects.filter(pk=request.data.get('floor') or None).first()
         if floor is None or not scope.allows(request.user, floor.pk):
             return Response({'floor': ['Choose the floor this map is of.']}, status=status.HTTP_400_BAD_REQUEST)
+        if request.data.get('without_scan') in (True, 'true'):
+            try:
+                version = services.create_without_grid(request.user, floor, str(request.data.get('reason', '')))
+            except services.MapError as exc:
+                return _error(exc)
+            return Response(MapVersionSerializer(version).data, status=status.HTTP_201_CREATED)
         upload = GridUploadSerializer(data=request.data)
         upload.is_valid(raise_exception=True)
         try:
@@ -278,6 +284,8 @@ class GraphSchemaView(APIView):
 
 
 class ChecksView(MapView):
+    """GET: what the checks find, and whether publishing needs someone else: the zones differ from the current
+    version's (zones_changed) and the person asking changed this draft (edited_by_you), FMS-SAF-10."""
     scoped_by = 'version'
     permission_classes = [IsAuthenticated]
 
@@ -285,7 +293,8 @@ class ChecksView(MapView):
         version = get_object_or_404(MapVersion, pk=pk)
         findings = checks.run(version)
         return Response({'summary': checks.summary(findings), 'findings': findings,
-                         'zones_changed': services.zones_changed(version)})
+                         'zones_changed': services.zones_changed(version),
+                         'edited_by_you': version.editors.filter(pk=request.user.pk).exists()})
 
 
 class PublishView(MapView):
@@ -316,6 +325,56 @@ class CurrentView(MapView):
         if current is None:
             return Response({'detail': 'This floor has no published map yet.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(MapCurrentSerializer(current).data)
+
+
+class FloorPlanView(MapView):
+    """The picture of a floor shown behind its map (models.FloorPlan). GET: {plan}, null if it has none. PUT
+    multipart (file): set or replace the picture. PATCH {m_per_px, x_m, y_m, theta_rad}: line it up. DELETE."""
+    scoped_by = 'floor'
+    permission_classes = EDIT
+    parser_classes = [MultiPartParser, JSONParser]
+
+    def get(self, request, floor):
+        get_object_or_404(Floor, pk=floor)
+        plan = FloorPlan.objects.defer('data').filter(floor_id=floor).first()
+        return Response({'plan': FloorPlanSerializer(plan).data if plan else None})
+
+    def put(self, request, floor):
+        from apps.docs.pictures import NotAPicture
+        floor = get_object_or_404(Floor, pk=floor)
+        upload = request.FILES.get('file')
+        if upload is None:
+            return Response({'detail': 'No picture was sent.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            plan = services.set_plan(request.user, floor, upload.read(), upload.name)
+        except NotAPicture as exc:
+            return _error(exc)
+        return Response({'plan': FloorPlanSerializer(plan).data})
+
+    def patch(self, request, floor):
+        plan = get_object_or_404(FloorPlan, floor_id=floor)
+        alignment = PlanAlignmentSerializer(data=request.data)
+        alignment.is_valid(raise_exception=True)
+        plan = services.align_plan(request.user, plan, alignment.validated_data)
+        return Response({'plan': FloorPlanSerializer(plan).data})
+
+    def delete(self, request, floor):
+        services.remove_plan(request.user, get_object_or_404(FloorPlan, floor_id=floor))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class FloorPlanImageView(MapView):
+    """GET: the picture itself. The page asks with ?v=<sha256>, so the browser may keep each one."""
+    scoped_by = 'floor'
+    permission_classes = EDIT
+
+    def get(self, request, floor):
+        plan = get_object_or_404(FloorPlan, floor_id=floor)
+        response = HttpResponse(bytes(plan.data), content_type=plan.content_type)
+        fixed = request.query_params.get('v') == plan.sha256
+        response['Cache-Control'] = 'private, max-age=31536000, immutable' if fixed else 'no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
 
 
 class RollbackView(MapView):

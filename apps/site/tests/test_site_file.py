@@ -33,14 +33,14 @@ class SiteFileTest(TempMediaMixin, TestCase):
         text = (self.text.replace('{name: Pharmacy, kind: pickup, x: 1, y: 1', '{name: Pharmacy, kind: pickup, x: 1.5, y: 1')
                 .replace('    stations:\n', '    stations:\n      - {name: Ward 4, kind: dropoff, x: 8, y: 5}\n', 1)
                 .replace('  - [A, C, 1.5]', '  - [A, C, 2]'))
-        audits = AuditLog.objects.count()
+        audits, versions = AuditLog.objects.count(), MapVersion.objects.count()
         result = site_file.plan(self.user, text)
         self.assertEqual(result['errors'], [])
         did = {(a['what'], a['do']) for a in result['actions']}
         self.assertLessEqual({('Station Pharmacy on Ground', 'update'), ('Station Ward 4 on Ground', 'create'),
                               ('Route graph of Ground', 'draft')}, did)
         self.assertEqual((AuditLog.objects.count(), Station.objects.filter(name='Ward 4').exists(),
-                          MapVersion.objects.count()), (audits, False, 1), 'a plan changes nothing')
+                          MapVersion.objects.count()), (audits, False, versions), 'a plan changes nothing')
         site_file.apply(self.user, text, result['token'])
         self.assertEqual(Station.objects.get(name='Pharmacy').x_m, 1.5)
         draft = MapVersion.objects.get(status='draft')

@@ -8,6 +8,7 @@ import RobotsPage from './pages/RobotsPage'
 import ScenariosPage from './pages/ScenariosPage'
 import SiteFilesPage from './pages/SiteFilesPage'
 import SimulatorPage from './pages/SimulatorPage'
+import SiteHierarchyPage from './pages/SiteHierarchyPage'
 import SitesPage from './pages/SitesPage'
 
 // Site setup: sites, floors and stations; maps (S2); robots with their live state, and robot models (S3);
@@ -36,7 +37,10 @@ export default function App() {
     <BrowserRouter basename="/site">
       <AppShell app="site" user={user} nav={nav}>
         <Routes>
-          <Route path="/sites" element={<SitesPage editable={can(user, 'site.sites')} />} />
+          <Route path="/sites" element={<SiteHierarchyPage editable={can(user, 'site.sites')} canMap={can(user, 'site.maps')}
+            canPublish={can(user, 'site.map_publish')} />} />
+          {/* The page the hierarchy replaced, kept for now: not in the menu. */}
+          <Route path="/sites-old" element={<SitesPage editable={can(user, 'site.sites')} />} />
           <Route path="/maps" element={<MapsPage canEdit={can(user, 'site.maps')} canPublish={can(user, 'site.map_publish')}
             canSimulate={can(user, 'site.simulations')} />} />
           <Route path="/map-changes" element={<MapChangesPage canPublish={can(user, 'site.map_publish')}

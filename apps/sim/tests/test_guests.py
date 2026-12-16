@@ -36,9 +36,10 @@ class GuestsTest(TestCase):
 
     def test_the_floor_is_joined_as_it_is(self):
         stations = list(Station.objects.order_by('pk').values())
+        versions = MapVersion.objects.count()
         version, robots = self.join()
         self.assertEqual(version.pk, self.version.pk)
-        self.assertEqual(MapVersion.objects.count(), 1)
+        self.assertEqual(MapVersion.objects.count(), versions)
         self.assertEqual(MapCurrent.objects.get().version_id, self.version.pk)
         self.assertEqual(list(Station.objects.order_by('pk').values()), stations)
         self.assertFalse(Site.objects.get().is_simulated)

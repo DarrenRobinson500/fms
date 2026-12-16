@@ -21,11 +21,12 @@ function serve(me = ME) {
   })
 }
 
-describe('site setup', () => {
+// The page the hierarchy replaced (SiteHierarchyPage.test.jsx), kept at /sites-old.
+describe('site setup, the old page', () => {
   beforeEach(() => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
-    window.history.replaceState({}, '', '/site/')
+    window.history.replaceState({}, '', '/site/sites-old')
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -34,7 +35,7 @@ describe('site setup', () => {
     render(<App />)
     fireEvent.click(await screen.findByText('Ground (level 0) · 1 stations'))
     expect(await screen.findByText('Pharmacy')).toBeTruthy()
-    expect(screen.getByRole('cell', { name: 'Pickup' })).toBeTruthy()
+    expect(screen.getByText('Pharmacy').closest('tr').textContent).toContain('Pickup')
   })
 
   it('adds a station to the chosen floor', async () => {
@@ -42,7 +43,7 @@ describe('site setup', () => {
     render(<App />)
     fireEvent.click(await screen.findByText('Ground (level 0) · 1 stations'))
     await screen.findByText('Pharmacy')
-    const form = screen.getByRole('button', { name: 'Add station' }).closest('form')
+    const form = screen.getByRole('button', { name: 'Add station' }).closest('tr')
     const field = (label) => form.querySelector(`[aria-label="${label}"]`)
     fireEvent.change(field('Name'), { target: { value: 'Charger 1' } })
     fireEvent.change(field('Kind'), { target: { value: 'charger' } })
