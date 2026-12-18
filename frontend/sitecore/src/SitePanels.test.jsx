@@ -54,7 +54,7 @@ const WARNING = [{ level: 'warning', message: 'Pharmacy cannot be reached from t
 const CHECKS = { summary: { error: 0, warning: 1, info: 0 }, findings: [{ level: 'warning', message: 'Edge A-B is narrow.', refs: {} }],
   zones_changed: false, edited_by_you: false }
 
-function serve({ me = ME, versions = [DRAFT, V3, V2, V1], plan = PLAN } = {}) {
+function serve({ me = ME, versions = [DRAFT, V3, V2, V1], plan = PLAN, scans = [], scan = null } = {}) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
     const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, blob: async () => new Blob() })
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : options.body
@@ -78,7 +78,8 @@ function serve({ me = ME, versions = [DRAFT, V3, V2, V1], plan = PLAN } = {}) {
     if (url.endsWith('/current/')) return json({ floor: 10, version: V3, sequence: 1 })
     if (url.endsWith('/staleness/')) return json(STALENESS)
     if (url.endsWith('/try-in-scenario/')) return json({ kind: 'scenario', name: body.name }, 201)
-    if (url.endsWith('/scans/')) return json({ scans: [], robots: [{ id: 1, name: 'Tug 1', why_not: null }] })
+    if (scan && url === `/api/map/scans/${scan.id}/`) return json(scan)
+    if (url.endsWith('/scans/')) return json({ scans, robots: [{ id: 1, name: 'Tug 1', why_not: null }] })
     if (url.endsWith('/graph/yaml/check/')) return json({ errors: [], warnings: [], graph: GRAPH })
     if (url.endsWith('/graph/yaml/') && !options.method) return json({ yaml: YAML })
     if (url.endsWith('/checks/')) return json(CHECKS)
@@ -348,6 +349,21 @@ describe('the Sites page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'v1 · Superseded' }))
       expect(await screen.findByRole('button', { name: 'Roll back to v1' })).toBeTruthy()
       expect(screen.queryByLabelText('Scenario name')).toBeNull()
+    })
+
+    it('shows a draft\'s re-scan results without Edit, highlighted while changes are to decide', async () => {
+      const done = { id: 8, robot_name: 'GZ01', status: 'done', from_map: { id: 4, number: 3 } }
+      const scan = { ...done, from_map: { id: 4, number: 3, resolution_m: 0.2, origin: [0, 0, 0], width_cells: 50, height_cells: 50 },
+        comparison: { compared_m2: 80 }, differences_png: null, differences: [
+          { id: 1, kind: 'added', label: 'New wall or object', area_m2: 0.2, centre: [1, 1], box: [0.8, 0.8, 1.2, 1.2], edges: [], nodes: [], decision: 'pending' },
+          { id: 2, kind: 'removed', label: 'Wall or object gone', area_m2: 0.4, centre: [3, 3], box: [2.8, 2.8, 3.2, 3.2], edges: [], nodes: [], decision: 'rejected' }] }
+      serve({ scans: [done], scan })
+      place({ kind: 'floor', id: 10 })
+      fireEvent.click(await screen.findByRole('button', { name: 'v4 · Draft' }))
+      const results = within(await screen.findByRole('region', { name: 'Re-scan results' }))
+      expect(await results.findByText('Re-scan results · 1 change to decide')).toBeTruthy()
+      expect(await results.findByText(/2 changes found/)).toBeTruthy()
+      expect(results.getByRole('button', { name: 'Accept 1' })).toBeTruthy()   // deciding needs no Edit
     })
 
     it('scans the draft with a robot', async () => {

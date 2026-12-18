@@ -253,7 +253,7 @@ function DifferencesMap({ scan }) {
   )
 }
 
-function Differences({ scanId, preview, onGrid }) {
+function Differences({ scanId, preview, onGrid, canDecide = true }) {
   const [scan, setScan] = useState(null)
   const [chosen, setChosen] = useState(null)
   const [error, setError] = useState('')
@@ -313,18 +313,18 @@ function Differences({ scanId, preview, onGrid }) {
                     <span className="text-primary">{d.label}</span>, {d.area_m2 < 1 ? d.area_m2.toFixed(2) : Math.round(d.area_m2)} m²
                     at ({d.centre[0].toFixed(1)}, {d.centre[1].toFixed(1)}){where(d) ? `, ${where(d)}` : ''}
                   </td>
-                  <td className="pr-2 align-top text-muted">{DECISION[d.decision]}</td>
-                  <td className="align-top whitespace-nowrap">
+                  <td className={`pr-2 align-top ${d.decision === 'pending' ? 'text-warning font-medium' : 'text-muted'}`}>{DECISION[d.decision]}</td>
+                  {canDecide && <td className="align-top whitespace-nowrap">
                     {d.decision !== 'accepted' && <button className={linkButtonCls} onClick={() => decide([d.id], 'accepted')}
                       aria-label={`Accept ${d.id}`}>Accept</button>}{' '}
                     {d.decision !== 'rejected' && <button className={linkButtonCls} onClick={() => decide([d.id], 'rejected')}
                       aria-label={`Reject ${d.id}`}>Reject</button>}
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>
           </table>
-          {pending.length > 1 && (
+          {canDecide && pending.length > 1 && (
             <div className="flex gap-3">
               <button className={buttonCls} onClick={() => decide(pending, 'accepted')}>Accept the {pending.length} left</button>
               <button className={linkButtonCls} onClick={() => decide(pending, 'rejected')}>Reject the {pending.length} left</button>
@@ -334,6 +334,40 @@ function Differences({ scanId, preview, onGrid }) {
       )}
       <ErrorText error={error} />
     </div>
+  )
+}
+
+// A draft's latest finished re-scan, shown on the floor's page without Edit: what it found, drawn on the map, each
+// change to accept or reject (canDecide). Highlighted while any is still to decide; nothing if there is none.
+export function ReScanResults({ version, preview, onGrid, canDecide }) {
+  const [scan, setScan] = useState(null)
+  const [pending, setPending] = useState(0)
+  const load = useCallback(async () => {
+    const res = await api.getScans(version.id)
+    const last = res.ok && (res.data?.scans || []).find(s => !OPEN.includes(s.status))
+    setScan(last && last.status === 'done' && last.from_map ? last : null)
+  }, [version.id])
+  useEffect(() => { setScan(null); load() }, [load])
+  useEffect(() => {
+    if (!scan) return
+    let live = true
+    api.getScan(scan.id).then(res => {
+      if (live && res.ok) setPending((res.data.differences || []).filter(d => d.decision === 'pending').length)
+    })
+    return () => { live = false }
+  }, [scan])
+  if (!scan) return null
+  const decided = () => { onGrid(); api.getScan(scan.id).then(res => {
+    if (res.ok) setPending((res.data.differences || []).filter(d => d.decision === 'pending').length)
+  }) }
+  return (
+    <section aria-label="Re-scan results"
+      className={`rounded-lg border p-4 space-y-2 ${pending ? 'border-warning bg-warning/5' : 'border-border'}`}>
+      <h3 className="text-sm font-semibold text-primary">
+        Re-scan results{pending ? ` · ${pending} change${pending > 1 ? 's' : ''} to decide` : ' · all decided'}
+      </h3>
+      <Differences key={scan.id} scanId={scan.id} preview={preview} onGrid={decided} canDecide={canDecide} />
+    </section>
   )
 }
 

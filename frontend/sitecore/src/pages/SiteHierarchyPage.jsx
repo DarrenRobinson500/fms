@@ -9,7 +9,7 @@ import MapChanges from '../components/MapChanges'
 import { Findings, GraphEditor, ReloadMap, VersionActions } from '../components/MapTools'
 import { Preview, versionLabel } from '../components/Preview'
 import PublishButton from '../components/PublishButton'
-import ScanPanel from '../components/ScanPanel'
+import ScanPanel, { ReScanResults } from '../components/ScanPanel'
 import { ImportSite, exportSite } from '../components/SiteFile'
 import SiteRobots from '../components/SiteRobots'
 import { Splitter, useWidth } from '../components/Splitter'
@@ -380,6 +380,10 @@ function FloorMap({ title, floor, stations, station, robot, canMap, canPublish, 
         </Box>
       )}
       {behind && <p className="text-xs text-warning">{behind}</p>}
+      {version?.status === 'draft' && !(tools && tool === 'scan') && (
+        <ReScanResults version={version} canDecide={canMap} onGrid={() => showVersion(version.id)}
+          preview={(props) => <Preview version={version} graph={drawn} plan={plan} stations={stations} title="Re-scan results" {...props} />} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {tools && (
           <>
