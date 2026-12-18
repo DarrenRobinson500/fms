@@ -3,6 +3,8 @@ re-scan with the map it started from, starting one from the API, its upload comp
 draft, deciding on its differences, and a simulated robot re-scanning a floor end to end."""
 import io
 import json
+import math
+from pathlib import Path
 
 import numpy as np
 from django.test import SimpleTestCase, TestCase
@@ -102,6 +104,74 @@ class CompareTest(SimpleTestCase):
         out = compare.apply(base_cells(), found)
         self.assertEqual(out[HEIGHT - 51, 32], OCCUPIED)   # (3.25, 5.05)
         self.assertEqual(out[HEIGHT - 16, 50], OCCUPIED)   # the removed one was not accepted: the wall stays
+
+
+    def test_a_scan_a_degree_turned_is_lined_up_before_comparing(self):
+        """A robot localised a degree out turns its whole scan: far walls land a cell or two off. Lined up first,
+        nothing has changed."""
+        from unittest import mock
+        meta = compare._turned(META, math.radians(1.5), (0.0, 0.0), (0.0, 0.0))
+        with mock.patch.object(compare, 'align', lambda b, bm, s, sm: (sm, None)):
+            unaligned, _ = compare.compare(base_cells(), META, base_cells(), meta, NODES, EDGES)
+        self.assertTrue(unaligned)   # 0.26 m out at the far corner: past the tolerance
+        found, summary = compare.compare(base_cells(), META, base_cells(), meta, NODES, EDGES)
+        self.assertEqual(found, [])
+        self.assertAlmostEqual(summary['aligned']['turn_deg'], -1.5, delta=0.3)   # walls a cell thick: a little play
+
+    def test_a_finer_scan_keeps_its_thin_walls(self):
+        """A 5 cm wall line in a scan onto a 10 cm map: every map cell it crosses is a wall, wherever the line falls
+        in the cell."""
+        fine = {**META, 'resolution_m': 0.05, 'width_cells': WIDTH * 2, 'height_cells': HEIGHT * 2}
+        scan = np.full((HEIGHT * 2, WIDTH * 2), FREE, np.uint8)
+        scan[HEIGHT * 2 - 40:HEIGHT * 2 - 30, 61] = OCCUPIED   # x 3.05 to 3.1, y 1.5 to 2.0
+        out = compare.resample(scan, fine, META)
+        self.assertTrue((out[HEIGHT - 20:HEIGHT - 15, 30] == OCCUPIED).all())
+        self.assertEqual(out[HEIGHT - 17, 29], FREE)
+
+
+DATA = Path(__file__).parent / 'data' / 'grid_hall'
+
+
+class GridHallReScanTest(SimpleTestCase):
+    """Two live re-scans of Grid hall by GZ01 in Gazebo, 18 December 2026, against map floor9-v9 (0.2 m cells; the
+    scans are 0.05 m). The first with nothing changed; the second the blind test, after Nitro changed the world
+    without saying where. Her answer key: A, a 0.8 m box added at (14.0, 14.0) on edge G11-G11_12; B, a 0.6 m box
+    added at (26.5, 16.0) away from every edge; C, a 1.0 m corner of a rack removed, x 11.6-12.6, y 17.6-18.6. The
+    blind scan started 0.8 degrees out, which without lining up gave seven false differences. Both scans also see
+    something 0.3 m in from the south wall at (18.1, 0.5) that the map does not have."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.doc = json.loads((DATA / 'grid_hall.json').read_text())
+        cls.base = compare.read_png((DATA / 'floor9-v9.png').read_bytes())
+
+    def differences(self, name):
+        doc = self.doc
+        found, summary = compare.compare(self.base, doc['base'], compare.read_png((DATA / f'{name}.png').read_bytes()),
+                                         doc[name], {k: tuple(v) for k, v in doc['nodes'].items()}, doc['edges'])
+        return found, summary
+
+    def near(self, found, kind, x, y, within=0.3):
+        return [d for d in found if d['kind'] == kind and math.hypot(d['centre'][0] - x, d['centre'][1] - y) <= within]
+
+    def test_nothing_changed_finds_only_the_south_wall_object(self):
+        found, summary = self.differences('rescan_unchanged')
+        self.assertEqual(len(found), 1)
+        self.assertEqual(len(self.near(found, 'added', 18.1, 0.5)), 1)
+        self.assertGreater(summary['compared_m2'], 550)
+
+    def test_the_blind_test_finds_the_three_changes_and_nothing_false(self):
+        found, summary = self.differences('rescan_blind')
+        [a] = self.near(found, 'added', 14.0, 14.0)
+        self.assertEqual(a['edges'], [['G11', 'G11_12']])
+        [b] = self.near(found, 'added', 26.5, 16.0)
+        self.assertEqual(b['edges'], [])
+        [c] = self.near(found, 'removed', 12.1, 18.1, within=0.5)
+        self.assertTrue(11.6 <= c['box'][0] and c['box'][2] <= 12.6 + 0.01)
+        self.assertEqual(len(self.near(found, 'added', 18.1, 0.5)), 1)
+        self.assertEqual(len(found), 4)
+        self.assertAlmostEqual(summary['aligned']['turn_deg'], -0.55, delta=0.3)
 
 
 class ReScanApiTest(RedisMixin, ApiMixin, APITestCase):
