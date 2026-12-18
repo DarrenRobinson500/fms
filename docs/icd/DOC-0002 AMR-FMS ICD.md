@@ -614,6 +614,7 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 | Localisation threshold | The `localizationScore` below which the robot reports `localisationLost` | 30 April 2027 |
 | UV-C dose and zone clearance | Field names for dose delivered and zone clearance status | Before UV-C trials |
 | `wifi` entry and weak zones | Agree the information entry; the FMS's coverage map and weak-zone marking are a later FMS slice | 30 September 2027 |
+| Camera view | A still picture from the robot's ZED 2i for an operator (`captureImage`, uploaded over HTTPS, people blurred on the robot, `no_camera` zones, kept 24 h): proposed in docs/notes, 2026-12-18 Robot camera view - proposal. The hospital's agreement, mounting, and GPU headroom on the Orin | Before a real robot runs near patients |
 | Lifts | Designed per site when its lift is known; release-through rule as above | First site with a lift |
 | Air treatment | Parameters for `startAirTreatment` and `stopAirTreatment` | When that module is designed |
 | Scan joystick | Which joystick, how it pairs with its robot, and its resume and stop buttons | 30 April 2027 |
