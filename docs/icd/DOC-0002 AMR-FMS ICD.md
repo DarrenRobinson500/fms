@@ -18,6 +18,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Scanning a floor, stopping: a joystick that reconnects does not start the robot again; it waits for the stick or resume. At `maxDuration_s` the robot stops and keeps its grid, and the person chooses to finish or throw it away; the scan no longer fails for running out of time. Two new `scan` phases say why the robot has stopped: `lowBattery` (until now reported as `held`) and `timeUp`; `held` is now only the joystick (18 December 2026, Darren). `lowBattery` comes at a scan reserve, 15 %, above the cut-off, so the person can still drive the robot back; the earlier wording put it at the cut-off, where `batteryEmpty` stops the robot (18 December 2026, Darren, from Nitro).
 - Scanning a floor, re-scans (proposed 18 December 2026, Darren): a floor that already has a robot map is not scanned from scratch. The robot starts localised on the floor's current map (`startMapping` `fromMap`), so the grid comes out in that map's frame with no start pose to mark, and the FMS shows the person only the differences from the current map, each to accept or reject. A first scan, from scratch, is for a floor with no robot map, even if it has a floor plan. Needs a working robot to switch from its map to mapping and back.
 - Scanning a floor, hand-back (18 December 2026, Darren): after a scan the robot drives to the nearest route graph node before it reports `AUTOMATIC`, so it can be given orders and maps; an idle robot within 1.0 m of a node takes it as `lastNodeId`. The FMS lines a re-scan up with the map before comparing.
+- Camera (proposed 18 December 2026, Darren, DOC-0014): `captureImage`, a still picture with people blurred on the robot, failing closed, uploaded over HTTPS; the `no_camera` zone kind.
 
 ### Changes in Draft 4 (proposed)
 
@@ -155,6 +156,7 @@ The robot reports every action it is given, order or instant, in `state.actionSt
 | `initPosition` | NONE | VDA 5050 standard: `x`, `y`, `theta`, `mapId`, `lastNodeId` | Resets localisation to that pose. `FAILED` if it cannot localise there. Sent when an operator sets a robot's position on the FMS's live map. |
 | `downloadMap` | NONE | `mapId`, `mapVersion`, `sequence` (number), `mapHash`, `mapDownloadLink`, `signature` (all others strings) | See Maps. `RUNNING` while downloading, `FINISHED` once stored and checked. |
 | `enableMap` | NONE | `mapId` | See Maps. |
+| `captureImage` | NONE | `imageId` (string), `reason` (`operator` or `blocked`), `maxWidth` (number, pixels, default 1280) | Custom (proposed 18 December 2026). Takes one still picture with the robot's camera, people blurred, and uploads it (Camera, below). `RUNNING` while it does, `FINISHED` once the FMS has answered 200, `FAILED` with the reason in `resultDescription` otherwise. Does not stop or slow the robot. |
 
 ### Pause button
 
@@ -165,6 +167,18 @@ A person at the robot can pause it with its pause button; the robot stops as for
 - **Reported:** `paused` is true while either holds it, and the information entry `pause` says which (below). The FMS shows an operator a robot paused at the robot as such, and gives it no new work.
 
 Reserved for later top modules: `startAirTreatment` and `stopAirTreatment` (custom, parameters to be agreed).
+
+### Camera
+
+Proposed 18 December 2026 (Darren; DOC-0014, Seeing what a robot's camera sees). An operator or administrator can see a still picture from a robot's camera, to see what is in front of it before walking over. There is no video, audio or recording. Each robot has one camera, a Stereolabs ZED 2i, placed by the robot's designer.
+
+- **Asked for by** the FMS: when a person presses **What it sees**, once a second for up to 60 s while they **Watch**, and, where the site has it turned on, once when the robot reports `pathBlocked` or `stuck` (at most once a minute per robot). Each with a new `imageId`, sent only to that robot.
+- **People blurred, on the robot, always:** the robot finds people with the camera's person detection and blurs each one whole, not only faces, generously (the person's box with a margin, or its mask grown), before the picture leaves the robot. **It fails closed:** if person detection is not running or has failed, it sends no picture and reports `FAILED` "person detection not ready", never an unblurred picture.
+- **The picture:** the left camera's rectified image, scaled to at most `maxWidth` pixels wide, as a JPEG of at most 1 MB. The robot may add a strip along the bottom with the distance to the nearest obstacle straight ahead. It keeps no copy.
+- **Upload:** HTTPS POST to `/api/fleet/images/{imageId}/`, `multipart/form-data` with the field `image` (the JPEG) and optionally `x`, `y`, `theta` (where the robot was, map frame), using the robot's FMS API token as for map downloads and scan grids. The FMS answers 200 with `{"imageId", "status": "received"}`, also to the same picture sent again; 400 with `detail` if it cannot take it (not a JPEG, too big, an `imageId` it did not ask for, or one it has given up on). If the upload fails the robot tries twice more, 5 s apart, then reports `FAILED` "upload failed".
+- **Refused** (`FAILED`, with these words): "no camera", "camera fault", "person detection not ready", "camera not allowed here" (the robot is in a `no_camera` zone, judged from its own pose), "upload failed".
+- **No-camera zones:** see What the robot does with zones. The robot still uses its camera to drive there; it only refuses pictures.
+- **In the FMS:** pictures are kept 24 hours (a setting) and then deleted; every request and every view is in the audit log; only operators and administrators (a capability) can ask for or see one. **FMS: to build.**
 
 ### Repeated commands
 
@@ -311,6 +325,7 @@ To load the grid into Nav2's map server, write a YAML beside it with `resolution
 | `one_way` | as set | Nothing: the FMS keeps traffic one way through its edges |
 | `uv_prohibited` | none | Refuses `startIrradiation` while any part of the robot is inside, as well as the FMS's own check |
 | `uv_permitted` | none | Nothing: for the FMS's planning |
+| `no_camera` | none | Refuses `captureImage` while it is inside, by its own pose (`FAILED` "camera not allowed here"). Still uses the camera to drive. Drawn where each client says: patient rooms, bathrooms, theatres (proposed 18 December 2026) |
 
 A zone kind the robot does not know is ignored and logged. New kinds are added to this table first.
 
@@ -614,7 +629,7 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 | Localisation threshold | The `localizationScore` below which the robot reports `localisationLost` | 30 April 2027 |
 | UV-C dose and zone clearance | Field names for dose delivered and zone clearance status | Before UV-C trials |
 | `wifi` entry and weak zones | Agree the information entry; the FMS's coverage map and weak-zone marking are a later FMS slice | 30 September 2027 |
-| Camera view | A still picture from the robot's ZED 2i for an operator (`captureImage`, uploaded over HTTPS, people blurred on the robot, `no_camera` zones, kept 24 h): proposed in docs/notes, 2026-12-18 Robot camera view - proposal. The hospital's agreement, mounting, and GPU headroom on the Orin | Before a real robot runs near patients |
+| Camera | Where the one camera is mounted and the Orin's headroom for person detection (Alex); where each client wants `no_camera` zones; whether faces on screens and in reflections must be blurred too (to be tested) | Before a real robot runs near patients |
 | Lifts | Designed per site when its lift is known; release-through rule as above | First site with a lift |
 | Air treatment | Parameters for `startAirTreatment` and `stopAirTreatment` | When that module is designed |
 | Scan joystick | Which joystick, how it pairs with its robot, and its resume and stop buttons | 30 April 2027 |
