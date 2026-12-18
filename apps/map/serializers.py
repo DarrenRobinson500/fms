@@ -209,13 +209,38 @@ class MapScanSerializer(serializers.ModelSerializer):
     stopped_by = serializers.SerializerMethodField()
     status_label = serializers.CharField(source='get_status_display', read_only=True)
     has_pose_graph = serializers.SerializerMethodField()
+    from_map = serializers.SerializerMethodField()
+    differences = serializers.SerializerMethodField()
+    differences_png = serializers.SerializerMethodField()
 
     class Meta:
         model = MapScan
         fields = ['id', 'scan_id', 'floor', 'version', 'robot', 'robot_name', 'mode', 'status', 'status_label',
                   'start_x_m', 'start_y_m', 'start_theta_rad', 'phase', 'area_m2', 'distance_m', 'frontiers', 'trail',
-                  'started_by', 'started_at', 'stopped_by', 'ended_at', 'why', 'has_pose_graph']
+                  'started_by', 'started_at', 'stopped_by', 'ended_at', 'why', 'has_pose_graph', 'from_map',
+                  'differences', 'comparison', 'differences_png']
         read_only_fields = fields
+
+    def get_from_map(self, s):
+        """A re-scan's map: its version, mapId and grid placing (for drawing the differences over it)."""
+        v = s.from_map
+        if v is None:
+            return None
+        return {'id': v.pk, 'number': v.number, 'map_id': v.vda_map_id, 'resolution_m': v.resolution_m,
+                'origin': [v.origin_x_m, v.origin_y_m, v.origin_theta_rad], 'width_cells': v.width_cells,
+                'height_cells': v.height_cells}
+
+    def get_differences(self, s):
+        return [{k: v for k, v in d.items() if k != 'cells'} for d in s.differences]
+
+    def get_differences_png(self, s):
+        """The differences drawn on a clear picture the size of the map, base64 PNG (a finished re-scan only)."""
+        if not (s.from_map_id and s.differences):
+            return None
+        import base64
+
+        from .compare import overlay
+        return base64.b64encode(overlay((s.from_map.height_cells, s.from_map.width_cells), s.differences)).decode()
 
     def get_started_by(self, s):
         return _person(s.started_by)
@@ -234,12 +259,19 @@ class ScanStartSerializer(serializers.Serializer):
     y_m = serializers.FloatField(required=False, allow_null=True, default=None)
     theta_rad = serializers.FloatField(required=False, allow_null=True, default=None)
     reason = serializers.CharField(required=False, allow_blank=True, default='')
+    rescan = serializers.BooleanField(required=False, allow_null=True, default=None)
 
     def validate(self, data):
         given = [data[k] is not None for k in ('x_m', 'y_m', 'theta_rad')]
         if any(given) and not all(given):
             raise serializers.ValidationError('Give the starting pose in full (x, y and heading), or none of it.')
         return data
+
+
+class ScanDecideSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(), allow_empty=False)
+    decision = serializers.ChoiceField(choices=['accepted', 'rejected', 'pending'])
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
 
 
 class ScanGridUploadSerializer(serializers.Serializer):

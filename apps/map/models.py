@@ -288,6 +288,17 @@ class MapScan(models.Model):
     # Where it went, with the Wi-Fi signal there when the robot reports it: [[seconds from start, x, y, rssi_dbm]].
     trail = models.JSONField(default=list, blank=True)
     pose_graph = models.BinaryField(blank=True, default=b'', help_text="slam_toolbox's saved pose graph, as uploaded.")
+    # A re-scan (ICD Draft 6): the robot starts localised on the floor's current map, and its grid is compared with
+    # that map instead of going into the draft (apps.map.compare). None: a first scan, from scratch.
+    from_map = models.ForeignKey(MapVersion, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                 help_text='The published map a re-scan started from (startMapping fromMap).')
+    grid_png = models.BinaryField(blank=True, default=b'', help_text="A re-scan's uploaded grid, normalised.")
+    grid_meta = models.JSONField(default=dict, blank=True, help_text="Its resolution, origin, size and sha256.")
+    differences = models.JSONField(default=list, blank=True,
+                                   help_text='What the re-scan found changed, each with its cells and decision.')
+    comparison = models.JSONField(default=dict, blank=True,
+                                  help_text='Area compared, area new to the map, and the grid last written into the '
+                                            'draft from the accepted differences.')
     started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
     started_at = models.DateTimeField()
     stopped_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

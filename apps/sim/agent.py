@@ -263,6 +263,8 @@ class VirtualRobot:
                 why = 'no floor to scan'
             elif params.get('mode') not in ('explore', 'drive'):
                 why = f'mode {params.get("mode")} is not explore or drive'
+            elif params.get('fromMap') and params['fromMap'] != self.map_id:
+                why = f'not on map {params["fromMap"]}: a re-scan starts from the map the robot is on'
             if why:
                 self._action_state(aid, kind, 'FAILED', why)
                 return

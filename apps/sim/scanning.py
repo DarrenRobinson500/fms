@@ -6,7 +6,8 @@ SCAN_RANGE_M, over that floor's map (the Sites page grid it was copied from; for
 its walls, apps.sim.setup.render_grid), and keeps what each ray saw: free up to
 the first wall, the wall itself. Cells it has not seen are unknown, as in a real map. The scan's frame is the
 scenario's, so a starting pose sent with startMapping is taken but changes nothing: the simulated robot already
-knows where it is.
+knows where it is. A re-scan (fromMap, ICD Draft 6) is the same: it keeps reporting that mapId throughout, and is
+refused if the robot is not on that map.
 
 `explore` stands in for frontier exploration: the robot visits the floor's route graph nodes, nearest first along
 the graph, until it has been near every one it can reach (`frontiers` counts those left); then it holds, `explored`,

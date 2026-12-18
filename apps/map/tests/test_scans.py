@@ -49,6 +49,7 @@ class ScanApiTest(RedisMixin, ApiMixin, APITestCase):
             return super().post(url, body)
 
     def start(self, **body):
+        body = {'rescan': False, **body}   # a first scan, from scratch (ReScanTest has re-scans)
         return self.post(f'/api/map/versions/{self.draft.pk}/scans/', {'robot': self.robot.pk, 'mode': 'explore', **body})
 
     def test_a_scan_starts_with_the_pose_marked_on_the_plan_and_goes_to_fleetcore(self):

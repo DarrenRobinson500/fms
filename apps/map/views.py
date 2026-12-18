@@ -621,9 +621,16 @@ def _robot_choice(robot, floor_id, live):
     return {'id': robot.pk, 'name': robot.name, 'why_not': why, 'battery': live.get('battery')}
 
 
+def _rescan_choice(version, robot, live):
+    """Why the robot cannot re-scan this draft (None: it can, if it can scan at all)."""
+    from . import scans
+    return scans.rescan_blocker(version, robot, live) if scans.rescan_blocker(version) is None else None
+
+
 class VersionScansView(MapView):
-    """GET: the draft's scans, and the robots that could scan for it. POST (robot, mode, x_m, y_m, theta_rad,
-    reason): start a scan."""
+    """GET: the draft's scans, the robots that could scan for it, and whether it can take a re-scan (rescan:
+    from_map, why_not). POST (robot, mode, x_m, y_m, theta_rad, reason, rescan): start a scan; rescan left out means
+    a re-scan where the floor has a published map."""
     scoped_by = 'version'
     permission_classes = EDIT
 
@@ -633,10 +640,20 @@ class VersionScansView(MapView):
         version = get_object_or_404(MapVersion, pk=pk)
         robots = [r for r in Robot.objects.select_related('current_map_version__floor')
                   if r.current_map_version_id is None or r.current_map_version.floor_id == version.floor_id]
+        from . import scans
         live = read_live([robot_key(r.manufacturer, r.serial) for r in robots])
+        current = scans.current_map(version.floor_id)
+        choices = []
+        for r in robots:
+            state = live[robot_key(r.manufacturer, r.serial)]
+            choices.append({**_robot_choice(r, version.floor_id, state),
+                            'why_not_rescan': _rescan_choice(version, r, state) if current else None})
         return Response({
-            'scans': MapScanSerializer(version.scans.select_related('robot', 'started_by', 'stopped_by'), many=True).data,
-            'robots': [_robot_choice(r, version.floor_id, live[robot_key(r.manufacturer, r.serial)]) for r in robots]})
+            'scans': MapScanSerializer(version.scans.select_related('robot', 'started_by', 'stopped_by', 'from_map'),
+                                       many=True).data,
+            'robots': choices,
+            'rescan': {'from_map': {'id': current.pk, 'number': current.number, 'map_id': current.vda_map_id}
+                       if current else None, 'why_not': scans.rescan_blocker(version) if current else None}})
 
     def post(self, request, pk):
         from apps.robot.models import Robot
@@ -652,7 +669,7 @@ class VersionScansView(MapView):
             return _scan_error('No such robot.')
         pose = (d['x_m'], d['y_m'], d['theta_rad']) if d['x_m'] is not None else None
         try:
-            scan = scans.start(request.user, version, robot, d['mode'], pose, d['reason'])
+            scan = scans.start(request.user, version, robot, d['mode'], pose, d['reason'], rescan=d['rescan'])
         except scans.ScanError as exc:
             return _scan_error(exc)
         return Response(MapScanSerializer(scan).data, status=status.HTTP_201_CREATED)
@@ -687,6 +704,27 @@ class ScanActionView(MapView):
                 scan = scans.resume(request.user, scan)
             else:
                 scan = scans.stop(request.user, scan, keep=self.action == 'finish', reason=reason)
+        except scans.ScanError as exc:
+            return _scan_error(exc)
+        return Response(MapScanSerializer(scan).data)
+
+
+class ScanDecideView(MapView):
+    """POST (ids, decision: accepted, rejected or pending, reason): decide on some of a finished re-scan's
+    differences; the draft's grid becomes the map it started from with the accepted ones."""
+    scoped_by = 'scan'
+    permission_classes = EDIT
+
+    def post(self, request, pk):
+        from . import scans
+        from .models import MapScan
+        from .serializers import ScanDecideSerializer
+        scan = get_object_or_404(MapScan, pk=pk)
+        data = ScanDecideSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        d = data.validated_data
+        try:
+            scan = scans.decide(request.user, scan, d['ids'], d['decision'], d['reason'])
         except scans.ScanError as exc:
             return _scan_error(exc)
         return Response(MapScanSerializer(scan).data)

@@ -33,6 +33,7 @@ urlpatterns = [
     path('scans/<int:pk>/resume/', views.ScanActionView.as_view(action='resume')),
     path('scans/<int:pk>/finish/', views.ScanActionView.as_view(action='finish')),
     path('scans/<int:pk>/discard/', views.ScanActionView.as_view(action='discard')),
+    path('scans/<int:pk>/decide/', views.ScanDecideView.as_view()),
     path('scans/<str:scan_id>/grid/', views.ScanGridView.as_view()),   # the robot's upload (ICD)
     path('changes/', views.ChangeListView.as_view()),
     path('changes/<int:pk>/', views.ChangeDetailView.as_view()),

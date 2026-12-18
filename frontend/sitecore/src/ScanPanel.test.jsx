@@ -84,4 +84,53 @@ describe('ScanPanel', () => {
     await waitFor(() => expect(onGrid).toHaveBeenCalled())
     vi.useRealTimers()
   })
+
+  it('re-scans a floor that has a map by default, with no pose to mark, and can scan from scratch instead', async () => {
+    const rescan = { from_map: { id: 5, number: 4, map_id: 'floor2-v4' }, why_not: null }
+    const robots = [{ ...ROBOTS[0], why_not_rescan: null }, { id: 3, name: 'Tug 3', why_not: null, why_not_rescan: 'not localised', battery: 70 }]
+    const fetch = serve((url, options) => (url === '/api/map/versions/3/scans/' && !options.method
+      ? { scans: [], robots, rescan } : { id: 9 }))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    expect(await screen.findByText('Re-scan from map version 4')).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Tug 3 (not localised)' }).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Mark where it stands' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start re-scan' }))
+    await waitFor(() => expect(fetch.mock.calls.some(c => c[1]?.method === 'POST')).toBe(true))
+    expect(JSON.parse(fetch.mock.calls.find(c => c[1]?.method === 'POST')[1].body)).toEqual({ robot: 1, mode: 'explore', reason: '', rescan: true })
+
+    fireEvent.click(screen.getByLabelText(/Scan from scratch/))
+    expect(screen.getByRole('option', { name: 'Tug 3 (70 %)' }).disabled).toBe(false)   // a first scan needs no map
+    expect(screen.getByRole('button', { name: 'Mark where it stands' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Start scan' }))
+    await waitFor(() => expect(fetch.mock.calls.filter(c => c[1]?.method === 'POST')).toHaveLength(2))
+    expect(JSON.parse(fetch.mock.calls.filter(c => c[1]?.method === 'POST')[1][1].body).rescan).toBe(false)
+  })
+
+  it('lists a finished re-scan\'s differences on the map, and accepts one into the draft', async () => {
+    const done = { id: 8, scan_id: 'def', robot_name: 'Tug 1', mode: 'explore', status: 'done', status_label: 'Done',
+      started_at: '2026-12-18T10:00:00Z', from_map: { id: 5, number: 4 } }
+    const diffs = [
+      { id: 1, kind: 'added', label: 'New wall or object', area_m2: 0.25, centre: [3.2, 5.0], box: [3, 4.8, 3.5, 5.3], edges: [['C', 'D']], nodes: [], decision: 'pending' },
+      { id: 2, kind: 'removed', label: 'Wall or object gone', area_m2: 0.06, centre: [5.0, 1.5], box: [5, 1.2, 5.1, 1.8], edges: [], nodes: [], decision: 'pending' },
+    ]
+    const detail = { ...done, from_map: { id: 5, number: 4, resolution_m: 0.1, origin: [0, 0, 0], width_cells: 100, height_cells: 60 },
+      differences: diffs, comparison: { compared_m2: 58.2, new_area_m2: 0, dropped: 0 }, differences_png: PNG_30_20 }
+    const onGrid = vi.fn()
+    const fetch = serve((url, options) => {
+      if (url === '/api/map/versions/3/scans/') return { scans: [done], robots: ROBOTS, rescan: { from_map: { id: 5, number: 4 }, why_not: null } }
+      if (url === '/api/map/scans/8/') return detail
+      if (url === '/api/map/scans/8/decide/') return { ...detail, differences: [{ ...diffs[0], decision: 'accepted' }, diffs[1]] }
+      return {}
+    })
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={onGrid} />)
+    expect(await screen.findByText(/2 changes found in the 58 m² it compared/)).toBeTruthy()
+    expect(screen.getByText(/near edge C–D/)).toBeTruthy()
+    expect(screen.getByTestId('differences')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept 1' }))
+    await waitFor(() => expect(onGrid).toHaveBeenCalled())
+    const [, options] = fetch.mock.calls.find(c => c[0] === '/api/map/scans/8/decide/')
+    expect(JSON.parse(options.body)).toEqual({ ids: [1], decision: 'accepted', reason: '' })
+    expect(await screen.findByText('accepted')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Accept 1' })).toBeNull()
+  })
 })

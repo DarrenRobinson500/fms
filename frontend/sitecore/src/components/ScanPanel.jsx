@@ -9,6 +9,9 @@ import * as api from '../api'
 // which way it faces (click where it is, then click the way it faces), so the scan comes out in the floor plan's frame.
 // During one, the live view: the map so far, the robot, its trail coloured by Wi-Fi signal, and its progress, with
 // Resume exploring, Finish and Throw away. The FMS never steers the robot: a person with it has the joystick.
+// A floor with a published map is re-scanned (ICD Draft 6): the robot starts from where it is on that map, so there is
+// no pose to mark, and afterwards its differences from the map are listed and drawn, each to accept or reject; the
+// draft's grid is the map with the accepted ones. A first scan, from scratch, can still be chosen there.
 //
 // preview(props): draws the draft's map (components/Preview) with overlay, svgProps and extent. onGrid(): the scan's
 // grid has gone into the draft.
@@ -66,8 +69,11 @@ function Trail({ trail, r }) {
   })
 }
 
-function StartForm({ version, robots, preview, onStarted }) {
-  const ready = robots.filter(r => !r.why_not)
+function StartForm({ version, robots, rescan, preview, onStarted }) {
+  const canRescan = !!rescan?.from_map && !rescan.why_not
+  const [kind, setKind] = useState(canRescan ? 'rescan' : 'first')
+  const blocked = (r) => r.why_not || (kind === 'rescan' ? r.why_not_rescan : null)
+  const ready = robots.filter(r => !blocked(r))
   const [robot, setRobot] = useState('')
   const [mode, setMode] = useState('explore')
   const [marking, setMarking] = useState(false)
@@ -75,7 +81,8 @@ function StartForm({ version, robots, preview, onStarted }) {
   const [cursor, setCursor] = useState(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => { if (!ready.some(r => String(r.id) === robot)) setRobot(ready[0] ? String(ready[0].id) : '') }, [robots]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!ready.some(r => String(r.id) === robot)) setRobot(ready[0] ? String(ready[0].id) : '') }, [robots, kind]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!canRescan) setKind('first') }, [canRescan])
 
   const svgProps = () => ({
     style: { cursor: 'crosshair' },
@@ -93,9 +100,10 @@ function StartForm({ version, robots, preview, onStarted }) {
   const heading = pose && (pose.theta ?? (cursor ? Math.atan2(cursor.y - pose.y, cursor.x - pose.x) : null))
   const start = async (e) => {
     e.preventDefault()
-    const marked = pose && pose.theta != null
+    const marked = kind === 'first' && pose && pose.theta != null
     const res = await api.startScan(version.id, {
       robot: Number(robot), mode, reason,
+      ...(rescan?.from_map ? { rescan: kind === 'rescan' } : {}),
       ...(marked ? { x_m: pose.x, y_m: pose.y, theta_rad: pose.theta } : {}),
     })
     if (!res.ok) return setError(res.error)
@@ -104,15 +112,30 @@ function StartForm({ version, robots, preview, onStarted }) {
   }
   return (
     <form onSubmit={start} className="space-y-2 text-sm text-muted">
+      {rescan?.from_map && (
+        <fieldset className="space-y-1">
+          <label className="flex items-start gap-1">
+            <input type="radio" name="scan-kind" className="mt-1" checked={kind === 'rescan'} disabled={!canRescan}
+              onChange={() => setKind('rescan')} />
+            <span><span className="text-primary">Re-scan from map version {rescan.from_map.number}</span>: the robot starts
+              from where it is on that map. You then see what has changed, and accept or reject each change.
+              {rescan.why_not && <span className="block text-xs">Not now: {rescan.why_not}.</span>}</span></label>
+          <label className="flex items-start gap-1">
+            <input type="radio" name="scan-kind" className="mt-1" checked={kind === 'first'} onChange={() => setKind('first')} />
+            <span><span className="text-primary">Scan from scratch</span>: a whole new map, for a floor that has been
+              rebuilt.</span></label>
+        </fieldset>
+      )}
       <p>A robot standing on this floor maps it. A person stays with it, with its joystick: the robot moves only while
-        the joystick is connected, and the FMS never steers it. Its map goes into {`Draft ${version.id}`}, which keeps
-        its route graph.</p>
+        the joystick is connected, and the FMS never steers it. {kind === 'rescan'
+        ? `What it finds changed is listed here afterwards; the changes you accept go into Draft ${version.id}.`
+        : `Its map goes into Draft ${version.id}, which keeps its route graph.`}</p>
       {robots.length ? (
         <label className="flex items-center gap-2"><span className="w-16 shrink-0">Robot</span>
           <select aria-label="Robot" className={`${inputCls} flex-1`} value={robot} onChange={e => setRobot(e.target.value)}>
             {robots.map(r => (
-              <option key={r.id} value={r.id} disabled={!!r.why_not}>
-                {r.name}{r.why_not ? ` (${r.why_not})` : r.battery != null ? ` (${Math.round(r.battery)} %)` : ''}
+              <option key={r.id} value={r.id} disabled={!!blocked(r)}>
+                {r.name}{blocked(r) ? ` (${blocked(r)})` : r.battery != null ? ` (${Math.round(r.battery)} %)` : ''}
               </option>
             ))}
           </select>
@@ -126,6 +149,7 @@ function StartForm({ version, robots, preview, onStarted }) {
           <input type="radio" name="scan-mode" checked={mode === 'drive'} onChange={() => setMode('drive')} />
           Driven with the joystick</label>
       </fieldset>
+      {kind === 'first' && (<>
       <div className="flex items-center gap-3">
         <button type="button" className={linkButtonCls} aria-pressed={marking}
           onClick={() => { setMarking(!marking); if (!marking) setPose(null) }}>
@@ -145,10 +169,12 @@ function StartForm({ version, robots, preview, onStarted }) {
         </>
       )}
       {!pose && !marking && <p className="text-xs">Not marked: the scan&apos;s frame starts wherever the robot stands.</p>}
+      </>)}
       <input aria-label="Reason" placeholder="Why (for example: first scan of the ward)" className={`${inputCls} w-full`}
         value={reason} onChange={e => setReason(e.target.value)} />
       <ErrorText error={error} />
-      <button type="submit" className={buttonCls} disabled={!robot || (pose && pose.theta == null)}>Start scan</button>
+      <button type="submit" className={buttonCls} disabled={!robot || (kind === 'first' && pose && pose.theta == null)}>
+        {kind === 'rescan' ? 'Start re-scan' : 'Start scan'}</button>
     </form>
   )
 }
@@ -214,6 +240,102 @@ function LiveScan({ scan, preview, onChanged }) {
   )
 }
 
+const DECISION = { pending: 'to decide', accepted: 'accepted', rejected: 'rejected' }
+
+function DifferencesMap({ scan }) {
+  const m = scan.from_map
+  if (!m || !scan.differences_png) return null
+  return (
+    <image data-testid="differences" href={`data:image/png;base64,${scan.differences_png}`} x={m.origin[0]}
+      y={-(m.origin[1] + m.height_cells * m.resolution_m)} width={m.width_cells * m.resolution_m}
+      height={m.height_cells * m.resolution_m} preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} />
+  )
+}
+
+function Differences({ scanId, preview, onGrid }) {
+  const [scan, setScan] = useState(null)
+  const [chosen, setChosen] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    api.getScan(scanId).then(res => { if (live) res.ok ? setScan(res.data) : setError(res.error) })
+    return () => { live = false }
+  }, [scanId])
+  if (!scan) return <ErrorText error={error} />
+  const decide = async (ids, decision) => {
+    const res = await api.decideScan(scan.id, ids, decision)
+    if (!res.ok) return setError(res.error)
+    setError('')
+    setScan({ ...scan, ...res.data })
+    onGrid()
+  }
+  const list = scan.differences || []
+  const pending = list.filter(d => d.decision === 'pending').map(d => d.id)
+  const c = scan.comparison || {}
+  const where = (d) => [d.edges.length ? `near edge${d.edges.length > 1 ? 's' : ''} ${d.edges.map(e => e.join('–')).join(', ')}` : '',
+    d.nodes.length ? `near ${d.nodes.join(', ')}` : ''].filter(Boolean).join('; ')
+  return (
+    <div className="space-y-2 text-sm" aria-label="Differences">
+      <p className="text-muted">
+        Re-scan by {scan.robot_name} from map version {scan.from_map?.number}: {list.length
+          ? `${list.length} change${list.length > 1 ? 's' : ''} found`
+          : 'no changes found'} in the {Math.round(c.compared_m2 ?? 0)} m² it compared.
+        {c.new_area_m2 > 0 && ` It also saw ${Math.round(c.new_area_m2)} m² the map has nothing for, which a re-scan does not add.`}
+        {c.dropped > 0 && ` ${c.dropped} smaller change(s) are not listed.`}
+      </p>
+      {list.length > 0 && preview({
+        extent: list.flatMap(d => [{ x: d.box[0], y: d.box[1] }, { x: d.box[2], y: d.box[3] }]),
+        overlay: (r) => (
+          <g data-testid="differences-overlay">
+            <DifferencesMap scan={scan} />
+            {list.map(d => (
+              <g key={d.id} onClick={() => setChosen(d.id)} style={{ cursor: 'pointer' }}>
+                <rect x={d.box[0] - r * 2} y={-(d.box[3] + r * 2)} width={d.box[2] - d.box[0] + r * 4}
+                  height={d.box[3] - d.box[1] + r * 4} fill="none" strokeWidth={chosen === d.id ? r * 1.5 : r * 0.6}
+                  stroke={d.kind === 'added' ? '#dc2626' : '#2563eb'} strokeDasharray={d.decision === 'rejected' ? `${r * 2}` : undefined} />
+                <text x={d.box[2] + r * 3} y={-(d.box[3] + r * 3)} fontSize={r * 12} fill="#0f172a">{d.id}</text>
+              </g>
+            ))}
+          </g>
+        ),
+      })}
+      {list.length > 0 && (
+        <>
+          <p className="text-xs text-muted"><span style={{ color: '#dc2626' }}>Red</span>: new wall or object.{' '}
+            <span style={{ color: '#2563eb' }}>Blue</span>: wall or object gone. Accepted changes go into the draft&apos;s map.</p>
+          <table className="w-full text-left">
+            <tbody>
+              {list.map(d => (
+                <tr key={d.id} className={chosen === d.id ? 'bg-surface-hover' : ''} onClick={() => setChosen(d.id)}>
+                  <td className="pr-2 align-top">{d.id}</td>
+                  <td className="pr-2 align-top">
+                    <span className="text-primary">{d.label}</span>, {d.area_m2 < 1 ? d.area_m2.toFixed(2) : Math.round(d.area_m2)} m²
+                    at ({d.centre[0].toFixed(1)}, {d.centre[1].toFixed(1)}){where(d) ? `, ${where(d)}` : ''}
+                  </td>
+                  <td className="pr-2 align-top text-muted">{DECISION[d.decision]}</td>
+                  <td className="align-top whitespace-nowrap">
+                    {d.decision !== 'accepted' && <button className={linkButtonCls} onClick={() => decide([d.id], 'accepted')}
+                      aria-label={`Accept ${d.id}`}>Accept</button>}{' '}
+                    {d.decision !== 'rejected' && <button className={linkButtonCls} onClick={() => decide([d.id], 'rejected')}
+                      aria-label={`Reject ${d.id}`}>Reject</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {pending.length > 1 && (
+            <div className="flex gap-3">
+              <button className={buttonCls} onClick={() => decide(pending, 'accepted')}>Accept the {pending.length} left</button>
+              <button className={linkButtonCls} onClick={() => decide(pending, 'rejected')}>Reject the {pending.length} left</button>
+            </div>
+          )}
+        </>
+      )}
+      <ErrorText error={error} />
+    </div>
+  )
+}
+
 export default function ScanPanel({ version, preview, onGrid }) {
   const [data, setData] = useState(null)
   const [scan, setScan] = useState(null)
@@ -221,7 +343,7 @@ export default function ScanPanel({ version, preview, onGrid }) {
   const load = useCallback(async () => {
     const res = await api.getScans(version.id)
     if (!res.ok) return setError(res.error)
-    setData({ scans: res.data?.scans || [], robots: res.data?.robots || [] })
+    setData({ scans: res.data?.scans || [], robots: res.data?.robots || [], rescan: res.data?.rescan || null })
   }, [version.id])
   const open = data?.scans.find(s => OPEN.includes(s.status))
   useEffect(() => { setData(null); setScan(null); load() }, [load])
@@ -249,7 +371,8 @@ export default function ScanPanel({ version, preview, onGrid }) {
       <ErrorText error={error} />
       {open
         ? (scan?.id === open.id ? <LiveScan scan={scan} preview={preview} onChanged={load} /> : <p className="text-sm text-muted">Loading the scan…</p>)
-        : <StartForm version={version} robots={data.robots} preview={preview} onStarted={load} />}
+        : <StartForm version={version} robots={data.robots} rescan={data.rescan} preview={preview} onStarted={load} />}
+      {!open && last?.from_map && last.status === 'done' && <Differences scanId={last.id} preview={preview} onGrid={onGrid} />}
       {!open && last && (
         <p className="text-xs text-muted">
           Last scan: {last.robot_name}, {new Date(last.started_at).toLocaleString()}: {last.status_label.toLowerCase()}
