@@ -1,4 +1,4 @@
-"""The route graph as YAML (apps.map.graph_yaml): the Maps page's editor. It reads back exactly what it
+"""The route graph as YAML (apps.map.graph_yaml): the Sites page's YAML editor. It reads back exactly what it
 exports, puts each problem on its line, imports only a draft (audited), and is written as a simulator floor
 writes its graph, so a layout can be copied between them."""
 from django.test import TestCase

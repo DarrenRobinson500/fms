@@ -219,7 +219,7 @@ class FloorPlan(models.Model):
     (The occupancy grid is the robots' own map: text and furniture drawn on a plan would be walls in it.)
 
     The alignment says where the picture is in the site frame: how big a pixel is, where its top-left corner is,
-    and how far it is turned (anticlockwise). It is empty until someone gives the picture's size, on the Sites or Maps page.
+    and how far it is turned (anticlockwise). It is empty until someone gives the picture's size, on the Sites page.
     The picture is in the row, as documents' pictures are, so it goes wherever the database goes."""
     floor = models.OneToOneField(Floor, on_delete=models.CASCADE, related_name='plan')
     data = models.BinaryField()

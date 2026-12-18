@@ -54,11 +54,9 @@ def find_floor(scenario):
         raise SetupRefused('The floor\'s map does not start at (0, 0), so a copy of its layout is not in its place.')
     real = FloorSpec.model_validate(yaml.safe_load(floor_from_map(version)))
     if _layout(real) != _layout(scenario.floor):
-        raise SetupRefused(f'The scenario\'s floor is not {floor} as published ({version.vda_map_id}): copy its '
-                           'layout again (Maps page, Simulate this floor).')
-    for m in scenario.robot_models:
-        if Robot.objects.filter(model__name=m.name).exclude(manufacturer=MANUFACTURER).exists():
-            raise SetupRefused(f'Robot model {m.name} is used by real robots: name a model of its own.')
+        raise SetupRefused(f'The scenario\'s floor is not {floor} as published ({version.vda_map_id}): name it '
+                           f'(floor: {floor.site.name} / {floor.name}) and publish the scenario, so it runs on the '
+                           'published map.')
     return floor, version
 
 

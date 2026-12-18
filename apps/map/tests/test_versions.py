@@ -377,8 +377,6 @@ class EveryMapChangeIsAuditedTest(TempMediaMixin, ApiMixin, APITestCase):
             ('post', f'/api/map/versions/{vid}/nodes/', {'key': 'E', 'x_m': 3, 'y_m': 5}, 'map.mapnode'),
             ('post', f'/api/map/versions/{vid}/zones/',
              {'name': 'Z', 'kind': 'no_stop', 'polygon': square(2, 2, 3, 3)}, 'map.mapzone'),
-            ('post', '/api/robot/models/', {'name': 'Tug', 'footprint_length_m': 1, 'footprint_width_m': 0.6,
-                                            'max_speed_mps': 1, 'min_run_width_m': 0.9}, 'robot.robotmodel'),
         ]
         for method, url, body, object_type in steps:
             with self.subTest(url):

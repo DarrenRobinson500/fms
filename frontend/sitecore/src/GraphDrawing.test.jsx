@@ -56,13 +56,18 @@ function serve({ text = 'nodes:\n  {}\nedges: []\nstations: []\n', versions = [D
   return sent
 }
 
+// The Sites page with the floor First selected, Edit on and its YAML shown.
 const open = async () => {
-  window.history.replaceState({}, '', '/site/maps?site=2&floor=11&version=3')
+  localStorage.setItem('fms.sites.place', JSON.stringify({ open: { 'site-2': true }, selected: { kind: 'floor', id: 11 } }))
+  window.history.replaceState({}, '', '/site/sites')
   render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
   await screen.findByRole('group', { name: 'What a click does' })
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }))
+  await screen.findByTestId('yaml')
   await screen.findByText('Ward 3')
 }
-const map = () => screen.getByRole('img', { name: 'Map Draft 3' })
+const map = () => screen.getByRole('img', { name: 'Map of First' })
 // Screen places are 10 to the metre, y down from 0.
 const at = (x, y) => ({ clientX: x * 10, clientY: -y * 10, button: 0 })
 const press = (x, y) => fireEvent.pointerDown(map(), at(x, y))
@@ -100,11 +105,12 @@ describe('drawing the route graph', () => {
     expect(drawn()).toEqual([['N1 2,2', 'N2 8,2', 'N3 8,6 Ward 3', 'N4 5,2', 'N5 5,8'], ['N1-N4 1.2', 'N4-N2 1.2', 'N2-N3 1.2', 'N4-N5 2']])
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(drawn()[0]).toHaveLength(4)
+    const text = yaml()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect((await screen.findAllByText('Saved')).length).toBeGreaterThan(0)
-    expect(sent).toEqual([{ method: 'PUT', url: '/api/map/versions/3/graph/yaml/', data: { yaml: yaml(), reason: '' } }])
-    expect(screen.getByRole('button', { name: 'Draw' }).getAttribute('aria-pressed')).toBe('true')   // still drawing
-    expect(drawn()[0]).toHaveLength(4)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/map/versions/3/graph/yaml/', data: { yaml: text, reason: '' } }])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' }).getAttribute('aria-pressed')).toBe('false'))   // a save turns it off
+    expect(readGraph(text).nodes).toHaveLength(4)
   })
 
   it('drags a node, and changes and deletes what is selected', async () => {
@@ -283,8 +289,6 @@ describe('drawing the route graph', () => {
     fireEvent.click(screen.getByRole('button', { name: 'v2 · Draft' }))   // Edit was on when it was left
     await screen.findByText(/The live map, v1, stays in use/)
     expect(screen.getByRole('button', { name: 'Edit' }).getAttribute('aria-pressed')).toBe('false')
-    fireEvent.click(await screen.findByRole('button', { name: 'Open on the Maps page' }))
-    await waitFor(() => expect(window.location.pathname).toBe('/site/maps'))
     expect(sent).toHaveLength(1)
   })
 })

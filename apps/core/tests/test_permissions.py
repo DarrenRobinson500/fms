@@ -20,9 +20,8 @@ ACTIONS = {
     'read_functions':  ('get', '/api/core/functions/', None),
     'change_authority': ('patch', '/api/core/functions/{requester}/', {'app_access': ['operator', 'site']}),
     'read_audit':      ('get', '/api/core/audit/', None),
-    'create_robot_model': ('post', '/api/robot/models/', {'name': 'Tug {n}', 'footprint_length_m': 1,
-                                                          'footprint_width_m': 0.6, 'max_speed_mps': 1,
-                                                          'min_run_width_m': 0.9}),
+    # A new robot model is a draft document; the RobotModel row follows when it is published (CONVENTIONS 159).
+    'create_robot_model': ('post', '/api/sim/robot-models/', {'name': 'model_{n}'}),
     'read_maps':       ('get', '/api/map/versions/', None),
     'edit_map_draft':  ('post', '/api/map/versions/{draft}/nodes/', {'key': 'N{n}', 'x_m': 1, 'y_m': 1}),
     # Allowed, then refused for want of a reason (400): shows the permission without moving the map.

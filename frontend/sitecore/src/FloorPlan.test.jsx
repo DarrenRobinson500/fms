@@ -42,12 +42,18 @@ function serve({ plan = null, versions = [DRAFT], me = ME } = {}) {
 }
 const file = (name) => ({ target: { files: [new File(['x'], name)] } })
 const set = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+// The Sites page with the floor Ground selected, as the browser would have kept it.
+const openGround = () => {
+  localStorage.setItem('fms.sites.place', JSON.stringify({ open: { 'site-1': true }, selected: { kind: 'floor', id: 10 } }))
+  window.history.replaceState({}, '', '/site/sites')
+  return render(<App />)
+}
+const openImageBox = async () => fireEvent.click(await screen.findByRole('button', { name: 'Floor image' }))
 
 describe('floor plans', () => {
   beforeEach(() => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
-    window.history.replaceState({}, '', '/site/maps')
     URL.createObjectURL = () => 'blob:picture'
     URL.revokeObjectURL = () => {}
   })
@@ -60,7 +66,8 @@ describe('floor plans', () => {
 
   it('takes a picture, works out its height from the width typed, and shows it behind the map', async () => {
     const sent = serve()
-    render(<App />)
+    openGround()
+    await openImageBox()
     fireEvent.change(await screen.findByLabelText('Floor plan picture'), file('floor plan.png'))
     await screen.findByLabelText('Width (m)')
     const save = screen.getByRole('button', { name: 'Save' })
@@ -74,7 +81,7 @@ describe('floor plans', () => {
     set('Width (m)', '10')
     expect(await screen.findByTestId('loose-Ward 3')).toBeTruthy()   // drawn with the stations before it is saved
     fireEvent.click(save)
-    expect(await screen.findByRole('img', { name: 'Map Draft 3' })).toBeTruthy()
+    expect(await screen.findByRole('img', { name: 'Map of Ground' })).toBeTruthy()
     expect((await screen.findByTestId('floor-plan')).getAttribute('href')).toBe('blob:picture')
     expect(screen.queryByTestId('loose-Pharmacy')).toBeNull()   // on the route graph already
     expect(sent.find(s => s.method === 'PATCH').body).toEqual({ m_per_px: 0.01, x_m: 0, y_m: 5, theta_rad: 0 })
@@ -82,8 +89,8 @@ describe('floor plans', () => {
 
   it('straightens a plan that was saved at an angle, and moves its corner', async () => {
     const sent = serve({ plan: { ...ALIGNED, theta_rad: 0.3 } })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Change its size' }))
+    openGround()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the image\'s size' }))
     expect(screen.getByLabelText('Width (m)').value).toBe('10')
     set('Corner x (m)', '-2')
     set('Corner y (m)', '1')
@@ -93,14 +100,15 @@ describe('floor plans', () => {
 
   it('removes the plan only when asked twice', async () => {
     const sent = serve({ plan: ALIGNED })
-    render(<App />)
+    openGround()
     await screen.findByTestId('floor-plan')
+    await openImageBox()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(sent).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Remove the plan' }))
     await waitFor(() => expect(screen.queryByTestId('floor-plan')).toBeNull())
     expect(sent[0].method).toBe('DELETE')
-    expect(screen.getByRole('img', { name: 'Map Draft 3' })).toBeTruthy()   // the map is still there
+    expect(screen.getByRole('img', { name: 'Map of Ground' })).toBeTruthy()   // the map is still there
   })
 
   it('shows the plan on the Sites page under the floor selected, and not to change without site.maps', async () => {
@@ -111,11 +119,9 @@ describe('floor plans', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Ground/ }))
     expect(await screen.findByTestId('floor-plan')).toBeTruthy()
     expect(await screen.findByTestId('loose-Ward 3')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Floor image' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Change the image\'s size' })).toBeNull()
     unmount()
-    window.history.replaceState({}, '', '/site/maps')
-    render(<App />)
-    expect(await screen.findByText(/is shown behind the map/)).toBeTruthy()
-    expect(screen.queryByLabelText('Floor plan picture')).toBeNull()
   })
 
   it('adds a floor image on the Sites page to a floor with no map, and gives it its size there', async () => {
@@ -144,15 +150,17 @@ describe('floor plans', () => {
     expect(screen.queryByRole('button', { name: 'Add floor image' })).toBeNull()
   })
 
-  it('starts a draft without a scan, and puts the scan in that draft later', async () => {
-    let sent = serve({ versions: [] })
-    const { unmount } = render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'No scan yet: start a draft without one' }))
-    await waitFor(() => expect(sent[0]).toEqual({ method: 'POST', url: '/api/map/versions/', body: { floor: '10', without_scan: true, reason: '' } }))
+  it('starts a draft without a scan, and reloads the map into that draft later', async () => {
+    let sent = serve({ versions: [], plan: ALIGNED })
+    const { unmount } = openGround()
+    fireEvent.click(await screen.findByRole('button', { name: '+ Draft' }))
+    await waitFor(() => expect(sent[0]).toEqual({ method: 'POST', url: '/api/map/versions/', body: { floor: 10, without_scan: true, reason: '' } }))
     unmount()
     vi.mocked(globalThis.fetch).mockRestore()
     sent = serve()
-    render(<App />)
+    openGround()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload map' }))
     expect((await screen.findByLabelText(/Put it in Draft 3/)).checked).toBe(true)
     fireEvent.change(screen.getByLabelText('YAML file'), file('f.yaml'))
     fireEvent.change(screen.getByLabelText('Image'), file('f.pgm'))

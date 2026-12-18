@@ -1,6 +1,7 @@
 """Makes the FMS's records for a scenario, so its virtual robots are robots the FMS knows: a site, a floor
-with its stations, a published map version (an occupancy grid drawn from the scenario's walls, and its
-route graph), the robot models, and the robots (manufacturer fleetsim, marked virtual).
+with its stations, a published map version (a copy of the map of the Sites page floor it names, CONVENTIONS 160;
+or, for a world written before then, an occupancy grid drawn from its walls; and its route graph), and the
+robots (manufacturer fleetsim, marked virtual), of robot models read from the list (159).
 
 It goes through the same services people use, so every change is checked and audited (with no user: the
 simulator is the system acting). Running it again changes nothing that is already right: the map is
@@ -105,17 +106,14 @@ def _site_is_ours(site):
 
 
 def ownership_problems(scenario):
-    """What the scenario names that belongs to the real fleet: [(message, path into the YAML)]. Changes nothing."""
+    """What the scenario names that belongs to the real fleet: [(message, path into the YAML)]. Changes nothing.
+    Robot models are shared by real robots and scenarios (CONVENTIONS 159): a run reads them, so only the site
+    must be the simulator's own."""
     problems = []
     site = Site.objects.filter(name=scenario.site).first()
     if site is not None and not _site_is_ours(site):
         problems.append((f'{scenario.site} is a real site, not one the simulator made: a scenario must name a site '
                          f'of its own.', ('site',)))
-    for m in scenario.robot_models:
-        if Robot.objects.filter(model__name=m.name).exclude(manufacturer=MANUFACTURER).exists():
-            first = next((i for i, r in enumerate(scenario.robots) if r.model == m.name), 0)
-            problems.append((f'Robot model {m.name} is used by real robots: a scenario must name a model of its own.',
-                             ('robots', first, 'model')))
     return problems
 
 
@@ -148,8 +146,17 @@ def _map(scenario, floor):
     current = MapCurrent.objects.filter(floor=floor).select_related('version').first()
     if current and current.version.reason == key:
         return current.version
-    yaml_text, pgm = render_grid(scenario.floor)
-    version = map_services.create_from_grid(None, floor, yaml_text, pgm, reason=key)
+    source_id = scenario.floor.map_version
+    if source_id:   # a floor of the Sites page: its map copied, cell for cell (CONVENTIONS 160)
+        from apps.map.models import MapVersion
+        source = MapVersion.objects.filter(pk=source_id).first()
+        if source is None or not source.width_cells:
+            raise SetupRefused(f'The map version {source_id} its floor was read from has gone: run the scenario '
+                               f'again from the Scenarios page, on the floor as it is now.')
+        version = map_services.create_from_copy(None, floor, source, reason=key)
+    else:           # a world written before floors were the Sites page's: drawn from its walls
+        yaml_text, pgm = render_grid(scenario.floor)
+        version = map_services.create_from_grid(None, floor, yaml_text, pgm, reason=key)
     route_graph.replace(version, _graph_document(scenario.floor, max(m.max_speed_mps for m in scenario.robot_models)))
     return map_services.publish(None, version, acknowledge_warnings=True, reason=key)
 
@@ -170,23 +177,46 @@ def prepare(scenario):
     version = _map(scenario, floor)
     robots = make_robots(scenario, version)
     _clear_left_behind(floor, robots)
+    _end_left_open(floor)
     return version, robots
 
 
+def _model_row(spec, library_keys):
+    """The RobotModel a scenario's robot model is: the one with its name, never changed by a run (CONVENTIONS 159).
+    One not in the list yet (a library file not read in, or a model written into an older world) is added, from
+    the spec, under its library key or a key made from its name."""
+    from .robot_models import key_of, row_values
+    row = RobotModel.objects.filter(name=spec.name).first()
+    if row is not None:
+        return row
+    base = library_keys.get(spec.name) or key_of(spec.name)
+    key, n = base, 1
+    while RobotModel.objects.filter(key=key).exists():
+        n += 1
+        key = f'{base}_{n}'
+    row = RobotModel.objects.create(key=key, **row_values(spec))
+    audit.record(None, 'create', row, None, audit.snapshot(row), reason='simulator setup: a robot model not in the list')
+    return row
+
+
+def _library_keys():
+    """{robot model name: key} of the library's robot model files."""
+    from .models import SimScenario
+    from .scenario import available, diagnose_part
+    keys = {}
+    for key, text, _ in available(SimScenario.Kind.ROBOT_MODEL):
+        spec, _found = diagnose_part(SimScenario.Kind.ROBOT_MODEL, text)
+        if spec is not None:
+            keys.setdefault(spec.name, key)
+    return keys
+
+
 def make_robots(scenario, version):
-    """The scenario's robot models and robots, made or updated, on this map version: {serial: Robot}."""
-    models = {}
-    for m in scenario.robot_models:
-        models[m.name] = _get_or_create(RobotModel, {'name': m.name}, {
-            'footprint_length_m': m.footprint_length_m, 'footprint_width_m': m.footprint_width_m,
-            'max_speed_mps': m.max_speed_mps, 'payload_kg': m.payload_kg, 'min_run_width_m': m.min_run_width_m,
-            'compartments': m.compartments, 'compartments_lock': m.compartments_lock,
-            'docking_precision_m': m.docking_precision_m, 'capabilities': list(m.capabilities),
-            'sensor_range_m': m.sensor_range_m,
-            # The FMS predicts energy from what the model says it draws (FMS-NRG-01).
-            'battery_capacity_wh': m.battery.capacity_wh, 'power_idle_w': m.battery.idle_w,
-            'power_drive_w': m.battery.drive_w, 'power_lamp_w': m.battery.lamp_w,
-            'charge_power_w': m.battery.charge_w, **m.charge_thresholds()})
+    """The scenario's robots, made or updated, on this map version: {serial: Robot}. Their models are read from
+    the one list of robot models, never written (CONVENTIONS 159)."""
+    library_keys = _library_keys() if any(not RobotModel.objects.filter(name=m.name).exists()
+                                          for m in scenario.robot_models) else {}
+    models = {m.name: _model_row(m, library_keys) for m in scenario.robot_models}
     robots = {}
     for r in scenario.robot_list():
         robots[r.serial] = _get_or_create(Robot, {'manufacturer': MANUFACTURER, 'serial': r.serial}, {
@@ -207,3 +237,30 @@ def _clear_left_behind(floor, robots):
         robot.current_map_version = None
         robot.save(update_fields=['current_map_version', 'updated_at'])
         audit.record_update(None, robot, before, audit.snapshot(robot), reason='simulator setup: not in this run')
+
+
+def _end_left_open(floor):
+    """Missions one of the simulator's robots still had on this floor when an earlier run ended are cancelled: that
+    run's robots are gone, so their orders can never finish (mission 2583 sat in transit for 12 days). Queued
+    missions, a person's or an earlier run's, are left as they are: a run's end cancels its own
+    (runner.cancel_leftovers). fleetcore is also asked to release the simulator's robots here (TRAFFIC_RELEASE,
+    as an operator's Release does: fleetcore stays the only writer of reservations, rule 5)."""
+    from apps.mission.intake import transition
+    from apps.mission.models import WITH_ROBOT, Mission, Status, Task
+    from apps.robot.live import TRAFFIC_RELEASE, robot_key, sync_client
+    from apps.core import clock
+    at = clock.utcnow()
+    for mission in Mission.objects.select_for_update().filter(floor=floor, status__in=WITH_ROBOT,
+                                                              robot__manufacturer=MANUFACTURER):
+        before = audit.snapshot(mission)
+        transition(mission, Status.CANCELLED, at=at, reason='simulator setup: left open by an earlier run')
+        mission.ended_at = at
+        mission.save()
+        mission.tasks.filter(status__in=[Task.State.PENDING, Task.State.RUNNING]).update(
+            status=Task.State.SKIPPED, ended_at=at)
+        audit.record_update(None, mission, before, audit.snapshot(mission),
+                            reason='simulator setup: left open by an earlier run')
+    keys = [robot_key(r.manufacturer, r.serial) for r in Robot.objects.filter(
+        manufacturer=MANUFACTURER, current_map_version__floor=floor)]
+    if keys:
+        transaction.on_commit(lambda: sync_client().sadd(TRAFFIC_RELEASE, *keys))

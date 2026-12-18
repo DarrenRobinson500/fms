@@ -84,9 +84,6 @@ class GuestsTest(TestCase):
         refused('has not said where it is')
         with override_settings(FLEET_CLOCK='wall'):
             refused('never on a site')
-        self.real.model = RobotModel.objects.get(name=self.scenario.robot_models[0].name)
-        self.real.save()
-        refused('used by real robots')
 
     def test_the_simulators_own_site_is_not_joined(self):
         Site.objects.update(is_simulated=True)

@@ -1,5 +1,6 @@
-"""Simulator API (rooted at /api/sim/): scenarios, the floors and robot models they are made of, and runs of
-scenarios (FMS-DEV-05). Scenarios are at scenarios/, floors at floors/ and robot models at robot-models/,
+"""Simulator API (rooted at /api/sim/): scenarios, the robot models they name, and runs of scenarios (FMS-DEV-05).
+A scenario's floor is a floor of the Sites page (CONVENTIONS 160). Scenarios are at scenarios/ and robot models at
+robot-models/,
 each with the same calls: list and create, one, its draft (save, discard), publish, a version, download, and
 check. Versions: apps.sim.models. A run may be of the draft or of any version.
 
@@ -37,10 +38,20 @@ from .sync import sync
 
 PERMS = [IsAuthenticated, HasCapability('site', 'simulations')]
 
+
+class KindPermissions:
+    """Scenarios change with site.simulations; robot models, shared by real robots and scenarios
+    (CONVENTIONS 159), with site.robot_models."""
+
+    def get_permissions(self):
+        kind = self.kwargs.get('kind', SimScenario.Kind.SCENARIO)
+        resource = 'robot_models' if kind == SimScenario.Kind.ROBOT_MODEL else 'simulations'
+        return [IsAuthenticated(), HasCapability('site', resource)()]
+
 logger = logging.getLogger('fleet.sim')
 
 
-class ScenarioListView(APIView):
+class ScenarioListView(KindPermissions, APIView):
     permission_classes = PERMS
 
     def get(self, request, kind=SimScenario.Kind.SCENARIO):
@@ -50,7 +61,8 @@ class ScenarioListView(APIView):
         return Response({'scenarios': SimScenarioSerializer(records, many=True).data, 'problems': problems})
 
     def post(self, request, kind=SimScenario.Kind.SCENARIO):
-        """A new one made on the site: {name, copy_from?: name, version?: number}."""
+        """A new one made on the site: {name, copy_from?: name, version?: number, yaml?: the draft to start from,
+        floor?: a new scenario's floor, Site / Floor}."""
         source = None
         if request.data.get('copy_from'):
             source = scenario_services.find(kind, request.data['copy_from'])
@@ -58,8 +70,11 @@ class ScenarioListView(APIView):
                 return Response({'detail': f'There is no {scenario_services.LABELS[kind]} {request.data["copy_from"]}.'},
                                 status=status.HTTP_400_BAD_REQUEST)
         try:
+            text = request.data.get('yaml')
             scenario = scenario_services.create(request.user, (request.data.get('name') or '').strip(), source,
-                                                request.data.get('version'), kind)
+                                                request.data.get('version'), kind,
+                                                text=None if text is None else str(text),
+                                                floor=(request.data.get('floor') or '').strip() or None)
         except (scenario_services.ScenarioRefused, ScenarioVersion.DoesNotExist) as exc:
             return Response({'detail': str(exc) if str(exc) else 'There is no such version.'},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -70,7 +85,7 @@ def _scenario(name, kind=SimScenario.Kind.SCENARIO):
     return SimScenario.objects.filter(kind=kind, name=name).prefetch_related('versions').first()
 
 
-class ScenarioDetailView(APIView):
+class ScenarioDetailView(KindPermissions, APIView):
     permission_classes = PERMS
 
     def get(self, request, name, kind=SimScenario.Kind.SCENARIO):
@@ -80,7 +95,7 @@ class ScenarioDetailView(APIView):
         return Response(SimScenarioDetailSerializer(scenario).data)
 
 
-class ScenarioDraftView(APIView):
+class ScenarioDraftView(KindPermissions, APIView):
     """PUT {yaml, base?}: keeps the draft as typed (the page saves it each pause in typing), starting one if there
     is none. base: the draft_sha256 the page last had; 409 if someone else has saved since. DELETE {reason?}:
     discards the draft."""
@@ -110,7 +125,7 @@ class ScenarioDraftView(APIView):
         return Response(SimScenarioDetailSerializer(_scenario(name, kind)).data)
 
 
-class ScenarioPublishView(APIView):
+class ScenarioPublishView(KindPermissions, APIView):
     """POST {yaml?, reason?}: publishes the draft (with yaml saved into it first, if given), if it has no problems
     (400 with them otherwise)."""
     permission_classes = PERMS
@@ -129,7 +144,7 @@ class ScenarioPublishView(APIView):
                          'scenario': SimScenarioDetailSerializer(_scenario(name, kind)).data})
 
 
-class ScenarioVersionView(APIView):
+class ScenarioVersionView(KindPermissions, APIView):
     permission_classes = PERMS
 
     def get(self, request, name, number, kind=SimScenario.Kind.SCENARIO):
@@ -139,7 +154,7 @@ class ScenarioVersionView(APIView):
         return Response({**ScenarioVersionSerializer(version).data, 'yaml': version.yaml})
 
 
-class ScenarioDownloadView(APIView):
+class ScenarioDownloadView(KindPermissions, APIView):
     """The scenario as a file, to add to the library (scenarios/) through the repository. ?version=n for that
     version; otherwise the draft, or what is published."""
     permission_classes = PERMS
@@ -157,6 +172,42 @@ class ScenarioDownloadView(APIView):
             text = version.yaml
         response = HttpResponse(text, content_type='application/x-yaml; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{scenario.name}.yaml"'
+        return response
+
+
+class RobotModelChargeView(APIView):
+    """POST {charge: {opportunistic_pct, must_pct, critical_pct, reserve_pct}, reason?}: the quick change of a robot
+    model's charge levels, published as a version of its own (apps.sim.robot_models.set_charge_levels)."""
+    permission_classes = [IsAuthenticated, HasCapability('site', 'robot_models')]
+
+    def post(self, request, name):
+        from .robot_models import set_charge_levels
+        record = _scenario(name, SimScenario.Kind.ROBOT_MODEL)
+        if record is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        try:
+            version = set_charge_levels(request.user, record, request.data.get('charge') or {},
+                                        str(request.data.get('reason', '')))
+        except scenario_services.ScenarioRefused as exc:
+            return Response({'detail': str(exc), 'errors': exc.problems}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'version': ScenarioVersionSerializer(version).data,
+                         'scenario': SimScenarioDetailSerializer(_scenario(name, SimScenario.Kind.ROBOT_MODEL)).data})
+
+
+class RobotModelsDownloadView(APIView):
+    """Every robot model's latest published version as one YAML file, keyed by model: to read or keep. Each is
+    still changed in its own document."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.http import HttpResponse
+        sync()
+        parts = ['# Every robot model of this FMS, as published: each is changed in its own document.\n']
+        for record in SimScenario.objects.filter(kind=SimScenario.Kind.ROBOT_MODEL).exclude(yaml='').order_by('name'):
+            body = ''.join(f'  {line}\n' if line.strip() else '\n' for line in record.yaml.splitlines())
+            parts.append(f'{record.name}:\n{body}')
+        response = HttpResponse('\n'.join(parts), content_type='application/x-yaml; charset=utf-8')
+        response['Content-Disposition'] = 'attachment; filename="robot_models.yaml"'
         return response
 
 

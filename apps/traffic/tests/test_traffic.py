@@ -232,6 +232,30 @@ class MirrorTest(TestCase):
         self.assertFalse(h.traffic.busy(key('T2')), h.traffic.snapshot(h.now)['robots'][key('T2')])
 
 
+    def test_a_plan_off_the_current_map_is_dropped_not_halting_fleetcore(self):
+        # A run left T1 on a route over an edge (A to B) the map published since no longer has, and restore brings
+        # it back. Timing it (snapshot) raised a KeyError and halted fleetcore: it is dropped, with what it held,
+        # and T1 can be sent again. T2's plan, on the map, is kept.
+        h = world(AISLE, {'T1': 'L', 'T2': 'R'})
+        go(h, 'T2', ['R', 'B'])
+        h.run(1)
+        snap = h.traffic.snapshot(h.now)
+        snap['robots'][key('T1')]['plan'] = Plan('old-1', ['L', 'A', 'B'], created=h.now, released=2, sent_upto=2,
+                                                 sent_at=h.now).to_dict()
+        floor = h.traffic.robots[key('T1')].floor
+        snap['robots'][key('T1')]['held'] += [f'{floor}|e:A>B', f'{floor}|n:B']
+        h.traffic = h.dispatcher.traffic = Traffic()
+        h.traffic.restore(snap)
+        h.run(1)
+        after = h.traffic.snapshot(h.now)['robots']
+        self.assertIsNone(after[key('T1')]['plan'])
+        self.assertFalse([r for r in after[key('T1')]['held'] if 'A>B' in r or r.endswith('|n:B')])
+        self.assertIsNotNone(h.traffic.plans.get(key('T2')))
+        go(h, 'T1', ['L', 'M', 'X'])
+        self.assertTrue(h.run(120, until=lambda h: arrived(h, ('T1', 'X'), ('T2', 'B'))))
+        self.assertEqual(collisions(h), 0)
+
+
 class LostUpdateTest(TestCase):
 
     def test_a_lost_order_update_is_sent_again_unchanged_until_the_robot_shows_it(self):

@@ -24,6 +24,10 @@ export default function AppShell({ app, user, nav, children }) {
     window.location.assign(AUTH_BASE + '?logout=true')
   }
   const others = appsFor(user).filter(a => a.key !== app)
+  // Framed in another FMS page (Site setup's Simulation, Run): the page alone, as that page has the header.
+  if (typeof window !== 'undefined' && window.self !== window.top) {
+    return <div className="min-h-screen bg-background"><main className="p-2">{children}</main></div>
+  }
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <header className="bg-surface border-b border-border px-6 py-3 flex items-center justify-between gap-6">

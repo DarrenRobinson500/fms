@@ -3,13 +3,14 @@ import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/A
 import { mapPoint } from '../../../shared/mapPoint'
 import * as api from '../api'
 
-// Scanning a floor with a robot (apps.map.scans, ICD Draft 4: Scanning a floor), on a draft's panel of the Maps page.
+// Scanning a floor with a robot (apps.map.scans, ICD Draft 4: Scanning a floor), under a draft's map on the Sites page
+// (Scan, with Edit on).
 // Before a scan: choose a robot standing on the floor and the mode, and optionally mark on the map where it stands and
 // which way it faces (click where it is, then click the way it faces), so the scan comes out in the floor plan's frame.
 // During one, the live view: the map so far, the robot, its trail coloured by Wi-Fi signal, and its progress, with
 // Resume exploring, Finish and Throw away. The FMS never steers the robot: a person with it has the joystick.
 //
-// preview(props): draws the draft's map (MapsPage Preview) with overlay, svgProps and extent. onGrid(): the scan's
+// preview(props): draws the draft's map (components/Preview) with overlay, svgProps and extent. onGrid(): the scan's
 // grid has gone into the draft.
 
 const POLL_MS = 2000

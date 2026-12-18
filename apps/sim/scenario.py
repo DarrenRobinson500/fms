@@ -1,6 +1,7 @@
-"""Scenarios (FMS-DEV-05): YAML files in scenarios/, each a simulated world made of parts defined in their own
-files and named here: a floor (scenarios/floors/<key>.yaml: walls, route graph and stations) and robot models
-(scenarios/robot_models/<key>.yaml: how they move and use energy). The scenario itself says where the robots
+"""Scenarios (FMS-DEV-05): YAML files in scenarios/, each a simulated world made of parts defined elsewhere and
+named here: a floor of the Sites page (`floor: Site / Floor`, CONVENTIONS 160; a library floor,
+scenarios/floors/<key>.yaml, by its key) and robot models (the Robot models page, by key: how they move and use
+energy, CONVENTIONS 159). The scenario itself says where the robots
 start and what happens when: orders, instant actions, faults, obstacles and the workload.
 
     name: smoke
@@ -9,7 +10,7 @@ start and what happens when: orders, instant actions, faults, obstacles and the 
     duration_min: 2          # simulated minutes
     speed: 10                # default speed for live runs (times real time)
     site: Sim smoke
-    floor: small_loop        # scenarios/floors/small_loop.yaml
+    floor: small_loop        # or Site / Floor: here the library floor small_loop
     robots:                  # each names its model: scenarios/robot_models/tug.yaml
       - {serial: SIM01, model: tug, node: A, battery_pct: 90}
       - {count: 5, serial: 'SIM{:02d}', first: 2, model: tug, nodes: [B, C, D, A, B]}
@@ -116,6 +117,9 @@ class RobotModelSpec(Strict):
     payload_kg: NonNegative = 0
     compartments: int = Field(1, ge=1, le=12)
     compartments_lock: bool = False
+    max_gap_m: NonNegative = 0
+    max_step_m: NonNegative = 0
+    max_slope_deg: NonNegative = 0
     docking_precision_m: NonNegative = 0.01
     capabilities: list[str] = ['transport']
     accel_mps2: Positive = 0.5
@@ -169,6 +173,8 @@ class FloorSpec(Strict):
     stations: list[StationSpec] = []
     zones: list[ZoneSpec] = []
     passing: list[str] = []           # nodes that are passing places, where traffic sends a robot to let others by
+    # The Sites page map version this floor was read from (apps.sim.floors): a run copies its grid, not walls.
+    map_version: int | None = None
 
     def problems(self):
         """Cross-references a schema cannot check: [(message, path within the floor)]."""
@@ -449,9 +455,14 @@ class _ScenarioCommon(Strict):
         return self.duration_min * 60
 
 
+FloorRef = Annotated[str, Field(pattern=r'^([a-z0-9_]+|.+ / .+)$', description=(
+    'The floor it runs on, as the Sites page names it: Site / Floor (e.g. Hospital / Ground). A library '
+    'floor may be named by its key (small_loop).'))]
+
+
 class ScenarioFile(_ScenarioCommon):
-    """What a scenario's text says: its floor by key, and each robot its model by key."""
-    floor: Key
+    """What a scenario's text says: its floor (Site / Floor, CONVENTIONS 160), and each robot its model by key."""
+    floor: FloorRef
 
     @model_validator(mode='before')
     @classmethod
@@ -473,8 +484,8 @@ class ScenarioFile(_ScenarioCommon):
     @classmethod
     def floor_by_key(cls, value):
         if isinstance(value, dict):
-            raise ValueError('names a floor defined in its own file (scenarios/floors/, or the Floors tab), '
-                             'e.g. floor: small_loop; a scenario does not define one')
+            raise ValueError('names a floor of the Sites page, e.g. floor: Hospital / Ground; a scenario does not '
+                             'define one')
         return value
 
 

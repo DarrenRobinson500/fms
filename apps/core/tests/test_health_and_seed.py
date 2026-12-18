@@ -62,3 +62,24 @@ class SeedCoreTest(TestCase):
         self.run_seed(ADMIN_EMAIL='admin@fleet.test', ADMIN_PASSWORD='a-good-pass-1')
         codes = list(User.objects.get().staff_profile.functions.values_list('code', flat=True))
         self.assertEqual(codes, ['SITE_ADMIN'])
+
+
+class FramingTest(TestCase):
+    """The operator app may be framed by this site's own pages (Site setup's Simulation, Run); the others may not."""
+
+    def test_operator_framed_by_this_site_only(self):
+        import tempfile
+        from pathlib import Path
+
+        from django.test import override_settings
+        with tempfile.TemporaryDirectory() as root:
+            for app in ('operator', 'site'):
+                (Path(root) / app).mkdir()
+                (Path(root) / app / 'index.html').write_text('<html></html>')
+            with override_settings(STATIC_ROOT=root):
+                operator = self.client.get('/operator/map')
+                site = self.client.get('/site/simulation/run')
+                operator.close()
+                site.close()
+        self.assertEqual(operator['X-Frame-Options'], 'SAMEORIGIN')
+        self.assertEqual(site['X-Frame-Options'], 'DENY')

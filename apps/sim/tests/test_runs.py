@@ -130,6 +130,29 @@ class SetupTest(TestCase):
         self.assertEqual(Robot.objects.get(serial='SIM01').current_map_version, version)
         self.assertTrue(AuditLog.objects.filter(object_type='robot.robot', object_id=str(left.pk), action='update').exists())
 
+    def test_missions_an_earlier_runs_robots_had_are_cancelled_and_its_robots_released(self):
+        # An earlier run ended with a delivery in transit on SIM01: that order can never finish, so it ends, and
+        # fleetcore is asked to release the robots. A queued mission is left (a run's end cancels its own).
+        scenario, _ = load('smoke_two_robots')
+        version, robots = prepare(scenario)
+        stations = list(Station.objects.filter(floor=version.floor)[:2])
+        moving = Mission.objects.create(kind='transport', floor=version.floor, source=stations[0],
+                                        destination=stations[1], status=Status.IN_TRANSIT, robot=robots['SIM01'],
+                                        requested_at=timezone.now())
+        queued = Mission.objects.create(kind='transport', floor=version.floor, source=stations[0],
+                                        destination=stations[1], status=Status.QUEUED,
+                                        requested_at=timezone.now())
+        with mock.patch('apps.robot.live.sync_client') as client, self.captureOnCommitCallbacks(execute=True):
+            prepare(scenario)
+        moving.refresh_from_db()
+        queued.refresh_from_db()
+        self.assertEqual((moving.status, queued.status), (Status.CANCELLED, Status.QUEUED))
+        self.assertIsNotNone(moving.ended_at)
+        self.assertTrue(AuditLog.objects.filter(object_type='mission.mission', object_id=str(moving.pk),
+                                                action='update').exists())
+        released = client.return_value.sadd.call_args[0]
+        self.assertEqual(sorted(released[1:]), [f'{MANUFACTURER}/SIM01', f'{MANUFACTURER}/SIM02'])
+
     def test_again_changes_nothing_unless_the_floor_changed(self):
         scenario, text = load('smoke_two_robots')
         first, _ = prepare(scenario)

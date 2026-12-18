@@ -14,14 +14,45 @@ from apps.robot.models import Robot, RobotModel
 from apps.sim import scenario_services as services
 from apps.sim.models import ScenarioVersion, SimRun, SimScenario, VersionChange
 from apps.sim.scenario import diagnose, diagnose_part, library_part, load, parse, parse_world
+from apps.map import services as map_services
+from apps.map.models import MapVersion
+from apps.sim import floors
 from apps.sim.setup import SetupRefused, prepare
 from apps.sim.sync import sync
-from apps.site.models import Site
+from apps.site.models import Floor, Site, Station
 
 SMOKE = load('smoke_two_robots')[1]
 FLOOR = library_part('floor', 'small_loop')
 TUG = library_part('robot_model', 'tug_1200wh')
 Kind = SimScenario.Kind
+
+
+def ward_b_draft():
+    """Hospital / Ward B: a floor of the Sites page with a draft map (the small_loop layout) and nothing published
+    yet, as a floor is before it goes live."""
+    from apps.map import graph as route_graph
+    from apps.sim.setup import _graph_document, render_grid
+    spec = diagnose_part('floor', FLOOR)[0]
+    floor = Floor.objects.create(site=Site.objects.create(name='Hospital'), name='Ward B', level=0)
+    for st in spec.stations:
+        x, y = spec.nodes[st.node]
+        Station.objects.create(floor=floor, name=st.name, kind=st.kind, x_m=x, y_m=y)
+    yaml_text, pgm = render_grid(spec)
+    draft = map_services.create_from_grid(None, floor, yaml_text, pgm, reason='first scan')
+    route_graph.replace(draft, _graph_document(spec, 1.2))
+    return floor
+
+
+def change_draft(floor, extra_node):
+    """The floor's draft (a new one from its published map, if it has none changed) with one more node."""
+    from apps.map import graph as route_graph
+    draft = floors.draft_version(floor)
+    if draft is None:
+        draft = map_services.new_draft(None, floors.published_version(floor), reason='more')
+    doc = route_graph.export(draft)
+    doc['nodes'].append({'key': extra_node, 'x_m': 5.0, 'y_m': 5.0, 'kind': 'waypoint', 'station': None})
+    route_graph.replace(draft, doc)
+    return draft
 
 
 def current(record):
@@ -46,7 +77,7 @@ class FormatTest(SimpleTestCase):
     def test_a_scenario_may_not_define_a_floor_or_model(self):
         text = SMOKE.replace('floor: small_loop', 'floor:\n' + ''.join(f'  {l}\n' for l in FLOOR.splitlines()))
         _, problems = diagnose(text)
-        self.assertIn('names a floor defined in its own file', problems[0]['message'])
+        self.assertIn('names a floor of the Sites page', problems[0]['message'])
         self.assertEqual(problems[0]['line'], line(text, 'floor:'))
         text = SMOKE.replace('model: tug_1200wh, node: A', 'model: {name: Tug}, node: A')
         self.assertEqual(diagnose(text)[1][0]['line'], line(text, 'name: Tug'))
@@ -143,10 +174,6 @@ class ScenarioServicesTest(TestCase):
         found = services.check(current(s), 'my_layout')
         self.assertEqual((found['errors'], found['warnings']), ([], []))
         self.assertEqual((found['preview']['workload']['missions'], len(found['preview']['robots'])), (60, 2))
-        floor = services.create(self.user, 'ward_b', kind=Kind.FLOOR)
-        found = services.check(current(floor), 'ward_b', Kind.FLOOR)
-        self.assertEqual((found['errors'], found['preview']['floor'], len(found['preview']['graph']['edges'])),
-                         ([], 'ward b', 4))
         model = services.create(self.user, 'big_tug', kind=Kind.ROBOT_MODEL)
         found = services.check(current(model), 'big_tug', Kind.ROBOT_MODEL)
         self.assertEqual((found['errors'], found['preview']['model']['name']), ([], 'Sim big tug'))
@@ -171,9 +198,7 @@ class ScenarioServicesTest(TestCase):
         for bad in ('', 'Has Space', 'with-dash', 'check', 'crossing_paths'):
             with self.assertRaises(services.ScenarioRefused, msg=bad):
                 services.create(self.user, bad)
-        with self.assertRaises(services.ScenarioRefused):
-            services.create(self.user, 'small_loop', kind=Kind.FLOOR)
-        services.create(self.user, 'small_loop')   # a scenario may share a floor's key: kinds are apart
+        services.create(self.user, 'small_loop')   # a scenario may share a library floor's key
 
     def test_publishing_makes_a_version_that_runs_and_never_changes(self):
         s = services.create(self.user, 'my_layout')
@@ -239,67 +264,95 @@ class ScenarioServicesTest(TestCase):
         with self.assertRaises(services.ScenarioRefused) as caught:
             services.publish(self.user, s, broken)
         self.assertEqual(caught.exception.problems[0]['line'], line(broken, 'floor: nowhere'))
-        f = services.create(self.user, 'ward_b', kind=Kind.FLOOR)
-        with self.assertRaises(services.ScenarioRefused):
-            services.publish(self.user, f, current(f).replace('node: C', 'node: Q'))
         self.assertFalse(ScenarioVersion.objects.filter(status='published').exists())
         renamed = current(s).replace('name: my_layout', 'name: other', 1)
         self.assertIn('The name must stay my_layout', services.check(renamed, 'my_layout')['errors'][0]['message'])
 
     def ward_b_day(self):
-        """A floor made here (a draft) and a scenario on it (a draft)."""
-        floor = services.create(self.user, 'ward_b', kind=Kind.FLOOR)
-        s = services.create(self.user, 'ward_b_day')
-        services.save_draft(self.user, s, current(s).replace('floor: small_loop', 'floor: ward_b')
-                            .replace('nodes: [A, B]', 'nodes: [D, B]').replace('[Pharmacy, Ward 3]', '[Store, Ward]'))
+        """A floor of the Sites page not live yet (Hospital / Ward B: a draft map, nothing published) and a draft
+        scenario on it."""
+        floor = ward_b_draft()
+        s = services.create(self.user, 'ward_b_day', floor='Hospital / Ward B')
         return floor, s
 
-    def test_a_draft_scenario_uses_the_draft_of_its_floor(self):
+    def test_a_draft_scenario_runs_on_the_draft_map_of_its_floor(self):
+        """CONVENTIONS 160: a floor is tried before it goes live."""
         floor, s = self.ward_b_day()
+        self.assertIn('floor: Hospital / Ward B', current(s))
+        self.assertIn('nodes: [A, B]', current(s), "started on the floor's own nodes")
         found = services.check(current(s), s.name)
         self.assertEqual(found['errors'], [])
-        self.assertIn('Uses the draft of the floor ward_b (v1)', found['warnings'][0]['message'])
-        self.assertEqual(found['warnings'][0]['line'], line(current(s), 'floor: ward_b'))
-        services.save_draft(self.user, floor, current(floor).replace('width_m: 20', 'width_m: 25'))
+        self.assertIn('Runs on the draft map of Hospital / Ward B', found['warnings'][0]['message'])
+        self.assertEqual(found['warnings'][0]['line'], line(current(s), 'floor: Hospital / Ward B'))
+        change_draft(floor, extra_node='E')
         scenario, _, parts = services.compose(s)
-        self.assertEqual((scenario.floor.map.width_m, parts['floor']['draft'], services.on_draft(parts)), (25, True, True))
+        self.assertIn('E', scenario.floor.nodes)
+        self.assertEqual((parts['floor']['draft'], services.on_draft(parts), scenario.floor.name), (True, True, 'Ward B'))
 
-    def test_a_scenario_is_published_only_on_published_parts(self):
+    def test_a_scenario_is_published_only_on_a_published_map(self):
         floor, s = self.ward_b_day()
         with self.assertRaises(services.ScenarioRefused) as caught:
             services.publish(self.user, s)
         self.assertEqual(caught.exception.problems, [{
-            'message': 'The floor ward_b is only a draft: publish it first (a published scenario uses only published '
-                       'floors and robot models).', 'line': line(current(s), 'floor: ward_b')}])
-        services.publish(self.user, floor)
+            'message': 'Hospital / Ward B has no published map yet: a draft scenario can run on its draft, but a '
+                       'published one keeps a published map.', 'line': line(current(s), 'floor: Hospital / Ward B')}])
+        published = map_services.publish(None, floors.draft_version(floor), acknowledge_warnings=True, reason='live')
         v1 = services.publish(self.user, s)
-        self.assertEqual(v1.parts['floor'], {'name': 'ward_b', 'version': 1, 'sha256': services.find(Kind.FLOOR, 'ward_b').sha256,
-                                             'draft': False})
-        self.assertIn('Used by ward_b_day', services.check(current(floor), 'ward_b', Kind.FLOOR)['warnings'][0]['message'])
+        self.assertEqual((v1.parts['floor']['name'], v1.parts['floor']['version'], v1.parts['floor']['map_version'],
+                          v1.parts['floor']['draft']), ('Hospital / Ward B', 1, published.pk, False))
 
-    def test_a_published_scenario_keeps_the_parts_it_was_published_with(self):
+    def test_a_published_scenario_keeps_the_map_it_was_published_with(self):
         floor, s = self.ward_b_day()
-        services.publish(self.user, floor)
+        map_services.publish(None, floors.draft_version(floor), acknowledge_warnings=True, reason='v1')
         v1 = services.publish(self.user, s)
-        services.publish(self.user, floor, current(floor).replace('width_m: 20', 'width_m: 30'))   # floor v2
-        services.save_draft(self.user, floor, current(floor).replace('width_m: 30', 'width_m: 40'))   # and a v3 draft
+        draft = change_draft(floor, extra_node='E')
+        map_services.publish(None, draft, acknowledge_warnings=True, reason='v2')   # the floor's map v2
+        change_draft(floor, extra_node='F')                                         # and a draft after it
         s.refresh_from_db()
         scenario, world, parts = services.compose(s)
-        self.assertEqual((scenario.floor.map.width_m, parts['floor']['version'], services.on_draft(parts)), (20, 1, False))
+        self.assertEqual(('E' in scenario.floor.nodes, parts['floor']['version'], services.on_draft(parts)), (False, 1, False))
         self.assertEqual(world, v1.world)
-        services.save_draft(self.user, s, current(s))   # its next draft takes floor v3, the draft
-        self.assertEqual(services.compose(s, services.draft_of(s))[0].floor.map.width_m, 40)
-        v2 = services.publish(self.user, s)   # and publishing takes floor v2, the latest published
-        self.assertEqual((parse_world(v2.world).floor.map.width_m, v2.parts['floor']['version']), (30, 2))
+        services.save_draft(self.user, s, current(s))   # its next draft runs on the floor's draft
+        self.assertIn('F', services.compose(s, services.draft_of(s))[0].floor.nodes)
+        v2 = services.publish(self.user, s)   # and publishing takes the published map, v2
+        self.assertEqual(('E' in parse_world(v2.world).floor.nodes, 'F' in parse_world(v2.world).floor.nodes,
+                          v2.parts['floor']['version']), (True, False, 2))
 
     def test_a_run_keeps_the_world_it_was_asked_with(self):
         floor, s = self.ward_b_day()
         scenario, world, parts = services.compose(s)
         run = SimRun.objects.create(scenario=s, scenario_sha256='x', seed=1, speed=1, duration_s=10,
                                     world=world, parts=parts, on_draft=services.on_draft(parts))
-        services.save_draft(self.user, floor, current(floor).replace('width_m: 20', 'width_m: 30'))
-        self.assertEqual(services.run_scenario(run).floor.map.width_m, 20, 'what it was asked with')
-        self.assertEqual(services.compose(s)[0].floor.map.width_m, 30, 'the next run of the draft gets the new floor')
+        change_draft(floor, extra_node='E')
+        self.assertNotIn('E', services.run_scenario(run).floor.nodes, 'what it was asked with')
+        self.assertIn('E', services.compose(s)[0].floor.nodes, 'the next run of the draft gets the changed map')
+
+    def test_a_run_copies_its_floor_and_never_changes_it(self):
+        floor, s = self.ward_b_day()
+        scenario, _, _ = services.compose(s)
+        before = MapVersion.objects.filter(floor=floor).count()
+        version, robots = prepare(scenario)
+        self.assertEqual((version.floor.site.name, version.floor.name, version.floor.site.is_simulated),
+                         ('Sim ward_b_day', 'Ward B', True))
+        source = floors.draft_version(floor)
+        self.assertEqual((version.grid_sha256, version.width_cells, version.origin_x_m), (source.grid_sha256,
+                                                                                          source.width_cells, 0.0))
+        self.assertEqual(MapVersion.objects.filter(floor=floor).count(), before, 'the floor itself is as it was')
+        text = current(s).replace('site: Sim ward_b_day', 'site: Hospital')
+        self.assertIn('the site its runs are copied to', ' '.join(e['message'] for e in services.check(text, s.name)['errors']))
+
+    def test_the_library_floors_are_real_floors(self):
+        floor = floors.find('small_loop')
+        self.assertEqual((floor.site.name, floor.name, floor.level, floor.site.is_simulated),
+                         ('Library small_loop', 'Ground', 0, False))
+        self.assertEqual(floors.find('Library small_loop / Ground'), floor)
+        self.assertEqual(floors.find('week_level2').site, floors.find('week_level0').site, 'one building')
+        self.assertEqual(sorted(Station.objects.filter(floor=floor).values_list('name', flat=True)),
+                         ['Charger 1', 'Pharmacy', 'Ward 3'])
+        self.assertIsNotNone(floors.published_version(floor))
+        self.assertIn('Library small_loop / Ground', services.schemas()[Kind.SCENARIO]['properties']['floor']['enum'])
+        sync()
+        self.assertEqual(Floor.objects.filter(site__name='Library small_loop').count(), 1, 'made once')
 
     def test_sharing_a_site_with_another_scenario_is_a_warning(self):
         s = services.create(self.user, 'my_layout')
@@ -309,14 +362,14 @@ class ScenarioServicesTest(TestCase):
         self.assertIsNone(warnings[0]['line'], 'not marked in the editor')
 
     def test_the_library_is_read_only_and_sync_leaves_site_ones_alone(self):
-        for kind, key in ((Kind.SCENARIO, 'crossing_paths'), (Kind.FLOOR, 'small_loop'), (Kind.ROBOT_MODEL, 'tug')):
+        for kind, key in ((Kind.SCENARIO, 'crossing_paths'), (Kind.ROBOT_MODEL, 'tug')):
             library = services.find(kind, key)
             self.assertEqual(library.source, 'library')
             with self.assertRaises(services.ScenarioRefused):
                 services.save_draft(self.user, library, 'name: x')
             with self.assertRaises(services.ScenarioRefused):
                 services.publish(self.user, library, library.yaml)
-        mine = services.create(self.user, 'ward_b', kind=Kind.FLOOR)
+        mine = services.create(self.user, 'ward_b')
         services.publish(self.user, mine)
         sync()
         mine.refresh_from_db()
@@ -340,19 +393,27 @@ class RealSiteTest(TestCase):
         with self.assertRaises(SetupRefused):
             prepare(parse(text))
 
-    def test_nor_a_model_real_robots_run_on(self):
-        real = RobotModel.objects.create(name='Acme tug', footprint_length_m=1, footprint_width_m=0.6, max_speed_mps=1,
-                                         min_run_width_m=0.9)
+    def test_but_a_model_real_robots_run_on_is_shared_and_never_changed_by_a_run(self):
+        """CONVENTIONS 159: one set of robot models; a run reads its models and never writes them."""
+        scenario = parse(SMOKE)
+        spec = scenario.robot_models[0]
+        sync()   # the library's tug_1200wh is in the list, as the FMS's RobotModel
+        real = RobotModel.objects.get(name=spec.name)
+        RobotModel.objects.filter(pk=real.pk).update(max_speed_mps=0.4)   # say a person's edit, unlike the file
         Robot.objects.create(manufacturer='acme', serial='T1', name='Tug 1', model=real)
+        self.assertEqual(services.check(SMOKE)['errors'], [])
+        _, robots = prepare(scenario)
+        self.assertEqual({r.model_id for r in robots.values()}, {real.pk})
+        real.refresh_from_db()
+        self.assertEqual(real.max_speed_mps, 0.4)   # as it was: the run did not write the scenario's numbers
+
+    def test_two_robot_models_may_not_share_a_name(self):
+        RobotModel.objects.create(key='acme_tug', name='Acme tug', footprint_length_m=1, footprint_width_m=0.6,
+                                  max_speed_mps=1, min_run_width_m=0.9)
         m = services.create(self.user, 'acme', kind=Kind.ROBOT_MODEL)
         text = current(m).replace('name: Sim acme', 'name: Acme tug')
-        self.assertIn('Acme tug is the name of a model real robots use',
+        self.assertIn('Another robot model is already called Acme tug',
                       services.check(text, 'acme', Kind.ROBOT_MODEL)['errors'][0]['message'])
-        # And should one get past (a library file, say), setup refuses it.
-        scenario = parse(SMOKE)
-        model = scenario.robot_models[0].model_copy(update={'name': 'Acme tug'})
-        with self.assertRaises(SetupRefused):
-            prepare(scenario.model_copy(update={'robot_models': [model]}))
 
     def test_its_own_sites_are_marked_and_old_ones_taken_back(self):
         version, _ = prepare(load('smoke_two_robots')[0])
@@ -416,30 +477,30 @@ class ScenarioApiTest(ApiMixin, APITestCase):
 
     def test_saving_discarding_and_conflicts_over_the_api(self):
         self.as_user(self.admin)
-        made = self.post('/api/sim/floors/', {'name': 'loop_copy', 'copy_from': 'small_loop'}).data
-        url = '/api/sim/floors/loop_copy/draft/'
+        made = self.post('/api/sim/scenarios/', {'name': 'smoke_copy', 'copy_from': 'smoke_two_robots'}).data
+        url = '/api/sim/scenarios/smoke_copy/draft/'
         saved = self.client.put(url, {'yaml': made['draft_yaml'] + '# a\n', 'base': made['draft_sha256']}, format='json')
         self.assertEqual((saved.status_code, saved.data['draft']), (200, 1))
         stale = self.client.put(url, {'yaml': made['draft_yaml'] + '# b\n', 'base': made['draft_sha256']}, format='json')
         self.assertEqual(stale.status_code, 409)
-        self.assertEqual(self.post('/api/sim/floors/loop_copy/publish/', {}).data['version']['number'], 1)
+        self.assertEqual(self.post('/api/sim/scenarios/smoke_copy/publish/', {}).data['version']['number'], 1)
         self.client.put(url, {'yaml': made['draft_yaml'] + '# c\n'}, format='json')
         res = self.client.delete(url, {'reason': 'no'}, format='json')
         self.assertEqual((res.status_code, res.data['draft'], res.data['version']), (200, None, 1))
         self.assertEqual(self.client.delete(url).status_code, 400, 'no draft left')
 
-    def test_floors_and_robot_models_have_the_same_calls(self):
+    def test_floors_are_the_sites_pages_and_try_in_a_scenario_starts_one(self):
         self.as_user(self.admin)
-        floors = {f['name']: f for f in self.client.get('/api/sim/floors/').data['scenarios']}
-        self.assertEqual((floors['small_loop']['kind'], floors['small_loop']['description']), ('floor', 'Ground'))
-        self.assertIn('tug', {m['name'] for m in self.client.get('/api/sim/robot-models/').data['scenarios']})
-        res = self.post('/api/sim/floors/', {'name': 'loop_copy', 'copy_from': 'small_loop'})
-        self.assertEqual(res.status_code, 201, res.data)
-        res = self.post('/api/sim/floors/loop_copy/publish/', {'yaml': res.data['draft_yaml']})
-        self.assertEqual(res.data['version']['number'], 1)
-        self.assertEqual(self.client.get('/api/sim/floors/loop_copy/download/')['Content-Disposition'],
-                         'attachment; filename="loop_copy.yaml"')
-        self.assertEqual(self.client.get('/api/sim/scenarios/loop_copy/').status_code, 404)
+        self.assertEqual(self.client.get('/api/sim/floors/').status_code, 404)
+        floor = ward_b_draft()
+        res = self.post(f'/api/map/versions/{floors.draft_version(floor).pk}/try-in-scenario/', {'name': 'ward_b_try'})
+        self.assertEqual((res.status_code, res.data), (201, {'kind': 'scenario', 'name': 'ward_b_try'}))
+        self.assertIn('floor: Hospital / Ward B', current(SimScenario.objects.get(name='ward_b_try')))
+        res = self.post('/api/sim/scenarios/', {'name': 'ward_b_again', 'floor': 'Hospital / Ward B'})
+        self.assertIn('floor: Hospital / Ward B', res.data['draft_yaml'])
+        self.as_user(self.operator)
+        res = self.post(f'/api/map/versions/{floors.draft_version(floor).pk}/try-in-scenario/', {'name': 'nope'})
+        self.assertEqual(res.status_code, 403)
 
     def test_anyone_signed_in_may_check_text(self):
         self.as_user(self.operator)
@@ -447,8 +508,6 @@ class ScenarioApiTest(ApiMixin, APITestCase):
         self.assertEqual(res.data['errors'], [])
         self.assertEqual(res.data['preview']['site'], 'Sim smoke')
         self.assertEqual(len(res.data['preview']['graph']['edges']), 6)
-        res = self.post('/api/sim/floors/check/', {'yaml': FLOOR, 'name': 'small_loop'})
-        self.assertEqual((res.data['errors'], res.data['used_by']), ([], ['smoke_two_robots']))
 
     def test_a_live_run_on_a_real_site_is_refused_before_it_starts(self):
         Site.objects.create(name='Hospital')

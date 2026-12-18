@@ -53,11 +53,27 @@ describe('simulator', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
-  it('lists runs with their results and scenarios that cannot be used', async () => {
+  it('is Simulation\'s Results view, one item in the menu, and its old address still works', async () => {
+    serve()
+    render(<App />)
+    await screen.findByText(/20 robots/)
+    expect(window.location.pathname).toBe('/site/simulation/results')
+    expect(screen.getByRole('link', { name: 'Simulation' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Scenarios' })).toBeNull()
+    const views = within(screen.getByRole('navigation', { name: 'Simulation' }))
+    expect(views.getAllByRole('link').map(l => l.textContent)).toEqual(['Definition', 'Run', 'Results'])
+    expect(views.getByRole('link', { name: 'Results' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('lists runs with their results, and starts none: runs are started from Definition', async () => {
     serve()
     render(<App />)
     expect(await screen.findByText(/20 robots, 300 s simulated in 0.9 s \(330×\)/)).toBeTruthy()
-    expect(screen.getByText(/broken.yaml cannot be used/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Results' })).toBeTruthy()
+    for (const label of ['Scenario', 'Seed', 'Speed', 'Duration', 'Robots', 'Mission rate', 'Mode']) {
+      expect(screen.queryByLabelText(label)).toBeNull()
+    }
+    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull()
   })
 
   it('deletes a run that has ended once asked to confirm, but not one still running', async () => {
@@ -115,60 +131,11 @@ describe('simulator', () => {
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toContain('Location')
   })
 
-  it('starts a run with only the values given', async () => {
-    const fetchMock = serve()
+  it('marks runs that used a draft, and shows a run with fewer robots and another mission rate', async () => {
+    serve()
     render(<App />)
-    await screen.findByRole('option', { name: 'twenty_robots' })
-    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'twenty_robots' } })
-    fireEvent.change(screen.getByLabelText('Speed'), { target: { value: '20' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start run' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')).toBe(true))
-    const [, options] = fetchMock.mock.calls.find(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')
-    expect(JSON.parse(options.body)).toEqual({ scenario: 'twenty_robots', mode: 'live', speed: 20 })
-  })
-
-  it('runs the draft of a scenario made here when asked, and marks runs that used a draft', async () => {
-    const fetchMock = serve()
-    render(<App />)
-    await screen.findByRole('option', { name: 'ward_b_day (made here, v2, draft v3)' })
-    expect(screen.queryByLabelText('Version')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'ward_b_day' } })
-    fireEvent.change(screen.getByLabelText('Version'), { target: { value: 'draft' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start run' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')).toBe(true))
-    const [, options] = fetchMock.mock.calls.find(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')
-    expect(JSON.parse(options.body)).toEqual({ scenario: 'ward_b_day', version: 'draft', mode: 'live' })
+    await screen.findByText(/20 robots/)
     expect(screen.getAllByText('draft')).toHaveLength(1)
-  })
-
-  it('offers to stop a live run that is in the way', async () => {
-    const fetchMock = serve()
-    const inner = fetchMock.getMockImplementation()
-    fetchMock.mockImplementation(async (url, options = {}) => {
-      if (url === '/api/sim/runs/' && options.method === 'POST') return { ok: false, status: 409, json: async () => ({ detail: 'Run 7 (crossing_paths) is still going: only one live run at a time.', running: { id: 7, scenario_name: 'crossing_paths', stopping: false } }) }
-      if (url === '/api/sim/runs/7/') return { ok: true, status: 200, json: async () => ({ id: 7, status: 'stopped' }) }
-      return inner(url, options)
-    })
-    render(<App />)
-    await screen.findByRole('option', { name: 'twenty_robots' })
-    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'twenty_robots' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start run' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop run 7' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/sim/runs/7/stop/')).toBe(true))
-    expect(await screen.findByText('Run 7 has ended: press Start run again.', {}, { timeout: 3000 })).toBeTruthy()
-  })
-
-  it('starts a run with fewer robots and another mission rate', async () => {
-    const fetchMock = serve()
-    render(<App />)
-    await screen.findByRole('option', { name: 'twenty_robots' })
-    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'twenty_robots' } })
-    fireEvent.change(screen.getByLabelText('Robots'), { target: { value: '5' } })
-    fireEvent.change(screen.getByLabelText('Mission rate'), { target: { value: '1.5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start run' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')).toBe(true))
-    const [, options] = fetchMock.mock.calls.find(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')
-    expect(JSON.parse(options.body)).toEqual({ scenario: 'twenty_robots', mode: 'live', robots: 5, rate: 1.5 })
     expect(screen.getByText('3 robot(s), missions ×0.5')).toBeTruthy()
   })
 
@@ -188,19 +155,6 @@ describe('simulator', () => {
     expect(table.getByText('45.0 s (8.4 s lost)')).toBeTruthy()
   })
 
-  it('takes the duration in minutes and sends it in seconds', async () => {
-    const fetchMock = serve()
-    render(<App />)
-    await screen.findByRole('option', { name: 'twenty_robots' })
-    expect(screen.getByText('Duration (min)')).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'twenty_robots' } })
-    fireEvent.change(screen.getByLabelText('Duration'), { target: { value: '90' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start run' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')).toBe(true))
-    const [, options] = fetchMock.mock.calls.find(([u, o]) => u === '/api/sim/runs/' && o?.method === 'POST')
-    expect(JSON.parse(options.body).duration_s).toBe(5400)
-  })
-
   it('stops a running run', async () => {
     const fetchMock = serve()
     render(<App />)
@@ -212,7 +166,6 @@ describe('simulator', () => {
     serve({ ...ME, capabilities: [] })
     render(<App />)
     await screen.findByText(/20 robots/)
-    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 })

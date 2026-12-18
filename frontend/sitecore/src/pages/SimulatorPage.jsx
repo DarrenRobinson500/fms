@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
+import { ErrorText, buttonCls, linkButtonCls } from '../../../shared/AppShell'
 import * as api from '../api'
-import RunInTheWay from '../components/RunInTheWay'
 
-// Simulator (FMS-DEV-05): runs a scenario from scenarios/. Live, its virtual robots talk VDA 5050 to this FMS
-// over the broker and appear on the Robots page; headless, the simulator runs alone as fast as it can
-// (for checking a scenario, and that a seed repeats: same seed, same trace).
+// Results (FMS-DEV-05): the simulator's runs, started from the Scenarios page (Run) or the command line (run_sim).
+// Live, a run's virtual robots talk VDA 5050 to this FMS over the broker; headless, the simulator runs alone as fast
+// as it can (for checking a scenario, and that a seed repeats: same seed, same trace). A run going can be stopped
+// here, and one that has ended deleted.
 // Each live run shows how it went, for choosing a layout and fleet size: robots, time simulated, missions
 // closed, and how efficient the loaded trips were against an empty floor (apps.sim.report). Choosing a run
 // shows each path: its trips' shortest, average and longest times and the time lost to congestion.
@@ -169,12 +169,7 @@ function Compare({ runs, onClose }) {
 }
 
 export default function SimulatorPage({ editable }) {
-  const [scenarios, setScenarios] = useState([])
-  const [problems, setProblems] = useState({})
   const [runs, setRuns] = useState([])
-  const [inTheWay, setInTheWay] = useState(null)   // a live run going already, when starting another is refused
-  const [endedNote, setEndedNote] = useState('')
-  const [values, setValues] = useState({ scenario: '', version: '', seed: '', speed: '', duration_min: '', mode: 'live', robots: '', rate: '' })
   const [comparing, setComparing] = useState([])   // runs ticked to compare
   const [showCompare, setShowCompare] = useState(false)
   const [error, setError] = useState('')
@@ -187,32 +182,11 @@ export default function SimulatorPage({ editable }) {
     if (res.ok) setRuns(res.data)
   }, [])
   useEffect(() => {
-    api.getScenarios().then(res => {
-      if (!res.ok) return setError(res.error)
-      setScenarios(res.data.scenarios)
-      setProblems(res.data.problems)
-    })
     loadRuns()
     const timer = setInterval(loadRuns, REFRESH_MS)
     return () => clearInterval(timer)
   }, [loadRuns])
 
-  const chosen = scenarios.find(s => s.name === values.scenario)
-  const set = (k) => (e) => setValues({ ...values, [k]: e.target.value, ...(k === 'scenario' ? { version: '' } : {}) })
-  const start = async (e) => {
-    e.preventDefault()
-    const payload = { scenario: values.scenario, mode: values.mode }
-    if (values.version) payload.version = values.version
-    for (const k of ['seed', 'speed', 'robots', 'rate']) if (values[k] !== '') payload[k] = Number(values[k])
-    if (values.duration_min !== '') payload.duration_s = Number(values.duration_min) * 60   // the API takes seconds
-    setInTheWay(null)
-    setEndedNote('')
-    const res = await api.startRun(payload)
-    if (!res.ok && res.body?.running) return setInTheWay(res.body.running)
-    if (!res.ok) return setError(res.error)
-    setError('')
-    loadRuns()
-  }
   const stop = async (id) => {
     const res = await api.stopRun(id)
     if (!res.ok) return setError(res.error)
@@ -236,65 +210,8 @@ export default function SimulatorPage({ editable }) {
 
   return (
     <section className="bg-surface border border-border rounded-lg p-4 space-y-3">
-      <h2 className="text-sm font-semibold text-primary uppercase tracking-wide">Simulator</h2>
+      <h2 className="text-sm font-semibold text-primary uppercase tracking-wide">Results</h2>
       <ErrorText error={error} />
-      {inTheWay && (
-        <RunInTheWay key={inTheWay.id} running={inTheWay} onDismiss={() => setInTheWay(null)}
-          onEnded={(r) => { setInTheWay(null); setEndedNote(`Run ${r.id} has ended: press Start run again.`); loadRuns() }} />
-      )}
-      {endedNote && <p role="status" className="text-sm text-success">{endedNote}</p>}
-      {Object.entries(problems).map(([name, problem]) => (
-        <p key={name} className="text-sm text-warning">{name} cannot be used: {problem}</p>
-      ))}
-      {editable && (
-        <form onSubmit={start} className="flex flex-wrap items-end gap-2 text-sm text-muted">
-          <label className="flex flex-col">Scenario
-            <select aria-label="Scenario" className={inputCls} required value={values.scenario} onChange={set('scenario')}>
-              <option value="">Choose…</option>
-              {scenarios.filter(s => s.runnable !== false).map(s => (
-                <option key={s.name} value={s.name}>{s.name}{s.source === 'site'
-                  ? ` (made here, ${[s.version && `v${s.version}`, s.draft && `draft v${s.draft}`].filter(Boolean).join(', ')})` : ''}</option>
-              ))}
-            </select>
-          </label>
-          {chosen?.source === 'site' && chosen.version && chosen.draft && (
-            <label className="flex flex-col" title="A draft can be run as it is; a published version runs the floor and robot models it was published with">Version
-              <select aria-label="Version" className={inputCls} value={values.version} onChange={set('version')}>
-                <option value="">Published v{chosen.version}</option>
-                <option value="draft">Draft v{chosen.draft}</option>
-              </select>
-            </label>
-          )}
-          <label className="flex flex-col">Seed
-            <input aria-label="Seed" type="number" className={`${inputCls} w-24`} value={values.seed} onChange={set('seed')}
-              placeholder="default" />
-          </label>
-          <label className="flex flex-col">Speed (×)
-            <input aria-label="Speed" type="number" step="any" min="0.01" max="50" className={`${inputCls} w-24`}
-              value={values.speed} onChange={set('speed')} placeholder="default" />
-          </label>
-          <label className="flex flex-col">Duration (min)
-            <input aria-label="Duration" type="number" step="any" min="0.1" max="1440" className={`${inputCls} w-24`}
-              value={values.duration_min} onChange={set('duration_min')} placeholder="default" />
-          </label>
-          <label className="flex flex-col" title="Use only the scenario's first n robots">Robots
-            <input aria-label="Robots" type="number" min="1" className={`${inputCls} w-20`}
-              value={values.robots} onChange={set('robots')} placeholder="all" />
-          </label>
-          <label className="flex flex-col" title="Generated missions this many times as often, over the same span">Mission rate
-            <input aria-label="Mission rate" type="number" step="any" min="0.1" max="10" className={`${inputCls} w-20`}
-              value={values.rate} onChange={set('rate')} placeholder="×1" />
-          </label>
-          <label className="flex flex-col">Mode
-            <select aria-label="Mode" className={inputCls} value={values.mode} onChange={set('mode')}>
-              <option value="live">Live (robots talk to this FMS)</option>
-              <option value="headless">Headless (simulator alone)</option>
-            </select>
-          </label>
-          <button type="submit" className={buttonCls}>Start run</button>
-        </form>
-      )}
-      {chosen && <p className="text-sm text-muted">{chosen.description}</p>}
       {comparing.length > 0 && (
         <div className="flex gap-2 items-center text-sm">
           <button className={buttonCls} disabled={comparing.length < 2} onClick={() => setShowCompare(true)}>

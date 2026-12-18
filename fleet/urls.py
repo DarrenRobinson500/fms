@@ -5,6 +5,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.http import FileResponse, Http404, JsonResponse
 from django.urls import include, path, re_path
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.generic import RedirectView
 
 
@@ -39,14 +40,16 @@ def health(request):
     return JsonResponse(data)
 
 
-def _spa_view(spa_name):
-    """Serves a built single-page app's index.html; WhiteNoise serves its assets from /static/<name>/."""
+def _spa_view(spa_name, framed=False):
+    """Serves a built single-page app's index.html; WhiteNoise serves its assets from /static/<name>/. framed: it
+    may be shown in a frame by a page of this same site (the operator map in Site setup's Simulation, Run), not by
+    another site; every other page keeps X-Frame-Options DENY."""
     def view(request, path=''):
         index = Path(settings.STATIC_ROOT) / spa_name / 'index.html'
         if not index.exists():
             raise Http404
         return FileResponse(open(index, 'rb'), content_type='text/html')
-    return view
+    return xframe_options_sameorigin(view) if framed else view
 
 
 urlpatterns = [
@@ -65,7 +68,7 @@ urlpatterns = [
     path('api/telemetry/', include('apps.telemetry.urls')),
     path('api/docs/', include('apps.docs.urls')),
     re_path(r'^auth/.*$', _spa_view('auth')),
-    re_path(r'^operator/.*$', _spa_view('operator')),
+    re_path(r'^operator/.*$', _spa_view('operator', framed=True)),
     re_path(r'^coreadmin/.*$', _spa_view('coreadmin')),
     re_path(r'^site/.*$', _spa_view('site')),
     re_path(r'^docs/.*$', _spa_view('docs')),

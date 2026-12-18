@@ -1,12 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { openTab } from './leave'
 import { partLinks } from './pages/ScenariosPage'
 
 // Monaco cannot run here: a text box stands in for it, as in blue.
-const tab = { go: vi.fn(), close: vi.fn(), say: vi.fn() }
-vi.mock('./leave', () => ({ openTab: vi.fn(() => tab) }))
 vi.mock('./components/monacoSetup', () => ({ setSchema: () => {} }))
 vi.mock('@monaco-editor/react', () => ({
   default: ({ value, onChange, options }) => (
@@ -28,8 +25,10 @@ const PREVIEW = {
     edges: [{ from: 'A', to: 'B', width_m: 1.5, one_way: false }], zones: [] },
   passing: ['B'], robots: [{ serial: 'R01', model: 'tug', node: 'B' }], models: ['tug'],
   workload: { missions: 60, span_s: 3540, per_hour: 61, routes: [{ source: 'Store', destination: 'Ward', count: 31 }] },
-  site: 'Sim ward_b', floor: 'Ground', duration_s: 3600,
+  site: 'Sim ward_b', floor: 'Ground', floor_ref: 'Library small_loop / Ground', duration_s: 3600,
 }
+const SCHEMAS = { scenario: { properties: { floor: { enum: ['Hospital / Ward B', 'Library small_loop / Ground', 'small_loop'] } },
+  $defs: { RobotSpec: { properties: { model: { enum: ['tug', 'uv'] }, node: { type: 'string' } } } } } }
 const CLEAN = { errors: [], warnings: [], description: '', preview: PREVIEW }
 const FLOOR = { name: 'small_loop', kind: 'floor', source: 'library', runnable: true, version: null, draft: null,
   description: 'Ground', yaml: 'name: Ground\n' }
@@ -49,8 +48,10 @@ function serve({ me = ME, check = () => CLEAN, save = () => [{ draft: 2, draft_s
     const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body })
     if (url === '/api/auth/me/') return json(me)
     if (url === '/api/sim/runs/live/') return json({ run: live })
+    if (url === '/api/sim/schemas/') return json(SCHEMAS)
     if (url === '/api/sim/runs/' && options.method === 'POST') {
-      live = { id: 12, scenario_name: JSON.parse(options.body).scenario, status: 'running', stop_requested: false }
+      live = { id: 12, scenario_name: JSON.parse(options.body).scenario, status: 'running', stop_requested: false,
+        location: { site: 'Sim ward_b', floor: 'Ground', floor_id: 4 } }
       return json({ id: 12, scenario_name: JSON.parse(options.body).scenario, location: { site: 'Sim ward_b', floor: 'Ground', floor_id: 4 } }, 201)
     }
     if (url === '/api/sim/scenarios/' && options.method === 'POST') return json({ ...DETAIL, name: JSON.parse(options.body).name }, 201)
@@ -84,21 +85,22 @@ describe('scenarios', () => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
     localStorage.setItem('fleet_user', JSON.stringify(ME))
-    window.history.replaceState({}, '', '/site/scenarios')
-    openTab.mockClear()
-    tab.go.mockClear()
-    tab.close.mockClear()
-    tab.say.mockClear()
+    window.history.replaceState({}, '', '/site/simulation/definition')
   })
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
-  it('lists site scenarios and the library, and draws the one chosen', async () => {
+  it('lists site scenarios and the library in one list, by name, and draws the one chosen', async () => {
     serve()
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
+    await screen.findByRole('button', { name: /ward_b/ })
+    const list = screen.getByRole('heading', { name: 'Scenarios' }).closest('section')
+    expect(within(list).getAllByRole('button').map(b => b.textContent)).toEqual([
+      'crossing_pathslibrary: read-only, copy it to change it', 'ward_bv1, draft v2'])
+    expect(screen.queryByRole('heading', { name: 'Library' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /ward_b/ }))
     expect(await screen.findByRole('img', { name: 'Floor Ground' })).toBeTruthy()
     expect(screen.getByText('v1, draft v2')).toBeTruthy()
     expect(document.title).toBe('Scenario')
@@ -178,25 +180,39 @@ describe('scenarios', () => {
     expect(JSON.parse(options.body)).toEqual({ name: 'crossing_wide', copy_from: 'crossing_paths' })
   })
 
-  it('edits floors and robot models in tabs of their own, each shown its own way', async () => {
+  it('has no tabs: floors are the Sites page\'s and robot models the Robot models page\'s', async () => {
     const fetchMock = serve()
     render(<App />)
     await screen.findByRole('button', { name: /ward_b/ })
-    fireEvent.click(screen.getByRole('tab', { name: 'Floors' }))
-    expect(await screen.findByText('scenarios/floors/odd.yaml cannot be used: it does not load')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /ward_b/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /small_loop/ }))
-    expect(await screen.findByRole('img', { name: 'Floor Ground' })).toBeTruthy()
-    expect(screen.getByText(/Used by smoke_two_robots/)).toBeTruthy()
-    expect(screen.getByText(/Library floor \(scenarios\/floors\/small_loop.yaml\)/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'New floor' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Robot models' }))
-    fireEvent.click(await screen.findByRole('button', { name: /tug/ }))
-    expect(await screen.findByText(/1000 Wh: 20 W idle/)).toBeTruthy()
-    expect(calls(fetchMock, '/api/sim/robot-models/check/')).toHaveLength(1)
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(calls(fetchMock, '/api/sim/floors/')).toHaveLength(0)
+  })
+
+  it('chooses the floor and adds robots from lists, into the text', async () => {
+    serve()
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
+    await screen.findByText('No problems.')
+    const lists = within(screen.getByRole('region', { name: 'Choose from lists' }))
+    const box = screen.getByTestId('yaml')
+    fireEvent.change(lists.getByLabelText('Floor'), { target: { value: 'Hospital / Ward B' } })
+    expect(box.value).toBe('name: ward_b\nsite: Sim ward_b\nfloor: Hospital / Ward B\n')
+    fireEvent.change(lists.getByLabelText('Robot model'), { target: { value: 'uv' } })
+    // B has a robot already (R01): A, the free node, is offered first.
+    const starts = within(lists.getByRole('group', { name: 'Start at' }))
+    expect(starts.getByRole('button', { name: 'A' }).getAttribute('aria-pressed')).toBe('true')
+    expect(starts.getByRole('button', { name: 'B' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(lists.getByRole('button', { name: 'Add robot' }))
+    expect(box.value).toBe('name: ward_b\nsite: Sim ward_b\nfloor: Hospital / Ward B\nrobots:\n'
+      + '  - {serial: R02, model: uv, node: A}\n')
+    fireEvent.change(lists.getByLabelText('How many'), { target: { value: '3' } })
+    expect(lists.getByRole('button', { name: 'Add 3 robots' }).disabled).toBe(true)   // the floor has two nodes
+    expect(await screen.findByText('Unsaved changes')).toBeTruthy()
   })
 
   it('finds the floor and robot models a scenario names, wherever it names them', () => {
+    expect(partLinks('floor: Hospital / Ward B   # live in March\n').map(l => [l.start, l.end, l.key]))
+      .toEqual([[8, 25, 'Hospital / Ward B']])
     const text = 'name: x\nfloor: small_loop\nrobot_models:\n  - tug  # the usual\n  - big_tug\nrobots:\n  - { serial: R1, model: tug }\n'
     expect(partLinks(text).map(l => [l.line, l.start, l.end, l.kind, l.key])).toEqual([
       [2, 8, 18, 'floor', 'small_loop'],
@@ -208,39 +224,38 @@ describe('scenarios', () => {
     expect(partLinks(undefined)).toEqual([])
   })
 
-  it('jumps from a scenario to its floor and robot models, and back', async () => {
+  it('jumps from a scenario to its floor on the Sites page, and to a robot model on the Robot models page', async () => {
     const fetchMock = serve()
     const linked = { ...DETAIL, draft_yaml: 'name: ward_b\nfloor: small_loop\nrobot_models: [tug]\n' }
     const inner = fetchMock.getMockImplementation()
     fetchMock.mockImplementation(async (url, options) => (url === '/api/sim/scenarios/ward_b/'
       ? { ok: true, status: 200, json: async () => linked } : inner(url, options)))
-    render(<App />)
+    const first = render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'small_loop' }))
-    expect(await screen.findByText(/Library floor \(scenarios\/floors\/small_loop.yaml\)/)).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Floors' }).getAttribute('aria-selected')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '← Back to ward_b' }))
+    await screen.findByText('No problems.')
     fireEvent.click(await screen.findByRole('button', { name: 'tug' }))
-    expect(await screen.findByText(/1000 Wh: 20 W idle/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: '← Back to ward_b' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: 'Robot model tug' })).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe('/site/robot-models?key=tug')
+    first.unmount()
+
+    window.history.replaceState({}, '', '/site/simulation/definition')
+    render(<App />)
+    await screen.findByText('No problems.')   // ward_b again, remembered
+    fireEvent.click(await screen.findByRole('button', { name: 'small_loop' }))
+    // A library floor's key: opened where it is on the Sites page.
+    await waitFor(() => expect(window.location.pathname).toBe('/site/sites'))
+    expect(decodeURIComponent(window.location.search)).toBe('?floor=Library small_loop / Ground')
   })
 
-  it('comes back to what was open last time, in each tab', async () => {
+  it('comes back to what was open last time', async () => {
     serve()
     const first = render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
-    fireEvent.click(screen.getByRole('tab', { name: 'Floors' }))
-    fireEvent.click(await screen.findByRole('button', { name: /small_loop/ }))
-    await screen.findByText(/Library floor/)
     first.unmount()
 
-    const second = render(<App />)   // back on the Floors tab, with small_loop open
-    expect(await screen.findByText(/Library floor \(scenarios\/floors\/small_loop.yaml\)/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Scenarios' }))   // and ward_b in Scenarios
+    const second = render(<App />)
     expect(await screen.findByRole('heading', { name: 'ward_b' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Robot models' }))   // nothing opened there yet
-    expect(await screen.findByText(/Choose a robot model/)).toBeTruthy()
     second.unmount()
 
     // One that has gone since is forgotten, without a fuss.
@@ -281,7 +296,7 @@ describe('scenarios', () => {
     expect(screen.queryByRole('button', { name: /Publish/ })).toBeNull()
   })
 
-  it('runs the draft that is open, and opens the operator map on its floor in a new tab', async () => {
+  it('runs the draft that is open, and turns to the Run view, showing it on the operator map', async () => {
     const fetchMock = serve()
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
@@ -289,13 +304,19 @@ describe('scenarios', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Run' })) })
     expect(screen.queryByLabelText('Run mode')).toBeNull()
     expect(runAsked(fetchMock)).toEqual({ scenario: 'ward_b', mode: 'live', version: 'draft' })
-    expect(openTab).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(tab.go).toHaveBeenCalledTimes(1))
-    expect(screen.getByRole('button', { name: 'Stop Run 12' })).toBeTruthy()
-    expect(screen.queryByText(/Run 12 started/)).toBeNull()
-    expect(tab.say).not.toHaveBeenCalled()
-    expect(screen.getByRole('heading', { name: 'ward_b' })).toBeTruthy()   // this page stays
-    expect(tab.go.mock.calls[0][0]).toMatch(/^http:\/\/localhost:5278\/operator\/map\?floor=4&fleet_token=tok&fleet_user=/)
+    const map = await screen.findByTitle('Operator map: run 12')
+    expect(window.location.pathname).toBe('/site/simulation/run')
+    expect(map.getAttribute('src')).toMatch(/^http:\/\/localhost:5278\/operator\/map\?floor=4&fleet_token=tok&fleet_user=/)
+    expect(screen.getByText(/on Sim ward_b \/ Ground/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Run' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('opens a scenario from the old address, ?name= and all', async () => {
+    serve()
+    window.history.replaceState({}, '', '/site/scenarios?name=ward_b')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'ward_b' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/site/simulation/definition')
   })
 
   it('runs the published version shown, or a library scenario as it is', async () => {
@@ -308,7 +329,7 @@ describe('scenarios', () => {
     expect(runAsked(fetchMock)).toEqual({ scenario: 'ward_b', mode: 'live', version: '1' })
     unmount()
     vi.restoreAllMocks()
-    window.history.replaceState({}, '', '/site/scenarios')
+    window.history.replaceState({}, '', '/site/simulation/definition')
     fetchMock = serve()
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: /crossing_paths/ }))
@@ -317,17 +338,17 @@ describe('scenarios', () => {
     expect(runAsked(fetchMock)).toEqual({ scenario: 'crossing_paths', mode: 'live' })
   })
 
-  it('waits for a first run to set up its floor, then opens the map on it', async () => {
+  it('waits for a first run to set up its floor, then shows the map on it', async () => {
     const fetchMock = serve()
     const inner = fetchMock.getMockImplementation()
     let checks = 0
     fetchMock.mockImplementation(async (url, options = {}) => {
       const json = (body, status = 200) => ({ ok: true, status, json: async () => body })
       if (url === '/api/sim/runs/' && options.method === 'POST') return json({ id: 13, location: null, status: 'requested' }, 201)
-      if (url === '/api/sim/runs/live/') return json({ run: checks ? { id: 13, scenario_name: 'ward_b', status: 'running', stop_requested: false } : null })
-      if (url === '/api/sim/runs/13/') {
+      if (url === '/api/sim/runs/live/') {
         checks += 1
-        return json({ id: 13, status: 'running', location: checks > 1 ? { site: 'Sim ward_b', floor: 'Ground', floor_id: 5 } : null })
+        return json({ run: { id: 13, scenario_name: 'ward_b', status: 'running', stop_requested: false,
+          location: checks > 2 ? { site: 'Sim ward_b', floor: 'Ground', floor_id: 5 } : null } })
       }
       return inner(url, options)
     })
@@ -335,13 +356,30 @@ describe('scenarios', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Run' })) })
-    expect(tab.say.mock.calls[0][0]).toMatch(/Run 13 \(ward_b\) is setting up its floor/)
-    expect(await screen.findByText('Run 13 started: setting up its floor…')).toBeTruthy()
-    await waitFor(() => expect(tab.go).toHaveBeenCalledTimes(1), { timeout: 4000 })
-    expect(tab.go.mock.calls[0][0]).toMatch(/\/operator\/map\?floor=5&/)
-    expect(checks).toBe(2)
-    expect(screen.queryByText('Run 13 started: setting up its floor…')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Stop Run 13' })).toBeTruthy()
+    expect(await screen.findByText(/Run 13 \(ward_b\) is setting up its floor/)).toBeTruthy()
+    const map = await screen.findByTitle('Operator map: run 13', {}, { timeout: 6000 })
+    expect(map.getAttribute('src')).toMatch(/\/operator\/map\?floor=5&/)
+    expect(screen.queryByText(/is setting up its floor/)).toBeNull()
+  }, 10000)
+
+  it('says how the run shown has ended, and with no run going says how to start one', async () => {
+    const fetchMock = serve()
+    const inner = fetchMock.getMockImplementation()
+    let going = true
+    fetchMock.mockImplementation(async (url, options = {}) => {
+      const json = (body) => ({ ok: true, status: 200, json: async () => body })
+      if (url === '/api/sim/runs/live/') return json({ run: going ? { id: 9, scenario_name: 'crossing_paths', status: 'running', stop_requested: false, location: { site: 'Library crossing', floor: 'Ground', floor_id: 3 } } : null })
+      if (url === '/api/sim/runs/9/') return json({ id: 9, scenario_name: 'crossing_paths', status: 'failed', result: { failure: 'the broker went away' } })
+      return inner(url, options)
+    })
+    window.history.replaceState({}, '', '/site/simulation/run')
+    render(<App />)
+    expect(await screen.findByTitle('Operator map: run 9')).toBeTruthy()
+    going = false
+    expect(await screen.findByText(/Run 9 \(crossing_paths\) has failed: the broker went away/, {}, { timeout: 4000 })).toBeTruthy()
+    expect(screen.queryByTitle('Operator map: run 9')).toBeNull()
+    expect(screen.getByRole('link', { name: 'See its results' }).getAttribute('href')).toBe('/site/simulation/results')
+    expect(screen.getByText(/Start one from/)).toBeTruthy()
   }, 10000)
 
   it('stops the run it started, then says when it has ended', async () => {
@@ -362,6 +400,9 @@ describe('scenarios', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await screen.findByText('No problems.')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Run' })) })
+    await screen.findByTitle('Operator map: run 12')
+    fireEvent.click(screen.getByRole('link', { name: 'Definition' }))
+    fireEvent.click(await screen.findByRole('button', { name: /ward_b/ }))
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Stop Run 12' })) })
     expect(stopped).toBe(true)
     expect(screen.getByText('Stopping run 12…')).toBeTruthy()
@@ -384,7 +425,7 @@ describe('scenarios', () => {
     expect(screen.queryByText(/Run 9 has ended/)).toBeNull()
   })
 
-  it('closes the new tab again if the run is refused', async () => {
+  it('stays on Definition, saying why, if the run is refused', async () => {
     const fetchMock = serve()
     const inner = fetchMock.getMockImplementation()
     fetchMock.mockImplementation(async (url, options = {}) => (url === '/api/sim/runs/' && options.method === 'POST'
@@ -395,8 +436,7 @@ describe('scenarios', () => {
     await screen.findByText('No problems.')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Run' })) })
     expect(await screen.findByText('ward_b has nothing to run yet.')).toBeTruthy()
-    expect(tab.go).not.toHaveBeenCalled()
-    expect(tab.close).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/site/simulation/definition')
   })
 
   it('offers to stop a live run that is in the way, and says when it has ended', async () => {
@@ -414,7 +454,6 @@ describe('scenarios', () => {
     await screen.findByText('No problems.')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Run' })) })
     expect(await screen.findByText(/Run 7 \(crossing_paths\) is still going/)).toBeTruthy()
-    expect(tab.close).toHaveBeenCalledTimes(1)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop run 7' })) })
     expect(stopped).toBe(true)
     expect(screen.getByText('Stopping run 7…')).toBeTruthy()

@@ -1,4 +1,4 @@
-"""The route graph as YAML, for the Maps page's editor. It is written the way a simulator floor writes its
+"""The route graph as YAML, for the Sites page's YAML editor. It is written the way a simulator floor writes its
 graph (apps.sim.scenario), so a layout reads the same in both and can be copied from one to the other:
 
     nodes:                 # metres, x right and y up

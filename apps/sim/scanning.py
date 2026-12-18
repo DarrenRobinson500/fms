@@ -1,8 +1,9 @@
 """A simulated robot scanning its floor (ICD Draft 4, Maps: Scanning a floor), so the FMS's side can be tried and
 tested without Gazebo.
 
-The robot's lidar is the scenario's own walls: every second it casts rays from where it is, up to SCAN_RANGE_M, over
-the grid the simulator draws from the walls (apps.sim.setup.render_grid), and keeps what each ray saw: free up to
+The robot's lidar is the walls of the scenario's floor: every second it casts rays from where it is, up to
+SCAN_RANGE_M, over that floor's map (the Sites page grid it was copied from; for an older world, the grid drawn from
+its walls, apps.sim.setup.render_grid), and keeps what each ray saw: free up to
 the first wall, the wall itself. Cells it has not seen are unknown, as in a real map. The scan's frame is the
 scenario's, so a starting pose sent with startMapping is taken but changes nothing: the simulated robot already
 knows where it is.
@@ -32,7 +33,20 @@ NEAR_NODE_M = 1.0
 
 
 def truth_grid(floor):
-    """The floor's walls as cells (row 0 at the top), and its resolution."""
+    """The floor's walls as cells (row 0 at the top), and its resolution: the grid of the Sites page map it was
+    read from (CONVENTIONS 160), unknown cells taken as free; or, for an older world, drawn from its walls."""
+    if floor.map_version:
+        from apps.map.models import MapVersion
+        version = MapVersion.objects.filter(pk=floor.map_version).first()
+        if version is not None and version.width_cells:
+            version.grid_image.open('rb')
+            try:
+                data = version.grid_image.read()
+            finally:
+                version.grid_image.close()
+            with Image.open(io.BytesIO(data)) as img:
+                cells = np.asarray(img.convert('L'), dtype=np.uint8)
+            return np.where(cells < 128, OCCUPIED, FREE).astype(np.uint8), version.resolution_m
     from apps.sim.setup import render_grid
     _, pgm = render_grid(floor)
     with Image.open(io.BytesIO(pgm)) as img:

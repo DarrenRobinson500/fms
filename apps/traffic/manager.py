@@ -283,6 +283,30 @@ class Traffic:
             key = robot_key(r.manufacturer, r.serial)
             self.robots[key] = Entry(key, r, version.floor_id, traffic_map(version.pk, passing),
                                      routing.routes(version, r.model, self.narrowed.get(version.floor_id, frozenset())))
+        self._drop_plans_off_the_map(now)
+
+    def _drop_plans_off_the_map(self, now):
+        """A plan whose route is not on its robot's current map is dropped, with what it holds: its map has
+        changed under it (a new version published while it was offline, a plan taken over from another fleetcore,
+        restore). Kept, it could be neither followed nor timed (snapshot), and fleetcore halted on it. The robot keeps
+        the node it is on; a mission it had is followed by the dispatcher as for any robot that lost its order."""
+        for key, plan in list(self.plans.items()):
+            entry = self.robots.get(key)
+            if entry is None:
+                continue
+            edges, positions = entry.tmap.edges, entry.tmap.positions
+            if all(n in positions for n in plan.nodes) and all(
+                    (a, b) in edges for a, b in zip(plan.nodes, plan.nodes[1:])):
+                continue
+            keep = self._occupied(key)
+            for resource in list(self.held.get(key, ())):
+                if resource not in keep:
+                    self._free(key, resource, now)
+            del self.plans[key]
+            self.waits.pop(key, None)
+            self.changed = True
+            fleetlog.log(logger, logging.WARNING, 'plan dropped: its route is not on the current map', robot=key,
+                         order=plan.order_id)
 
     def _view(self, entry, state, now):
         when = reported_at(state)

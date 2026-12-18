@@ -2,6 +2,8 @@
 can traverse; S3 adds robots, their live state and events.
 
 Capability is data, not robot type (FMS spec section 1): a model lists what it can do."""
+import re
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -29,7 +31,14 @@ def validate_capabilities(value):
 class RobotModel(models.Model):
     """A kind of robot: its size, speed, payload, what it can do, and its traversability profile, which
     filters the route graph per model (FMS-MAP-06): an edge narrower than `min_run_width_m` is not one this
-    model may use. Distances in metres, speeds in metres a second."""
+    model may use. Distances in metres, speeds in metres a second.
+
+    One set of robot models serves real robots and scenarios alike (CONVENTIONS 159). Each is a versioned
+    document (`apps.sim`'s robot models, named by `key`): this row is its latest published version, written when
+    it is published (or, for the library's, from its file), never edited directly. Only the charge levels have a
+    quick edit, which publishes a version of its own."""
+    key = models.CharField(max_length=64, unique=True, help_text='What scenarios name it by: lower-case letters, '
+                                                                  'digits and _. The key of its document.')
     name = models.CharField(max_length=100, unique=True)
     footprint_length_m = models.FloatField()
     footprint_width_m = models.FloatField()
@@ -48,6 +57,10 @@ class RobotModel(models.Model):
     docking_precision_m = models.FloatField(default=0.01)
     sensor_range_m = models.FloatField(default=3.0, help_text='How far it sees obstacles: what it passes within '
                                        'this of counts as observed (FMS spec 5).')
+    # How it moves and what its lamp gives: the simulator drives its robots by these, and they describe the robot.
+    accel_mps2 = models.FloatField(default=0.5, help_text='How quickly it speeds up and slows down.')
+    turn_rate_rps = models.FloatField(default=1.0, help_text='How fast it turns on the spot, in radians a second.')
+    lamp_irradiance_w_m2 = models.FloatField(default=0, help_text='UV lamp irradiance at 1 m, in watts a square metre.')
     capabilities = models.JSONField(default=list, validators=[validate_capabilities])
     # Energy (FMS-NRG-01): what the FMS uses to predict a mission's energy. Power in watts.
     battery_capacity_wh = models.FloatField(default=1000, help_text='Usable battery energy when full.')
@@ -90,6 +103,11 @@ class RobotModel(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.key:   # a key made from the name: 'AMR prototype (sim)' is amr_prototype_sim
+            self.key = re.sub(r'[^a-z0-9]+', '_', self.name.lower()).strip('_')[:64] or 'model'
+        super().save(*args, **kwargs)
 
 
 class Robot(models.Model):

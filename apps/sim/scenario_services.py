@@ -1,12 +1,13 @@
-"""Scenarios, floors and robot models made on the site (the Scenarios page): created blank or as a copy, then
-versions (apps.sim.models). A draft is saved as it is typed and can be used straight away; publishing freezes
-it. The library (scenarios/ and its floors/ and robot_models/) is read-only here and used as if published: copy
-one to change it, and download one to add it to the library through the repository.
+"""Scenarios (the Scenarios page) and robot models (the Robot models page) made on the site: created blank or as
+a copy, then versions (apps.sim.models). A draft is saved as it is typed and can be used straight away; publishing
+freezes it. The library (scenarios/ and its robot_models/) is read-only here and used as if published: copy one to
+change it, and download one to add it to the library through the repository.
 
-Which floor and robot models a scenario uses (compose()):
-- its draft: the drafts of the parts it names, where they have one, else their latest published versions;
-- a published version: the world it was published with, the latest published parts of the time. A published
-  scenario may name only parts with a published version (or the library's).
+A scenario's floor is a floor of the Sites page (apps.sim.floors, CONVENTIONS 160). Which floor and robot models
+it uses (compose()):
+- its draft: the floor's draft map if it has one, else its published map; each robot model's published version;
+- a published version: the world it was published with, the published map and models of the time. A published
+  scenario may name only a floor with a published map.
 Every run stores the whole world it ran and whether any of it was a draft.
 
 check() is what the editor shows as you type: the problems with their lines, warnings, and what the text
@@ -34,12 +35,12 @@ description: What this scenario shows.
 seed: 1
 duration_min: 60            # simulated minutes
 speed: 10                   # live runs: times real time
-site: {site}               # a site of its own: the simulator never touches a real one
-floor: small_loop           # a floor from the Floors tab
-robots:                     # model: one from the Robot models tab
-  - {{count: 2, serial: 'R{{:02d}}', model: tug, nodes: [A, B]}}
+site: {site}               # a site of its own for its runs: the simulator never touches a real one
+floor: {floor}           # a floor of the Sites page, as Site / Floor: a run copies its map
+robots:                     # model: one from the Robot models page, by key
+  - {{count: 2, serial: 'R{{:02d}}', model: tug, nodes: [{nodes}]}}
 missions:                   # one every every_s until the run ends, between random pairs of the stations
-  - {{every_s: 60, stations: [Pharmacy, Ward 3]}}
+  - {{every_s: 60, stations: [{stations}]}}
 """,
     Kind.FLOOR: """name: {title}               # as the FMS shows it
 level: 0
@@ -136,11 +137,29 @@ def text_of(record):
 
 
 @transaction.atomic
-def create(user, name, copy_from=None, version=None, kind=Kind.SCENARIO, text=None, reason=None):
-    """A new site scenario, floor or robot model: blank (a working example to change) or a copy of another of the
-    same kind's published text (or of one of its versions). A scenario's name and site are its own, and so is a
-    robot model's name. text: the draft to start from instead (a floor made from a real map, say), with the
-    reason to audit."""
+def _blank_scenario(name, floor):
+    """A new scenario's text: on the floor named (Site / Floor; the library's small_loop if none), its robots
+    starting on two of the floor's nodes and missions between two of its stations."""
+    from .scenario import diagnose_part
+    nodes, stations = 'A, B', 'Pharmacy, Ward 3'
+    floor = floor or 'small_loop'
+    text = draft_part(Kind.FLOOR, floor)
+    spec = diagnose_part(Kind.FLOOR, text)[0] if text else None
+    if spec is not None and spec.nodes:
+        from .layouts import _flow
+        keys = list(spec.nodes)[:2]
+        nodes = ', '.join(_flow(k) for k in keys)
+        names = [st.name for st in spec.stations if st.kind != 'charger'][:2] or [st.name for st in spec.stations][:2]
+        if len(names) == 2:
+            stations = ', '.join(_flow(n) for n in names)
+    return TEMPLATES[Kind.SCENARIO].format(name=name, site=f'Sim {name}', floor=floor, nodes=nodes, stations=stations)
+
+
+def create(user, name, copy_from=None, version=None, kind=Kind.SCENARIO, text=None, reason=None, floor=None):
+    """A new site scenario or robot model: blank (a working example to change) or a copy of another of the same
+    kind's published text (or of one of its versions). A scenario's name and site are its own, and so is a robot
+    model's name. text: the draft to start from instead, with the reason to audit. floor: a blank scenario's
+    floor (Site / Floor), to try that floor."""
     label = LABELS[kind]
     if not NAME_RE.match(name or '') or name in RESERVED or len(name) > 64:
         raise ScenarioRefused('A name is lower-case letters, digits and _, such as ward_b_layout.')
@@ -149,6 +168,8 @@ def create(user, name, copy_from=None, version=None, kind=Kind.SCENARIO, text=No
     title = name.replace('_', ' ')
     if text is not None:
         pass
+    elif copy_from is None and kind == Kind.SCENARIO:
+        text = _blank_scenario(name, floor)
     elif copy_from is None:
         text = TEMPLATES[kind].format(name=name, site=f'Sim {name}', title=title)
     else:
@@ -201,22 +222,36 @@ def discard_draft(user, record, reason=''):
     draft.delete()
 
 
-def _unpublished(text, kind):
-    """For publishing a scenario: [{message, line}] for each part it names that has nothing published."""
+def _unpublished(text, kind, publishing=True):
+    """[{message, line}] for each part a scenario names that has nothing published: any, for publishing it; a
+    robot model, for a draft too (runs use only published robot models)."""
     data = _safe(text)
     if kind != Kind.SCENARIO or not isinstance(data, dict):
         return []
     tree = _tree(text)
     out = []
-    named = [(Kind.FLOOR, data.get('floor'), ('floor',))]
-    named += [(Kind.ROBOT_MODEL, k, ('robots', i, 'model')) for k, i in _model_keys(data)]
+    ref = data.get('floor')
+    if isinstance(ref, str):
+        from . import floors
+        floor = floors.find(ref)
+        where = line_of(tree, ('floor',))
+        if floor is None:
+            out.append({'message': f'There is no floor {ref}: name a floor of the Sites page as Site / Floor.',
+                        'line': where})
+        elif publishing and floors.published_version(floor) is None:
+            out.append({'message': f'{ref} has no published map yet: a draft scenario can run on its draft, but a '
+                                   f'published one keeps a published map.', 'line': where})
+        elif floors.text(ref, drafts=not publishing) is None:
+            out.append({'message': f'{ref} has no map to run on yet: it needs a grid (a scan, or an upload).',
+                        'line': where})
+    named = [(Kind.ROBOT_MODEL, k, ('robots', i, 'model')) for k, i in _model_keys(data)]
     for part_kind, key, path in named:
         if not isinstance(key, str):
             continue
         part = find(part_kind, key)
         if part is not None and not part.yaml:
-            out.append({'message': f'The {LABELS[part_kind]} {key} is only a draft: publish it first (a published '
-                                   f'scenario uses only published floors and robot models).',
+            why = 'runs use only published robot models, as real robots do'
+            out.append({'message': f'The {LABELS[part_kind]} {key} is only a draft: publish it first ({why}).',
                         'line': line_of(tree, path)})
     return out
 
@@ -247,13 +282,24 @@ def publish(user, record, text=None, reason=''):
     record.save()
     audit.record(user, 'publish', record, before, {**audit.snapshot(record), 'version': draft.number},
                  reason=reason)
+    if record.kind == Kind.ROBOT_MODEL:
+        # The FMS's RobotModel is the latest published version; the next draft starts as a copy of it.
+        from .robot_models import ModelRefused, write_row
+        try:
+            write_row(record.name, draft.yaml, user, reason=f'published v{draft.number}' + (f': {reason}' if reason else ''))
+        except ModelRefused as exc:
+            raise ScenarioRefused(str(exc)) from exc
+        _new_draft(user, record, draft.yaml)
     return draft
 
 
 def published_part(kind, key):
-    """A part's text as published scenarios use it: the latest published version of one made here, or the
-    library's (its file, even before sync() has copied it in)."""
+    """A part's text as published scenarios use it: a floor's published map (apps.sim.floors); a robot model's
+    latest published version, or the library's (its file, even before sync() has copied it in)."""
     from .scenario import library_part
+    if kind == Kind.FLOOR:
+        from . import floors
+        return floors.text(key, drafts=False)
     record = SimScenario.objects.filter(kind=kind, name=key).first()
     if record is not None:
         return record.yaml or None
@@ -261,10 +307,13 @@ def published_part(kind, key):
 
 
 def draft_part(kind, key):
-    """A part's text as drafts use it: its draft if it has one, else as published_part()."""
-    record = SimScenario.objects.filter(kind=kind, name=key).first()
-    draft = draft_of(record) if record is not None else None
-    return draft.yaml if draft is not None else published_part(kind, key)
+    """A part's text as drafts use it: a floor's draft map if it has one (to try a floor before it goes live),
+    else as published_part(). A robot model is always its published version, as real robots use it
+    (CONVENTIONS 159)."""
+    if kind == Kind.FLOOR:
+        from . import floors
+        return floors.text(key, drafts=True)
+    return published_part(kind, key)
 
 
 def _parts(text, drafts):
@@ -273,10 +322,10 @@ def _parts(text, drafts):
     file = _safe(text) or {}
 
     def which(kind, key):
+        if kind == Kind.FLOOR:
+            from . import floors
+            return floors.part(key, drafts)
         part = find(kind, key)
-        draft = draft_of(part) if (drafts and part is not None) else None
-        if draft is not None:
-            return {'name': key, 'version': draft.number, 'sha256': draft.sha256, 'draft': True}
         latest = part.versions.filter(status=ScenarioVersion.Status.PUBLISHED).order_by('-number').first() if part else None
         return {'name': key, 'version': latest.number if latest else None, 'sha256': part.sha256 if part else None,
                 'draft': False}
@@ -322,20 +371,23 @@ def schemas():
     that check the text, so a suggestion never disagrees with a check. A scenario's floor and robot models are
     offered from those that can be used now."""
     from .scenario import FloorSpec, RobotModelSpec, ScenarioFile
-    usable = {kind: sorted(r.name for r in SimScenario.objects.filter(kind=kind).prefetch_related('versions')
-                           if r.runnable)
-              for kind in (Kind.FLOOR, Kind.ROBOT_MODEL)}
+    from . import floors
+    from .scenario import PART_DIRS
+    usable = {Kind.ROBOT_MODEL: sorted(r.name for r in SimScenario.objects.filter(kind=Kind.ROBOT_MODEL)
+                                       if r.yaml),   # runs use published models
+              Kind.FLOOR: floors.choices() + sorted(p.stem for p in PART_DIRS['floor'].glob('*.yaml'))}
     scenario = ScenarioFile.model_json_schema()
     props = scenario['properties']
     if usable[Kind.FLOOR]:
         props['floor'] = {**props['floor'], 'enum': usable[Kind.FLOOR],
-                          'description': 'The floor it runs on: one from the Floors tab.'}
+                          'description': 'The floor it runs on: Site / Floor, from the Sites page (or a library '
+                                         'floor by key).'}
     if usable[Kind.ROBOT_MODEL]:
         for definition in ('RobotSpec', 'RobotGroup'):
             fields = scenario.get('$defs', {}).get(definition, {}).get('properties', {})
             if 'model' in fields:
                 fields['model'] = {**fields['model'], 'enum': usable[Kind.ROBOT_MODEL],
-                                   'description': 'Its robot model: one from the Robot models tab.'}
+                                   'description': 'Its robot model: one from the Robot models page.'}
     return {Kind.SCENARIO: scenario, Kind.FLOOR: FloorSpec.model_json_schema(),
             Kind.ROBOT_MODEL: RobotModelSpec.model_json_schema()}
 
@@ -376,7 +428,7 @@ def check(text, name=None, kind=Kind.SCENARIO, publishing=False):
         return _check_part(text, name, kind)
     from .setup import ownership_problems
 
-    unpublished = _unpublished(text, kind) if publishing else []
+    unpublished = _unpublished(text, kind, publishing)
     scenario, errors = diagnose(text, published_part if publishing else draft_part)
     errors = [{'message': p['message'], 'line': p['line']} for p in errors]
     if unpublished:   # said plainly, in place of "there is no floor ..."
@@ -389,6 +441,7 @@ def check(text, name=None, kind=Kind.SCENARIO, publishing=False):
             errors.append({'message': f'The name must stay {name}: to make another scenario, copy this one.',
                            'line': line_of(tree, ('name',))})
         errors.extend({'message': m, 'line': line_of(tree, path)} for m, path in ownership_problems(scenario))
+        errors.extend({'message': m, 'line': line_of(tree, ('floor',))} for m in _floor_problems(text, scenario))
         others = [s.name for s in SimScenario.objects.filter(kind=Kind.SCENARIO).exclude(name=scenario.name)
                   if _site_of(s) == scenario.site]
         if others:   # listed under the editor, not marked on the site: line
@@ -397,16 +450,37 @@ def check(text, name=None, kind=Kind.SCENARIO, publishing=False):
                              'line': None})
     if not publishing:
         warnings.extend(_draft_parts(text, tree))
+    shown = preview(scenario) if scenario is not None else None
+    if shown is not None:   # where its floor is on the Sites page, for the link to it
+        from . import floors
+        ref = (_safe(text) or {}).get('floor')
+        floor = floors.find(ref) if isinstance(ref, str) else None
+        shown['floor_ref'] = floors.ref_of(floor) if floor is not None else None
     return {'errors': errors, 'warnings': warnings, 'description': scenario.description if scenario else '',
-            'preview': preview(scenario) if scenario is not None else None}
+            'preview': shown}
+
+
+def _floor_problems(text, scenario):
+    """A run copies its floor into the scenario's own site: so the floor may be neither on that site nor on another
+    the simulator made for runs."""
+    from . import floors
+    from .setup import _site_is_ours
+    ref = (_safe(text) or {}).get('floor')
+    floor = floors.find(ref) if isinstance(ref, str) else None
+    if floor is None:
+        return []
+    if floor.site.name == scenario.site:
+        return [f'The floor is on {scenario.site}, the site its runs are copied to: name another site (site:) for '
+                f'its runs.']
+    if _site_is_ours(floor.site):
+        return [f'{floor.site.name} is a site the simulator made for runs: name the floor they were copied from.']
+    return []
 
 
 def _check_part(text, name, kind):
-    """check() for a floor or robot model: its own problems, and for a robot model, a name no other model has
-    and no real robot's model has. A floor is drawn; a robot model is summed up."""
-    from apps.robot.models import Robot
-
-    from .setup import MANUFACTURER
+    """check() for a floor or robot model: its own problems, and for a robot model, a name no other model has.
+    A floor is drawn; a robot model is summed up."""
+    from apps.robot.models import RobotModel
     spec, found = diagnose_part(kind, text)
     errors = [{'message': p['message'], 'line': p['line']} for p in found]
     warnings = []
@@ -419,12 +493,16 @@ def _check_part(text, name, kind):
         if same:
             errors.append({'message': f'The robot model {same[0]} is already called {spec.name}: give this one a name '
                                       f'of its own.', 'line': line_of(tree, ('name',))})
-        if Robot.objects.filter(model__name=spec.name).exclude(manufacturer=MANUFACTURER).exists():
-            errors.append({'message': f'{spec.name} is the name of a model real robots use: give this one a name of '
+        elif RobotModel.objects.filter(name=spec.name).exclude(key=name).exists():
+            errors.append({'message': f'Another robot model is already called {spec.name}: give this one a name of '
                                       f'its own.', 'line': line_of(tree, ('name',))})
-    if used_by:
+    if used_by and kind == Kind.FLOOR:
         warnings.append({'message': f'Used by {", ".join(used_by)}: their drafts use this {LABELS[kind]}\'s draft as it '
                                     f'is now; their published versions keep the version they were published with.',
+                         'line': None})
+    elif used_by:
+        warnings.append({'message': f'Used by {", ".join(used_by)}: their runs use this robot model\'s latest published '
+                                    f'version; their published versions keep the version they were published with.',
                          'line': None})
     if spec is None:
         return {'errors': errors, 'warnings': warnings, 'description': '', 'preview': None}
@@ -440,14 +518,11 @@ def _draft_parts(text, tree):
     out = []
     parts = _parts(text, drafts=True)
     floor = parts['floor']
-    if floor['name'] and floor['draft']:
-        out.append((Kind.FLOOR, floor, ('floor',)))
-    firsts = dict(_model_keys(_safe(text) or {}))
-    out += [(Kind.ROBOT_MODEL, m, ('robots', firsts.get(m['name'], 0), 'model')) for m in parts['robot_models']
-            if m['draft']]
-    return [{'message': f'Uses the draft of the {LABELS[k]} {p["name"]} (v{p["version"]}): runs of this draft use it '
-                        f'as it is now; publishing this scenario takes its latest published version instead.',
-             'line': line_of(tree, path)} for k, p, path in out]
+    if floor.get('name') and floor.get('draft'):
+        out.append({'message': f'Runs on the draft map of {floor["name"]}: runs of this draft use it as it is now; '
+                               f'publishing this scenario takes the published map instead.',
+                    'line': line_of(tree, ('floor',))})
+    return out
 
 
 def _title(record):

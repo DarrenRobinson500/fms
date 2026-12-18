@@ -21,7 +21,7 @@ export default function RunInTheWay({ running, onEnded, onDismiss }) {
       if (res.ok && !['requested', 'running'].includes(res.data.status)) return onEnded(running)
       if (Date.now() - since > GIVE_UP_AFTER_MS) {
         setState('failed')
-        return setError(`Run ${running.id} has not ended yet: see the Simulator page.`)
+        return setError(`Run ${running.id} has not ended yet: see the Results page.`)
       }
       waitForEnd(since)
     }, CHECK_EVERY_MS)

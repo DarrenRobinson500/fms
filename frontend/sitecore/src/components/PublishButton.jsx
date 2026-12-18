@@ -6,7 +6,7 @@ const LISTED = 8   // warnings written out in the question; a browser cuts a lon
 // Why the draft cannot be published by this person, or '' if it can. The server refuses for the same reasons.
 function blocked(checks) {
   const [first, ...more] = checks.findings.filter(f => f.level === 'error')
-  if (first) return first.message + (more.length ? ` And ${more.length} more: see the checks on the Maps page.` : '')
+  if (first) return first.message + (more.length ? ` And ${more.length} more: see the checks under YAML, with Edit on.` : '')
   if (checks.zones_changed && checks.edited_by_you) return 'Its zones differ from the published map and you have changed this draft, so someone else must publish it.'
   return ''
 }
@@ -38,7 +38,7 @@ export default function PublishButton({ version, number, unsaved, behind, rechec
       `Publish v${number}? It becomes the live map, and robots are sent it.`,
       behind,
       warnings.length && `The checks found ${warnings.length} warning(s):\n${warnings.slice(0, LISTED).join('\n')}`
-        + (more > 0 ? `\nand ${more} more: see the checks on the Maps page.` : ''),
+        + (more > 0 ? `\nand ${more} more: see the checks under YAML, with Edit on.` : ''),
     ].filter(Boolean).join('\n\n'))
   }
   const publish = async () => {

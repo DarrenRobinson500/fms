@@ -3,8 +3,8 @@ from django.urls import path
 
 from . import views
 
-# Scenarios, floors and robot models each have the same calls.
-KINDS = (('scenarios', 'scenario'), ('floors', 'floor'), ('robot-models', 'robot_model'))
+# Scenarios and robot models each have the same calls. Floors are the Sites page's (CONVENTIONS 160).
+KINDS = (('scenarios', 'scenario'), ('robot-models', 'robot_model'))
 
 
 def _documents(prefix, kind):
@@ -20,7 +20,11 @@ def _documents(prefix, kind):
     ]
 
 
-urlpatterns = [p for prefix, kind in KINDS for p in _documents(prefix, kind)] + [
+urlpatterns = [
+    # Before the documents' <name>/: a key has no hyphen, so neither is ever taken for one.
+    path('robot-models/download-all/', views.RobotModelsDownloadView.as_view()),
+    path('robot-models/<str:name>/charge/', views.RobotModelChargeView.as_view()),
+] + [p for prefix, kind in KINDS for p in _documents(prefix, kind)] + [
     path('schemas/', views.SchemaView.as_view()),
     path('runs/', views.RunListView.as_view()),
     path('runs/live/', views.LiveRunView.as_view()),

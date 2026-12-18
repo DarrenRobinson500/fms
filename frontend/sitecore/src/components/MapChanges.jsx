@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
 import * as api from '../api'
-import { Preview } from './MapsPage'
+import { Preview } from './Preview'
 
-// Map changes (S9, FMS spec 5): what robots have seen that the map does not have, floor by floor. fleetcore
+// Map changes (S9, FMS spec 5): what robots have seen that the map does not have, for the floor selected on the Sites
+// page (its Map changes button). fleetcore
 // classifies each by how long it persists: a semi-static one narrows or closes its edges for a while (the
 // dynamic layer), a static one is proposed here for a person to approve into a new map version (never
 // automatically), and a hazard closes its edges until someone clears it. Approving and rejecting need
@@ -21,7 +22,7 @@ const hours = (s) => (s >= 86400 ? `${(s / 86400).toFixed(1)} days` : `${(s / 36
 
 function Panel({ title, children }) {
   return (
-    <section className="bg-surface border border-border rounded-lg p-4 space-y-3">
+    <section aria-label={title} className="border border-border rounded-lg p-4 space-y-3">
       <h2 className="text-sm font-semibold text-primary uppercase tracking-wide">{title}</h2>
       {children}
     </section>
@@ -158,11 +159,7 @@ function Staleness({ data }) {
   )
 }
 
-export default function MapChangesPage({ canPublish, canClear }) {
-  const [sites, setSites] = useState([])
-  const [floors, setFloors] = useState([])
-  const [siteId, setSiteId] = useState('')
-  const [floorId, setFloorId] = useState('')
+export default function MapChanges({ floorId, canPublish, canClear }) {
   const [openOnly, setOpenOnly] = useState(true)
   const [changes, setChanges] = useState([])
   const [selected, setSelected] = useState(null)
@@ -172,31 +169,13 @@ export default function MapChangesPage({ canPublish, canClear }) {
   const [staleness, setStaleness] = useState(null)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    api.getSites().then(res => {
-      if (!res.ok) return setError(res.error)
-      setSites(res.data)
-      if (res.data[0]) setSiteId(String(res.data[0].id))
-    })
-  }, [])
-  useEffect(() => {
-    setFloors([])
-    setFloorId('')
-    if (!siteId) return
-    api.getFloors(siteId).then(res => {
-      if (!res.ok) return
-      setFloors(res.data)
-      if (res.data[0]) setFloorId(String(res.data[0].id))
-    })
-  }, [siteId])
-
   const load = useCallback(async () => {
-    if (!floorId) return
     const [c, cur, st] = await Promise.all([api.getChanges(floorId, openOnly), api.getCurrent(floorId), api.getStaleness(floorId)])
     if (!c.ok) return setError(c.error)
+    setError('')
     setChanges(c.data)
     setStaleness(st.ok ? st.data : null)
-    if (cur.ok) {
+    if (cur.ok && cur.data?.version) {
       const v = cur.data.version
       setVersion(v)
       const g = await api.getGraph(v.id)
@@ -204,6 +183,7 @@ export default function MapChangesPage({ canPublish, canClear }) {
     }
   }, [floorId, openOnly])
   useEffect(() => { load() }, [load])
+  useEffect(() => { setSelected(null) }, [floorId])
 
   useEffect(() => {
     if (!selected) return setChange(null)
@@ -217,23 +197,11 @@ export default function MapChangesPage({ canPublish, canClear }) {
 
   return (
     <div className="space-y-4">
-      <ErrorText error={error} />
-      <div className="flex gap-3 items-center text-sm text-muted">
-        <label>Site{' '}
-          <select aria-label="Site" className={inputCls} value={siteId} onChange={e => setSiteId(e.target.value)}>
-            {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </label>
-        <label>Floor{' '}
-          <select aria-label="Floor" className={inputCls} value={floorId} onChange={e => setFloorId(e.target.value)}>
-            {floors.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
+      <Panel title="Map changes">
+        <ErrorText error={error} />
+        <label className="flex items-center gap-1 text-sm text-muted">
           <input type="checkbox" checked={openOnly} onChange={e => setOpenOnly(e.target.checked)} /> Open only
         </label>
-      </div>
-      <Panel title="Map changes">
         <table className="w-full text-sm">
           <thead className="text-left text-muted">
             <tr><th>Change</th><th>Class</th><th>Status</th><th>Where</th><th>Passes</th><th>Last seen</th></tr>

@@ -6,10 +6,10 @@ import NodeStation from './NodeStation'
 // Drawing a draft's route graph on its map. Draw: each click puts a node and joins it to the one before (on a
 // node it joins to that; on a path it goes into the path; on a station it is at that station). Select: click a
 // node or path to change it, drag a node to move it. Every change is made to the YAML (graphText), so the text
-// editor on the Maps page shows it and either can be used. On the Sites page only the drawing is shown.
+// editor (YAML, under the map) shows it and either can be used.
 //
 // yaml: the text's editor (useGraphText): apply(change) makes a change and says whether it could.
-// preview({ graph, overlay, hold, svgProps }): draws the map (MapsPage Preview).
+// preview({ graph, overlay, hold, svgProps }): draws the map (components/Preview).
 
 const near = (p, q) => Math.hypot(p.x - q.x_m, p.y - q.y_m)
 

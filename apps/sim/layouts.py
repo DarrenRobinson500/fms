@@ -1,16 +1,16 @@
-"""Copying a layout between a real floor's map and a simulator floor (step 3 of the scenario editor plan).
-Both write the route graph the same way (apps.map.graph_yaml); these deal with what differs:
+"""A real floor's map as a simulator floor (scenarios/floors/ format), which is how a scenario's world holds the floor
+it runs on (CONVENTIONS 160; apps.sim.floors). What differs between the two:
 
-- Where (0, 0) is: a simulator floor's map starts at (0, 0); a real map's grid starts at its origin.
+- Where (0, 0) is: a simulator floor's map starts at (0, 0); a real map's grid starts at its origin. A run copies
+  the grid with its corner at (0, 0), so the two agree.
 - Edge speeds: an edge with no max_speed is 1.0 m/s on a real map but the model's top speed on a simulator
-  floor, so a copy always writes each edge's speed where the source had one.
+  floor, so the text always writes each edge's speed.
 - Stations: a simulator floor defines its stations (with their kind); a real map names stations of its floor.
 - Doors and lifts: a simulator floor has no such nodes; they become plain waypoints.
-- Walls: a real map's walls are its scanned grid, which a simulator floor cannot hold; only the outline is
-  copied (the simulator's robots keep to the route graph, so walls only show in the picture).
+- Walls: a real map's walls are its grid, which the text does not hold (only the outline); the run copies the
+  grid itself (map_version:).
 
-Neither copy changes the other side's records: a simulator floor is made as a draft on the Scenarios page,
-and a real map gets the text in its draft's editor, to be checked and saved like any edit (decision 91)."""
+Nothing here changes the real floor (decision 91)."""
 import yaml
 
 from apps.map import graph
@@ -68,34 +68,6 @@ def floor_from_map(version):
         zones.append(zone)
     out.append('zones:' if zones else 'zones: []')
     out += [f'  - {_flow(z)}' for z in zones]
-    return '\n'.join(out) + '\n'
-
-
-def map_text_from_floor(spec, version, key):
-    """The Maps editor's YAML (apps.map.graph_yaml) for a real draft, from a simulator floor (a FloorSpec):
-    its route graph, stations, passing places and zones, moved onto the draft's grid. Stations keep their
-    kind, so the editor says if this floor's station of that name is another kind or missing."""
-    ox, oy = version.origin_x_m, version.origin_y_m
-    out = [f'# From the simulator floor {key} ({spec.name}). Edges the simulator ran at the model\'s top speed',
-           '# have no max_speed here: they would run at 1.0 m/s, the FMS default. Check each before saving.',
-           'nodes:                 # metres, x right and y up']
-    out += [f'  {_flow(k)}: [{_n(x + ox)}, {_n(y + oy)}]' for k, (x, y) in spec.nodes.items()] or ['  {}']
-    out.append('edges:')
-    for a, b, width, options in spec.edge_list():
-        kept = {k: v for k, v in (('max_speed', options.get('max_speed')), ('one_way', options.get('one_way'))) if v}
-        out.append(f'  - {_flow([a, b, _n(width)] + ([kept] if kept else []))}')
-    if not spec.edges:
-        out[-1] = 'edges: []'
-    out.append('stations:' if spec.stations else 'stations: []')
-    out += [f'  - {_flow({"name": s.name, "node": s.node, "kind": s.kind})}' for s in spec.stations]
-    out.append(f'passing: {_flow(list(spec.passing))}')
-    out += ['doors: []', 'lifts: []']
-    out.append('zones:' if spec.zones else 'zones: []')
-    for z in spec.zones:
-        zone = {'name': z.name, 'kind': z.kind, 'polygon': [[_n(x + ox), _n(y + oy)] for x, y in z.polygon]}
-        if z.parameters:
-            zone['parameters'] = z.parameters
-        out.append(f'  - {_flow(zone)}')
     return '\n'.join(out) + '\n'
 
 

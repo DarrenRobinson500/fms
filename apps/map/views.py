@@ -242,44 +242,24 @@ class GraphYamlCheckView(MapView):
         return Response(graph_yaml.check(version, str(request.data.get('yaml', ''))))
 
 
-class SimulateView(MapView):
-    """POST {name}: a simulator floor made from this version (apps.sim.layouts), as a draft on the Scenarios
-    page's Floors tab. Changes nothing on the real floor. Needs site.simulations."""
+class TryInScenarioView(MapView):
+    """POST {name}: a new draft scenario on this version's floor (Site / Floor), its robots and missions on the
+    floor's own nodes and stations, to try the floor in the simulator, before it goes live, say. A draft scenario
+    runs on the floor's draft map if it has one (CONVENTIONS 160). Changes nothing on the floor. Needs
+    site.simulations."""
     scoped_by = 'version'
     permission_classes = [IsAuthenticated, HasCapability('site', 'simulations')]
 
     def post(self, request, pk):
-        from apps.sim import layouts, scenario_services
-        from apps.sim.models import SimScenario
+        from apps.sim import scenario_services
+        from apps.sim.floors import ref_of
         version = get_object_or_404(MapVersion.objects.select_related('floor__site'), pk=pk)
         try:
             record = scenario_services.create(request.user, (request.data.get('name') or '').strip(),
-                                              kind=SimScenario.Kind.FLOOR, text=layouts.floor_from_map(version),
-                                              reason=f'from map version {version.pk}')
+                                              floor=ref_of(version.floor), reason=f'to try {ref_of(version.floor)}')
         except scenario_services.ScenarioRefused as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({'kind': record.kind, 'name': record.name}, status=status.HTTP_201_CREATED)
-
-
-class FromSimFloorView(MapView):
-    """GET ?floor=<key>: the editor's YAML for this draft from a simulator floor (its draft if it has one, else
-    what is published, or the library's), moved onto this version's grid. Changes nothing: the page puts it in the editor to check and save."""
-    scoped_by = 'version'
-    permission_classes = EDIT
-
-    def get(self, request, pk):
-        from apps.sim import layouts
-        from apps.sim.scenario import ScenarioError, diagnose_part
-        from apps.sim.scenario_services import draft_part
-        version = get_object_or_404(MapVersion, pk=pk)
-        key = request.query_params.get('floor', '')
-        text = draft_part('floor', key)
-        if text is None:
-            return Response({'detail': f'There is no simulator floor {key}.'}, status=status.HTTP_404_NOT_FOUND)
-        spec, problems = diagnose_part('floor', text)
-        if spec is None or problems:
-            return Response({'detail': f'The simulator floor {key} does not load.'}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({'yaml': layouts.map_text_from_floor(spec, version, key)})
 
 
 class GraphSchemaView(APIView):

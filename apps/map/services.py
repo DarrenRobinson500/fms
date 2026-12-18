@@ -63,6 +63,31 @@ def create_from_grid(user, floor, yaml_text, image_bytes, reason=''):
     return version
 
 
+def create_from_copy(user, floor, source, reason=''):
+    """A new draft for the floor with a copy of another version's grid, cell for cell, its corner at (0, 0): how
+    a simulator run copies the floor it runs on into a site of its own (CONVENTIONS 160). The route graph is the
+    caller's to write, moved by the same origin."""
+    source.grid_image.open('rb')
+    try:
+        png = source.grid_image.read()
+    finally:
+        source.grid_image.close()
+    normalised = {'png': png, 'sha256': source.grid_sha256, 'resolution_m': source.resolution_m, 'origin_x_m': 0.0,
+                  'origin_y_m': 0.0, 'origin_theta_rad': 0.0, 'width_cells': source.width_cells,
+                  'height_cells': source.height_cells}
+    yaml_text = (f'image: copy.png\nresolution: {source.resolution_m}\norigin: [0.0, 0.0, 0.0]\n'
+                 f'# copied from map version {source.pk}\n')
+    with transaction.atomic():
+        _drop_untouched_drafts(user, floor.pk)
+        current = MapCurrent.objects.filter(floor=floor).select_related('version').first()
+        version = MapVersion(floor=floor, reason=reason, created_by=user, based_on=current.version if current else None)
+        _set_grid(version, normalised, yaml_text)
+        version.save()
+        touch(user, version)
+        audit.record(user, 'create', version, None, version_snapshot(version), reason=reason)
+    return version
+
+
 def create_without_grid(user, floor, reason=''):
     """An empty draft for a floor no robot has scanned yet, so its route graph can be started (over a floor plan,
     say). The checks refuse to publish it until it has a grid. Only for a floor with nothing published: after
@@ -102,6 +127,12 @@ def _copy_graph(source, target):
 def _same_content(a, b):
     fields = ('grid_sha256', 'resolution_m', 'origin_x_m', 'origin_y_m', 'origin_theta_rad')
     return all(getattr(a, f) == getattr(b, f) for f in fields) and graph.export(a) == graph.export(b)
+
+
+def is_changed(draft):
+    """Whether a draft differs from the version it was copied from: the draft that follows each publish is a copy
+    until someone changes it."""
+    return draft.based_on_id is None or not _same_content(draft, draft.based_on)
 
 
 def _drop_untouched_drafts(user, floor_id, keep=None):

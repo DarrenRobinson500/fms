@@ -17,6 +17,13 @@ export function tablets(versions) {
     .sort((a, b) => a.number - b.number)
 }
 
+// Every version, in order of number, as tablets: [{ version, number, status }].
+export function allTablets(versions) {
+  const next = nextNumber(versions)
+  return versions.map(version => ({ version, number: version.number || next, status: statusOf(version) }))
+    .sort((a, b) => a.number - b.number)
+}
+
 // Whether a draft was started from a version other than the one now published: publishing it would undo what was
 // published since.
 export function isBehind(draft, versions) {

@@ -32,9 +32,12 @@ export const STATION_KINDS = [
 ]
 
 // Robot models (/api/robot/).
+// Robot models as the fleet uses them: each the latest published version of its document (CONVENTIONS 159). They are
+// changed as documents (the calls below, kind robot_model); charge levels have a quick change of their own.
 export const getRobotModels = () => request('/api/robot/models/')
-export const createRobotModel = (payload) => request('/api/robot/models/', { method: 'POST', body: JSON.stringify(payload) })
-export const updateRobotModel = (id, payload) => request(`/api/robot/models/${id}/`, { method: 'PATCH', body: JSON.stringify(payload) })
+export const setChargeLevels = (key, charge, reason) =>
+  request(`/api/sim/robot-models/${encodeURIComponent(key)}/charge/`, { method: 'POST', body: JSON.stringify({ charge, reason }) })
+export const ROBOT_MODELS_DOWNLOAD = '/api/sim/robot-models/download-all/'
 
 // Maps (/api/map/).
 const MAP = '/api/map'
@@ -72,11 +75,9 @@ export const deletePlan = (floorId) => request(`${MAP}/floors/${floorId}/plan/`,
 export const newDraft = (versionId, reason) => mapPost(`/versions/${versionId}/draft/`, { reason })
 export const deleteDraft = (versionId) => request(`${MAP}/versions/${versionId}/`, { method: 'DELETE' })
 export const getGraph = (versionId) => request(`${MAP}/versions/${versionId}/graph/`)
-// Copying a layout between a real map and a simulator floor (apps.sim.layouts).
-export const simulateVersion = (versionId, name) =>
-  request(`${MAP}/versions/${versionId}/simulate/`, { method: 'POST', body: JSON.stringify({ name }) })
-export const fromSimFloor = (versionId, floor) =>
-  request(`${MAP}/versions/${versionId}/from-sim-floor/?floor=${encodeURIComponent(floor)}`)
+// A new draft scenario on this version's floor, to try it in the simulator (CONVENTIONS 160).
+export const tryInScenario = (versionId, name) =>
+  request(`${MAP}/versions/${versionId}/try-in-scenario/`, { method: 'POST', body: JSON.stringify({ name }) })
 // The route graph as the editor's YAML (written as a simulator floor writes its graph).
 export const getGraphYaml = (versionId) => request(`${MAP}/versions/${versionId}/graph/yaml/`)
 export const putGraphYaml = (versionId, yaml, reason) =>
@@ -109,7 +110,6 @@ export const getUnregistered = () => request('/api/robot/robots/unregistered/')
 export const getRobotEvents = (id) => request(`/api/robot/robots/${id}/events/?page_size=20`)
 
 // Simulator (S4).
-export const getScenarios = () => request('/api/sim/scenarios/')
 export const getRuns = () => request('/api/sim/runs/')
 export const startRun = (payload) => request('/api/sim/runs/', { method: 'POST', body: JSON.stringify(payload) })
 export const getRun = (id) => request(`/api/sim/runs/${id}/`)
@@ -119,9 +119,9 @@ export const deleteRun = (id) => request(`/api/sim/runs/${id}/`, { method: 'DELE
 export const clearRuns = () => request('/api/sim/runs/', { method: 'DELETE' })
 export const getRunReport = (id) => request(`/api/sim/runs/${id}/report/`)
 
-// Scenarios, floors and robot models (the Scenarios page): each kind has the same calls. Site ones have a draft
+// Scenarios (the Scenarios page) and robot models (the Robot models page): each kind has the same calls. Site ones have a draft
 // (editable, and usable) and published versions (never change); the library is read-only.
-const KIND_PATHS = { scenario: 'scenarios', floor: 'floors', robot_model: 'robot-models' }
+const KIND_PATHS = { scenario: 'scenarios', robot_model: 'robot-models' }
 const base = (kind = 'scenario') => `/api/sim/${KIND_PATHS[kind]}`
 const enc = encodeURIComponent
 export const listDocuments = (kind) => request(`${base(kind)}/`)

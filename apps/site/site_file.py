@@ -1,6 +1,6 @@
 """Site files (step 4 of the scenario editor plan): a whole site as one YAML file, to keep, compare, or carry
-to another FMS. Exported from the Site files page; imported in two steps, a plan that shows what would change
-and an apply that makes exactly those changes.
+to another FMS. Exported from the site's panel on the Sites page (Export); imported there (Import) in two steps,
+a plan that shows what would change and an apply that makes exactly those changes.
 
     # FMS site file
     site: Hospital
@@ -10,14 +10,14 @@ and an apply that makes exactly those changes.
         level: 0
         stations:
           - {name: Pharmacy, kind: pickup, x: 1, y: 1, heading: 0}
-        route_graph:           # the floor's current map's route graph, as the Maps page writes it
+        route_graph:           # the floor's current map's route graph, as the Sites page's YAML writes it
           nodes:
             A: [1, 1]
           ...
 
 What an import may do, and no more: add and update the site, floors and stations (matched by name); and,
 where a floor's route graph differs from its current map's, make a new draft map version (from the current
-one, with the file's graph) for someone to check and publish on the Maps page. It never publishes a map,
+one, with the file's graph) for someone to check and publish on the Sites page. It never publishes a map,
 never deletes anything (what the file leaves out is kept, and the plan says so), and never touches robots.
 Everything it changes is audited, with the reason 'site file'."""
 import hashlib
@@ -59,7 +59,7 @@ def _map_of(floor):
 
 def export(site):
     """The site as a site file's text."""
-    out = [f'# FMS site file: {site.name}. Import it on the Site files page: plan, then apply.',
+    out = [f'# FMS site file: {site.name}. Import it on the Sites page (the site\'s Import): plan, then apply.',
            f'site: {_flow(site.name)}', f'time_zone: {site.time_zone}', 'floors:']
     floors = list(Floor.objects.filter(site=site).order_by('level', 'name'))
     for floor in floors:
@@ -255,7 +255,7 @@ def _route_graph(user, floor, data, act, errors):
     what = f'Route graph of {floor.name}'
     source = _map_of(floor)
     if source is None:
-        act(what, 'skip', 'the floor has no map yet: upload its ROS map on the Maps page, then import again')
+        act(what, 'skip', 'the floor has no map yet: reload its map from a ROS map on the Sites page, then import again')
         return
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     found = graph_yaml.check(source, text)
@@ -272,4 +272,4 @@ def _route_graph(user, floor, data, act, errors):
     label = f'v{source.number}' if source.number else f'draft {source.pk}'
     draft = services.new_draft(user, source, reason=REASON)
     services.import_graph(user, draft, found['graph'], reason=REASON)
-    act(what, 'draft', f'a new draft from map {label} with the file\'s route graph, to check and publish on the Maps page')
+    act(what, 'draft', f'a new draft from map {label} with the file\'s route graph, to check and publish on the Sites page')

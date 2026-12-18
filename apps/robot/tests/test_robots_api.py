@@ -3,10 +3,13 @@ import json
 import time
 
 from django.db import DatabaseError, connection, transaction
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.core.models import AuditLog
 from apps.core.tests.helpers import ApiMixin, make_user
+from apps.map.models import MapVersion
+from apps.site.models import Floor, Site
 from apps.robot.live import ONLINE, SEEN, UNKNOWN, state_key
 from apps.robot.models import Robot, RobotEvent, RobotEventChange, RobotModel
 
@@ -55,6 +58,16 @@ class RobotApiTest(RedisMixin, ApiMixin, APITestCase):
         self.redis.sadd(ONLINE, 'acme/R1')
         live = self.client.get(f'/api/robot/robots/{robot.pk}/').data['live']
         self.assertEqual((live['online'], live['battery']), (True, 71.5))
+
+    def test_each_robot_comes_with_the_floor_of_the_map_it_runs_on(self):
+        site = Site.objects.create(name='Hospital')
+        floor = Floor.objects.create(site=site, name='Ground', level=0)
+        version = MapVersion.objects.create(floor=floor, number=1, status=MapVersion.Status.PUBLISHED,
+                                            published_at=timezone.now())
+        make_robot(current_map_version=version)
+        make_robot(name='Tug 2', serial='R2')
+        floors = {r['name']: r['floor'] for r in self.client.get('/api/robot/robots/').data}
+        self.assertEqual(floors, {'Tug 1': floor.pk, 'Tug 2': None})
 
     def test_a_robot_silent_past_the_limit_is_shown_offline_even_without_the_watchdog(self):
         make_robot()
