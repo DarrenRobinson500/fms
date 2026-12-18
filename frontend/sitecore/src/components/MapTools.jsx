@@ -126,8 +126,7 @@ export function VersionActions({ version, floorId, canMap, canPublish, canSimula
   useEffect(() => { setReason(''); setName(''); setMade(null); setError('') }, [version.id])
   const draft = version.status === 'draft'
   const canRollBack = canPublish && !draft && !version.is_current
-  const canDelete = canMap && draft
-  if (!canRollBack && !canDelete && !canSimulate) return null
+  if (!canRollBack && !canSimulate) return null
   const run = async (call) => {
     const res = await call()
     if (!res.ok) return setError(res.error)
@@ -152,11 +151,6 @@ export function VersionActions({ version, floorId, canMap, canPublish, canSimula
           <button className={buttonCls} disabled={!reason.trim()}
             onClick={() => run(() => api.rollback(floorId, version.id, reason))}>Roll back to v{version.number}</button>
         </div>
-      )}
-      {canDelete && (
-        <button className={buttonCls} onClick={() => {
-          if (window.confirm('Delete this draft? What is drawn on it is lost.')) run(() => api.deleteDraft(version.id))
-        }}>Delete draft</button>
       )}
       {canSimulate && (
         <form onSubmit={tryIt} className="flex flex-wrap gap-2 items-center">

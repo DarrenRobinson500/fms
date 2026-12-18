@@ -140,6 +140,25 @@ function EditToggle({ on, onChange, unsaved }) {
   )
 }
 
+// Deletes the draft shown, once asked twice, beside Edit. The server refuses while a robot scans for it.
+function DeleteDraft({ version, onDeleted }) {
+  const [error, setError] = useState('')
+  useEffect(() => setError(''), [version.id])
+  const remove = async () => {
+    if (!window.confirm('Delete this draft? What is drawn on it is lost.')) return
+    const res = await api.deleteDraft(version.id)
+    if (!res.ok) return setError(res.error)
+    onDeleted()
+  }
+  return (
+    <span className="flex items-center gap-2 text-xs">
+      {error && <span className="text-danger">{error}</span>}
+      <button onClick={remove} title="Delete this draft"
+        className="px-2 py-0.5 rounded border border-transparent text-subtle hover:text-danger hover:border-border">Delete draft</button>
+    </span>
+  )
+}
+
 // A button that shows and hides a box, under the map.
 function ToggleButton({ on, onChange, children }) {
   return (
@@ -384,7 +403,12 @@ function FloorMap({ title, floor, stations, station, robot, canMap, canPublish, 
           )}
         </>
       ),
-      action: drafting && <EditToggle on={editing} onChange={setEditing} unsaved={unsaved} />,
+      action: drafting && (
+        <div className="flex items-center gap-1">
+          <DeleteDraft version={version} onDeleted={() => { setEditing(false); showCurrent() }} />
+          <EditToggle on={editing} onChange={setEditing} unsaved={unsaved} />
+        </div>
+      ),
     },
   )
 }

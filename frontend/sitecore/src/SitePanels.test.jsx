@@ -296,9 +296,10 @@ describe('the Sites page', () => {
       expect(JSON.parse(options.body)).toEqual({ version: 1, reason: 'v3 blocks the lift' })
     })
 
-    it('offers no roll back to the live map, and deletes the draft once asked twice', async () => {
-      const fetchMock = await openDraft()
-      showAll()
+    it('offers no roll back to the live map, and deletes the draft once asked twice, beside Edit', async () => {
+      const fetchMock = serve()
+      place({ kind: 'floor', id: 10 })
+      fireEvent.click(await screen.findByRole('button', { name: 'v4 · Draft' }))   // no need to edit it first
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
       fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }))
       expect(posted(fetchMock, u => u.endsWith('/versions/3/'))).toHaveLength(0)
@@ -333,9 +334,10 @@ describe('the Sites page', () => {
 
     it('offers nothing to do with a version until every version is shown, nor simulating without site.simulations', async () => {
       await openDraft()
-      expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Roll back/ })).toBeNull()
       showAll()
-      expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'v1 · Superseded' }))
+      expect(await screen.findByRole('button', { name: 'Roll back to v1' })).toBeTruthy()
       expect(screen.queryByLabelText('Scenario name')).toBeNull()
     })
 
