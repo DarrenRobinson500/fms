@@ -1,4 +1,4 @@
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -101,7 +101,9 @@ describe('the Sites page', () => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
   })
-  afterEach(() => vi.restoreAllMocks())
+  // Unmount before fetch is restored: the page's reads after an import, and its robots poll, would otherwise
+  // reach the real fetch once a test has ended.
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('has no Maps, Site files, Map changes or Robots pages', async () => {
     serve()
