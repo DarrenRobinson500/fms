@@ -4,6 +4,7 @@ import useTitle from '../../../shared/useTitle'
 import { acknowledgeAlert, getCurrentMap, getGraph, getOpenChanges } from '../api'
 import CancelAll from '../components/CancelAll'
 import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
+import RobotCamera, { AlertPicture } from '../components/RobotCamera'
 import SetPosition from '../components/SetPosition'
 import StopSimulation from '../components/StopSimulation'
 import { TONE_CLS, robotState, useFleetFeed } from '../useFleetFeed'
@@ -127,7 +128,7 @@ function RobotRow({ robot, colour, traffic, mission, selected, onSelect, names }
 // The floor's open alerts, each with Acknowledge until someone has. An alert about a condition stays listed
 // until the condition ends; one about an event clears when acknowledged. The feed brings the change back
 // within a few seconds, so an acknowledged one is marked at once meanwhile.
-function AlertsPanel({ alerts }) {
+function AlertsPanel({ alerts, canSeeCamera }) {
   const [done, setDone] = useState({})
   const [error, setError] = useState('')
   const acknowledge = async (id) => {
@@ -143,14 +144,17 @@ function AlertsPanel({ alerts }) {
       <ul className="text-sm space-y-1 px-2 pb-1">
         {alerts.length === 0 && <li className="text-muted">None open.</li>}
         {alerts.map(a => (
-          <li key={a.id} className="flex justify-between gap-2">
-            <span className={a.severity === 'critical' ? 'text-danger font-medium' : a.severity === 'warning' ? 'text-warning' : 'text-muted'}>
-              {a.message}
-            </span>
-            {a.acknowledged_at || done[a.id]
-              ? <span className="shrink-0 text-xs text-muted">Acknowledged</span>
-              : <button className={`${linkButtonCls} shrink-0`} onClick={() => acknowledge(a.id)}
-                aria-label={`Acknowledge: ${a.message}`}>Acknowledge</button>}
+          <li key={a.id}>
+            <div className="flex justify-between gap-2">
+              <span className={a.severity === 'critical' ? 'text-danger font-medium' : a.severity === 'warning' ? 'text-warning' : 'text-muted'}>
+                {a.message}
+              </span>
+              {a.acknowledged_at || done[a.id]
+                ? <span className="shrink-0 text-xs text-muted">Acknowledged</span>
+                : <button className={`${linkButtonCls} shrink-0`} onClick={() => acknowledge(a.id)}
+                  aria-label={`Acknowledge: ${a.message}`}>Acknowledge</button>}
+            </div>
+            {canSeeCamera && a.picture && <AlertPicture key={a.picture} id={a.picture} name={a.robot_name} />}
           </li>
         ))}
       </ul>
@@ -158,7 +162,7 @@ function AlertsPanel({ alerts }) {
   )
 }
 
-export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation, canSetPosition }) {
+export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation, canSetPosition, canSeeCamera }) {
   useTitle('Map')
   const { version, graph, error, changes } = useFloorMap(floorId)
   const feed = useFleetFeed(floorId)
@@ -175,6 +179,7 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
       setPose(p => ({ ...p, theta: Math.atan2(y - p.y, x - p.x) }))   // facing the second click
     }
   }
+  const chosen = feed.robots.find(r => r.key === selected)
   const names = useMemo(() => Object.fromEntries(feed.robots.map(r => [r.key, r.name])), [feed.robots])
   const missionOf = useMemo(() => {
     const out = {}
@@ -215,8 +220,9 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
                   selected={selected === r.key} onSelect={setSelected} />
               ))}
             </ul>
+            {canSeeCamera && chosen && <RobotCamera key={chosen.id} robot={chosen} zones={graph?.zones} />}
             {canSetPosition && (
-              <SetPosition robot={feed.robots.find(r => r.key === selected)} pose={pose} onPose={setPose} step={step}
+              <SetPosition robot={chosen} pose={pose} onPose={setPose} step={step}
                 onStep={setStep} onDone={() => setStep('off')} />
             )}
           </section>
@@ -233,7 +239,7 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
               ))}
             </ul>
           </section>
-          <AlertsPanel alerts={feed.alerts} />
+          <AlertsPanel alerts={feed.alerts} canSeeCamera={canSeeCamera} />
           <MapKey />
         </aside>
       </div>

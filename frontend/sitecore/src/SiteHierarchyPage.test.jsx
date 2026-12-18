@@ -209,6 +209,17 @@ describe('site hierarchy', () => {
     ])
   })
 
+  it('sets whether a blocked robot of the site sends a picture', async () => {
+    const sent = serve()
+    render(<App />)
+    fireEvent.click(await row('Hospital'))
+    const box = await screen.findByRole('checkbox', { name: /blocked or stuck sends a picture/ })
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    await waitFor(() => expect(box.checked).toBe(true))
+    expect(sent).toEqual([{ method: 'PATCH', url: '/api/site/sites/1/', data: { camera_on_blocked: true } }])
+  })
+
   it('comes back to the rows left open and the station left selected', async () => {
     serve()
     const first = render(<App />)

@@ -133,6 +133,7 @@ RESOURCE_REGISTRY = {
         ('traffic', "Releasing an offline robot's reservations"),
         ('fleet_stop', 'Stopping the fleet'),
         ('fleet_resume', 'Resuming robots after a fleet stop'),
+        ('robot_camera', "Seeing what a robot's camera sees (DOC-0014)"),
     ],
     'site': [
         ('sites', 'Sites, floors and stations'),

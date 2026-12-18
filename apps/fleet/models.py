@@ -2,6 +2,7 @@
 stops and resumes (FMS-SAF-08, rule 7)."""
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class Alert(models.Model):
@@ -78,3 +79,42 @@ class FleetCommand(models.Model):
     def __str__(self):
         target = {'fleet': 'every robot', 'floor': f'floor {self.floor_id}', 'robot': f'robot {self.robot_id}'}
         return f'{self.get_action_display()} {target[self.scope]}'
+
+
+class RobotImage(models.Model):
+    """A still picture from a robot's camera (ICD Draft 6, Camera; DOC-0014), people blurred on the robot. Asked for
+    by an operator, or by fleetcore when a robot of a site that wants it reports itself blocked; kept
+    FLEET_CAMERA_KEEP_H hours, then deleted. Every request and view is audited (apps.fleet.camera)."""
+
+    class Reason(models.TextChoices):
+        OPERATOR = 'operator', 'Asked for'
+        BLOCKED = 'blocked', 'Robot blocked'
+
+    class Status(models.TextChoices):
+        ASKED = 'asked', 'Asked for'
+        RECEIVED = 'received', 'Received'
+        FAILED = 'failed', 'Not sent'
+
+    image_id = models.CharField(max_length=32, unique=True)
+    robot = models.ForeignKey('robot.Robot', on_delete=models.CASCADE, related_name='images')
+    reason = models.CharField(max_length=10, choices=Reason.choices, default=Reason.OPERATOR)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ASKED)
+    why = models.CharField(max_length=200, blank=True, default='')
+    asked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name='+')
+    asked_at = models.DateTimeField(default=timezone.now, db_index=True)
+    received_at = models.DateTimeField(null=True, blank=True)
+    jpeg = models.BinaryField(default=b'', editable=False)
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    map_id = models.CharField(max_length=100, blank=True, default='')
+    x_m = models.FloatField(null=True, blank=True)
+    y_m = models.FloatField(null=True, blank=True)
+    theta_rad = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'fleet_robot_image'
+        ordering = ['-asked_at']
+
+    def __str__(self):
+        return f'{self.robot} {self.asked_at:%Y-%m-%d %H:%M:%S} ({self.status})'

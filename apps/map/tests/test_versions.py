@@ -456,6 +456,11 @@ class RollbackLooseningZonesTest(TempMediaMixin, ApiMixin, APITestCase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(self.current(), self.guarded)
 
+    def test_taking_away_a_no_camera_zone_is_loosening(self):
+        ward = {'name': 'Ward', 'kind': 'no_camera', 'polygon': square(2, 2, 4, 4)}
+        guarded = published_version(self.first, self.floor, graph_document(zones=[ward]), reason='ward')
+        self.assertIn('no camera pictures area reduced by 4.0 m²', services.loosened(guarded, self.open))
+
     def test_what_counts_as_loosening(self):
         def version(*zones):
             return published_version(self.first, self.floor, graph_document(zones=list(zones)), reason='z')

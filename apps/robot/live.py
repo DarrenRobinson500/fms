@@ -38,6 +38,7 @@ RESUME = PREFIX + 'resume'                      # stopped robots an operator ask
 MAP_CHANGES = PREFIX + 'mapchanges'             # change candidates from robots, for fleetcore (stream)
 MAP_CHANGES_MAXLEN = 20000
 SCANS = PREFIX + 'scans'                        # scan commands people gave (start, resume, stop), for fleetcore (list)
+CAMERA = PREFIX + 'camera'                      # camera pictures people asked for (ICD Draft 6, Camera), for fleetcore (list)
 SCAN_MAP_KEEP_S = 3600
 
 

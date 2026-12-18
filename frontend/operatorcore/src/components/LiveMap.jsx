@@ -9,7 +9,7 @@ import { mapPoint } from '../../../shared/mapPoint'
 // drawn as -y.
 
 export const ZONE_FILL = { keep_out: '#dc2626', slow: '#f59e0b', no_stop: '#7c3aed', one_way: '#2563eb',
-  uv_permitted: '#16a34a', uv_prohibited: '#be185d' }
+  uv_permitted: '#16a34a', uv_prohibited: '#be185d', no_camera: '#0f766e' }
 // Twenty colours told apart at a glance (after Kelly's), with no reds or greys: red is a robot stopped or
 // faulted and grey one offline. Robots are named in the list beside the map by their colour, not on the map.
 const PALETTE = ['#2563eb', '#f59e0b', '#16a34a', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#65a30d',
@@ -84,7 +84,8 @@ const KEY_ROWS = [
   ['Robot selected', <rect key="Robot selected" x="9" y="2" width="18" height="10" rx="1.5" fill={KEY_ROBOT} stroke="#0f172a" strokeWidth="2" />],
 ]
 const ZONE_LABEL = { keep_out: 'Keep-out zone', slow: 'Slow zone', no_stop: 'No-stop zone', one_way: 'One-way zone',
-  uv_permitted: 'UV permitted zone', uv_prohibited: 'UV prohibited zone' }
+  uv_permitted: 'UV permitted zone', uv_prohibited: 'UV prohibited zone',
+  no_camera: 'No-camera zone' }
 
 export function MapKey() {
   return (

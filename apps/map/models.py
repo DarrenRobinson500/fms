@@ -180,6 +180,7 @@ class MapZone(DraftOnly):
         NO_STOP = 'no_stop', 'No stopping'
         UV_PERMITTED = 'uv_permitted', 'UV permitted'
         UV_PROHIBITED = 'uv_prohibited', 'UV prohibited'
+        NO_CAMERA = 'no_camera', 'No camera pictures'   # ICD Draft 6, Camera
 
     version = models.ForeignKey(MapVersion, on_delete=models.CASCADE, related_name='zones')
     name = models.CharField(max_length=100)

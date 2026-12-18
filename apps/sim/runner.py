@@ -177,6 +177,23 @@ def upload_scan(serial, body):
         close_old_connections()
 
 
+def upload_picture(serial, body):
+    """A simulated robot's camera picture, as a robot uploads it (POST /api/fleet/images/<imageId>/,
+    apps.fleet.camera.receive), by the system rather than a robot's account. Never stops the run."""
+    import base64
+
+    from django.db import close_old_connections
+
+    from apps.fleet import camera
+    close_old_connections()
+    try:
+        camera.receive(None, body['imageId'], base64.b64decode(body['jpeg_base64']), (body.get('x'), body.get('y'), body.get('theta')))
+    except camera.CameraError as exc:
+        fleetlog.log(logger, logging.WARNING, 'camera picture refused', robot=serial, image=body['imageId'], why=str(exc))
+    finally:
+        close_old_connections()
+
+
 def _connection(serial, state, sim):
     from datetime import datetime, timezone as tz
 
@@ -227,6 +244,9 @@ async def _pace(sim, clients, speed, wall0, end, should_stop, redis_client, lag,
         for serial, kind, body in sim.step():
             if kind == 'scanUpload':   # a kept scan's grid: uploaded as a robot does it, not over MQTT
                 await asyncio.to_thread(upload_scan, serial, body)
+                continue
+            if kind == 'imageUpload':   # a camera picture: uploaded as a robot does it (ICD Draft 6, Camera)
+                await asyncio.to_thread(upload_picture, serial, body)
                 continue
             await clients[serial].publish(str(topic_for(MANUFACTURER, serial, kind)),
                                           json.dumps(body, separators=(',', ':')), qos=0)

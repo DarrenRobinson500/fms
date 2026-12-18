@@ -35,6 +35,7 @@ ACTIONS = {
     # The test robot has never reported, so it is offline: fleetcore is asked to release it (202).
     'release_traffic': ('post', '/api/traffic/robots/{robot}/release/', {'reason': 'robot pushed away by hand'}),
     'fleet_stop':      ('post', '/api/fleet/stop/', {'reason': 'permission test'}),
+    'see_camera':      ('get', '/api/fleet/robots/{robot}/images/', None),   # looking needs it too (DOC-0014)
 }
 
 OK, CREATED, ACCEPTED, BAD, FORBIDDEN, REJECTED = 200, 201, 202, 400, 403, 422
@@ -42,14 +43,14 @@ F = FORBIDDEN
 
 MATRIX = {
     #                    stations site site people person funcs authority audit model maps draft rollback robot maint.
-    #                    mission priority release stop
-    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F, F, F),
-    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD, F, OK, REJECTED, OK, ACCEPTED, ACCEPTED),
-    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F, F, ACCEPTED),
-    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F, F, OK, F, F, F, ACCEPTED),
+    #                    mission priority release stop camera
+    'REQUESTER':         (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F, F, F, F),
+    'OPERATOR':          (OK, F, F, F, F, F, F, F, F, OK, F, BAD, F, OK, REJECTED, OK, ACCEPTED, ACCEPTED, OK),
+    'INFECTION_CONTROL': (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, REJECTED, F, F, ACCEPTED, F),
+    'MAINTENANCE':       (OK, F, F, F, F, F, F, F, F, OK, F, F, F, OK, F, F, F, ACCEPTED, F),
     'SITE_ADMIN':        (OK, CREATED, OK, OK, CREATED, OK, F, F, CREATED, OK, CREATED, BAD, CREATED, OK, REJECTED, OK,
-                          ACCEPTED, ACCEPTED),
-    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, F, F, F, F),
+                          ACCEPTED, ACCEPTED, OK),
+    None:                (OK, F, F, F, F, F, F, F, F, OK, F, F, F, F, F, F, F, F, F),
 }
 
 
@@ -122,7 +123,7 @@ class PermissionMatrixTest(ApiMixin, APITestCase):
         me = self.client.get('/api/auth/me/').data
         self.assertEqual(me['apps'], ['docs', 'operator', 'people', 'site'])
         self.assertEqual(me['capabilities'], ['docs.documents', 'operator.fleet_resume', 'operator.fleet_stop', 'operator.mission_control',
-                                              'operator.missions', 'operator.robot_status', 'operator.traffic', 'people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
+                                              'operator.missions', 'operator.robot_camera', 'operator.robot_status', 'operator.traffic', 'people.users', 'site.map_publish', 'site.maps', 'site.robot_models',
                                               'site.robots', 'site.simulations', 'site.sites'])
         self.assertEqual(sorted(f['code'] for f in me['functions']), ['OPERATOR', 'SITE_ADMIN'])
         self.assertFalse(me['is_admin'])

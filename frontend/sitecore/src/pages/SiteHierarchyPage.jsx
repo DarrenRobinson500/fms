@@ -83,6 +83,29 @@ function Fields({ fields, values, onChange }) {
   })
 }
 
+// Whether a robot of the site sends a picture from its camera by itself when blocked (DOC-0014: decided site by site).
+function BlockedPictures({ site, editable, onSaved }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const change = async (e) => {
+    setBusy(true)
+    const res = await api.updateSite(site.id, { camera_on_blocked: e.target.checked })
+    setError(res.ok ? '' : res.error)
+    if (res.ok) await onSaved()
+    setBusy(false)
+  }
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-sm text-primary">
+        <input type="checkbox" checked={!!site.camera_on_blocked} disabled={!editable || busy} onChange={change} />
+        A robot that is blocked or stuck sends a picture from its camera by itself
+      </label>
+      <p className="text-xs text-muted">At most one a minute for each robot, with people blurred, and none in a no-camera zone.</p>
+      <ErrorText error={error} />
+    </div>
+  )
+}
+
 const SITE_FIELDS = [['name', 'Name', 'text', 'w-40'], ['time_zone', 'Time zone', 'text', 'w-40']]
 const FLOOR_FIELDS = [['name', 'Name', 'text', 'w-40'], ['level', 'Level', 'number', 'w-20']]
 const STATION_FIELDS = [['name', 'Name', 'text', 'w-32'], ['kind', 'Kind', api.STATION_KINDS],
@@ -658,6 +681,7 @@ export default function SiteHierarchyPage({ editable, canMap = false, canPublish
                 )}
               </div>
             )}>
+              <BlockedPictures key={site.id} site={site} editable={editable} onSaved={loadSites} />
               {importing && <ImportSite onClose={() => setImporting(false)} onApplied={() => { loadSites(); loadFloors() }} />}
             </Panel>
           )}

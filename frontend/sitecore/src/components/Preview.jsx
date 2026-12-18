@@ -8,7 +8,7 @@ import { useImage } from './FloorPlan'
 // The Sites page draws every floor with it; the Scenarios page draws a scenario's floor with it.
 
 export const ZONE_FILL = { keep_out: '#dc2626', slow: '#f59e0b', no_stop: '#7c3aed', one_way: '#2563eb',
-  uv_permitted: '#16a34a', uv_prohibited: '#be185d' }
+  uv_permitted: '#16a34a', uv_prohibited: '#be185d', no_camera: '#0f766e' }
 
 // How a version is named: v3 once published, Draft 7 before.
 // A draft is called by the number it would get if published now, as its tablet shows it (its id only if that is unknown).

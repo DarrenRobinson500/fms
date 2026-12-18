@@ -16,6 +16,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -154,3 +155,95 @@ class AcknowledgeView(APIView):
                          after={'acknowledged_at': alert.acknowledged_at.isoformat(),
                                 'cleared_at': alert.cleared_at and alert.cleared_at.isoformat()})
         return Response(AlertSerializer(alert).data)
+
+
+class _SeesCamera(IsAuthenticated):
+    """Looking at a robot's camera pictures, as well as asking for one, needs operator.robot_camera: DOC-0014,
+    "Admin and operators may look" (HasCapability lets every read through)."""
+    message = "Your functions do not allow seeing robots' camera pictures."
+
+    def has_permission(self, request, view):
+        from apps.core.permissions import user_has_capability
+        return super().has_permission(request, view) and user_has_capability(request.user, 'operator', 'robot_camera')
+
+
+CAMERA = READ + [_SeesCamera]
+
+
+def _image(image, with_picture=False):
+    data = {'id': image.pk, 'robot': image.robot_id, 'reason': image.reason, 'status': image.status, 'why': image.why,
+            'asked_by': image.asked_by.email if image.asked_by else None, 'asked_at': image.asked_at,
+            'received_at': image.received_at, 'width': image.width, 'height': image.height, 'map_id': image.map_id,
+            'x': image.x_m, 'y': image.y_m, 'theta': image.theta_rad}
+    if with_picture and image.status == image.Status.RECEIVED:
+        import base64
+        data['jpeg_base64'] = base64.b64encode(bytes(image.jpeg)).decode()
+    return data
+
+
+class RobotImagesView(APIView):
+    """GET: a robot's camera pictures of the last day, newest first, without the pictures themselves. POST: ask it
+    for one (ICD Draft 6, Camera; DOC-0014). Operators and administrators only (operator.robot_camera)."""
+    permission_classes = CAMERA
+
+    def _robot(self, request, pk):
+        robot = get_object_or_404(Robot.objects.select_related('current_map_version'), pk=pk)
+        return robot if scope.allows_robot(request.user, robot) else None
+
+    def get(self, request, pk):
+        from . import camera
+        robot = self._robot(request, pk)
+        if robot is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        camera.purge()
+        return Response([_image(i) for i in robot.images.select_related('asked_by').defer('jpeg')[:50]])
+
+    def post(self, request, pk):
+        from . import camera
+        robot = self._robot(request, pk)
+        if robot is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        try:
+            image = camera.ask(request.user, robot)
+        except camera.CameraError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        return Response(_image(image), status=status.HTTP_202_ACCEPTED)
+
+
+class RobotImageView(APIView):
+    """GET: one picture, with the JPEG (base64) once it has arrived. Each look at one that has is audited."""
+    permission_classes = CAMERA
+
+    def get(self, request, pk):
+        from . import camera
+        from .models import RobotImage
+        image = get_object_or_404(RobotImage.objects.select_related('robot__current_map_version', 'asked_by'), pk=pk)
+        if not scope.allows_robot(request.user, image.robot):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        if image.status == RobotImage.Status.RECEIVED:
+            camera.viewed(request.user, image)
+        return Response(_image(image, with_picture=True))
+
+
+class ImageUploadView(APIView):
+    """POST multipart (image, and optionally x, y, theta): the robot's picture for an imageId the FMS sent it, with
+    its FMS API token, as for scan grids (ICD Draft 6, Camera)."""
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, image_id):
+        from . import camera
+        upload = request.FILES.get('image')
+        if upload is None:
+            return Response({'detail': 'Send the picture as the form field image.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        def number(field):
+            try:
+                return float(request.data[field]) if request.data.get(field) not in (None, '') else None
+            except (TypeError, ValueError):
+                return None
+        try:
+            image = camera.receive(request.user, image_id, upload.read(), (number('x'), number('y'), number('theta')))
+        except camera.CameraError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'imageId': image.image_id, 'status': 'received'})

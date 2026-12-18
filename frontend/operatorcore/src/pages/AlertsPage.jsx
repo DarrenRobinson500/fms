@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ErrorText, linkButtonCls } from '../../../shared/AppShell'
 import { acknowledgeAlert, getAlerts } from '../api'
+import { AlertPicture } from '../components/RobotCamera'
 
 // Alerts, most recent first. An alert about a condition (a robot offline, kept waiting) clears itself when the
 // condition ends; one about an event (a mission failed) clears when acknowledged.
@@ -9,7 +10,7 @@ export const ALERTS_REFRESH_MS = 3000
 const SEVERITY_CLS = { critical: 'text-danger font-semibold', warning: 'text-warning', info: 'text-muted' }
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : '')
 
-export default function AlertsPage({ onChange }) {
+export default function AlertsPage({ onChange, canSeeCamera }) {
   const [which, setWhich] = useState('open')
   const [alerts, setAlerts] = useState([])
   const [error, setError] = useState('')
@@ -48,6 +49,7 @@ export default function AlertsPage({ onChange }) {
                 Raised {when(a.raised_at)}{a.cleared_at ? `; cleared ${when(a.cleared_at)}` : ''}
                 {a.acknowledged_by_name ? `; acknowledged by ${a.acknowledged_by_name}` : ''}
               </p>
+              {canSeeCamera && a.picture && <AlertPicture key={a.picture} id={a.picture} name={a.robot_name} />}
             </div>
             {!a.acknowledged_at && <button className={linkButtonCls} onClick={() => acknowledge(a.id)}>Acknowledge</button>}
           </li>

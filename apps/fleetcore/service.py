@@ -43,7 +43,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import EPOCH, FLEETCORE, POSITIONS, RESUME, SCANS, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import CAMERA, EPOCH, FLEETCORE, POSITIONS, RESUME, SCANS, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -122,6 +122,9 @@ class Fleetcore:
         from apps.map.scans import ScanFollower
         self.scans = ScanFollower()
         self._scans_at = float('-inf')
+        from apps.fleet.camera import CameraFollower
+        self.camera = CameraFollower()
+        self._camera_at = float('-inf')
 
     async def activate(self):
         """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
@@ -236,6 +239,7 @@ class Fleetcore:
         await self.alerts()
         try:
             await self.follow_scans()
+            await self.follow_camera()
         except Exception:   # a scan must not stop the heartbeat, the watchdog or dispatch
             logger.exception('following scans failed')
         try:
@@ -264,6 +268,23 @@ class Fleetcore:
             await self.store.send(key, kind, body, created=now)
         if self.dispatcher is not None:
             self.dispatcher.scanning = set(self.scans.scanning)
+
+    async def follow_camera(self):
+        """Once a clock second: camera pictures people asked for are sent, and followed until they arrive or the
+        robot refuses them; a robot newly blocked is asked for one where its site wants it (apps.fleet.camera)."""
+        now = self.clock()
+        if 0 <= now - self._camera_at < SCANS_EVERY_S:
+            return
+        self._camera_at = now
+        raw = await self.store.r.lpop(CAMERA, 100) or []
+        commands = [json.loads(c) for c in raw]
+        live = {key: await self.store.get(key) or {} for key in set(self.robots) | {c['robot'] for c in commands}}
+        online = await self.store.online()
+        for key, state in live.items():
+            state['online'] = key in online
+        messages = await self.db.run(self.camera.step, commands, live, now)
+        for key, kind, body in messages:
+            await self.store.send(key, kind, body, created=now)
 
     async def release_work(self):
         """Dispatch (S5) and traffic (S6) release orders here, unless halted."""

@@ -65,11 +65,11 @@ function Operator({ user }) {
       <Routes>
         <Route path="/map" element={<MapPage floors={floors} floorId={floorId} onFloor={chooseFloor}
           canStopSimulation={can(user, 'site.simulations')} canSetPosition={can(user, 'operator.robot_status')}
-          canCancelAll={can(user, 'operator.mission_control')} />} />
+          canCancelAll={can(user, 'operator.mission_control')} canSeeCamera={can(user, 'operator.robot_camera')} />} />
         <Route path="/missions" element={<MissionsPage floorId={floorId} canAsk={can(user, 'operator.missions')}
           canCancelAll={can(user, 'operator.mission_control')} />} />
         <Route path="/robots" element={<RobotsPage status={status} canResume={canResume} onChange={reloadStatus} />} />
-        <Route path="/alerts" element={<AlertsPage onChange={reloadStatus} />} />
+        <Route path="/alerts" element={<AlertsPage onChange={reloadStatus} canSeeCamera={can(user, 'operator.robot_camera')} />} />
         <Route path="/events" element={<EventsPage floors={floors} floorId={floorId} onFloor={chooseFloor} />} />
         <Route path="/kpis" element={<KpisPage floors={floors} floorId={floorId} onFloor={chooseFloor} />} />
         <Route path="*" element={<Navigate to="/map" replace />} />

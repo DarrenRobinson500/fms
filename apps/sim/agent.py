@@ -27,6 +27,7 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
 - Scanning (ICD Draft 4): startMapping puts it in TEACHIN and it explores the scenario's floor, seeing its walls
   (apps.sim.scanning); stopMapping ends it, handing its grid to the run to upload when kept.
 """
+import base64
 import math
 import random
 
@@ -95,6 +96,7 @@ class VirtualRobot:
         self.lamp_on = False
         self.scan = None          # apps.sim.scanning.SimScan while scanning a floor
         self.uploads = []         # scans to upload (scanUpload, for the run)
+        self.pictures = []        # camera pictures to upload (imageUpload, for the run; ICD Draft 6, Camera)
         self.localised = True
         self.blocked_by = None
         # Messages.
@@ -186,6 +188,9 @@ class VirtualRobot:
         elif kind in ('startMapping', 'resumeExploring', 'stopMapping'):
             self._scan_action(kind, aid, params, now)
             return
+        elif kind == 'captureImage':
+            self._picture(aid, params, now)
+            return
         elif kind in ('stopIrradiation', 'startCharging', 'stopCharging', 'initPosition',
                       'downloadMap', 'enableMap'):
             ok = self._do(kind, params, now)
@@ -246,6 +251,19 @@ class VirtualRobot:
             return False
         self.map_downloaded = (params['mapId'], sequence)
         return True
+
+    def _picture(self, aid, params, now):
+        """A simulated camera picture: a plain drawing saying who took it, where and when, as a JPEG, uploaded by
+        the run as a robot would (HTTPS). The simulated camera finds no people, so there is nothing to blur."""
+        if 'camera_fault' in self.faults:
+            self._action_state(aid, 'captureImage', 'FAILED', 'camera fault')
+            return
+        x, y, theta = self.x, self.y, heading(self.theta)
+        jpeg = simulated_picture(self.serial, x, y, theta, now, int(params.get('maxWidth') or 1280))
+        # As text, like a scan's grid: the engine writes every message into its trace as JSON.
+        self.pictures.append({'imageId': params.get('imageId'), 'jpeg_base64': base64.b64encode(jpeg).decode(),
+                              'x': x, 'y': y, 'theta': theta})
+        self._action_state(aid, 'captureImage', 'FINISHED')
 
     def _scan_action(self, kind, aid, params, now):
         """Scanning a floor (ICD Draft 4): start, resume exploring, stop (keeping the grid or not)."""
@@ -710,4 +728,28 @@ class VirtualRobot:
                                         'agvPosition': self._position()}))
         while self.uploads:   # not MQTT: the run uploads it as a robot would (HTTPS), apps.sim.runner
             out.append(('scanUpload', self.uploads.pop(0)))
+        while self.pictures:
+            out.append(('imageUpload', self.pictures.pop(0)))
         return out
+
+
+def simulated_picture(serial, x, y, theta, now, max_width=1280):
+    """A JPEG standing in for a simulated robot's camera picture: a corridor drawn in perspective, and who took it,
+    where and when. Small: a few KB."""
+    import io
+    from datetime import datetime, timezone as tz
+
+    from PIL import Image, ImageDraw
+    w = max(160, min(int(max_width), 640))
+    h = w * 9 // 16
+    img = Image.new('RGB', (w, h), (203, 213, 225))
+    d = ImageDraw.Draw(img)
+    d.polygon([(0, h), (w, h), (w * 0.62, h * 0.55), (w * 0.38, h * 0.55)], fill=(148, 163, 184))   # floor
+    d.polygon([(0, 0), (w * 0.38, h * 0.3), (w * 0.38, h * 0.55), (0, h)], fill=(226, 232, 240))     # left wall
+    d.polygon([(w, 0), (w * 0.62, h * 0.3), (w * 0.62, h * 0.55), (w, h)], fill=(226, 232, 240))    # right wall
+    when = datetime.fromtimestamp(now, tz.utc).strftime('%H:%M:%S UTC')
+    d.rectangle([0, 0, w, 22], fill=(15, 23, 42))
+    d.text((6, 5), f'Simulated camera  {serial}  ({x:.1f}, {y:.1f})  {when}', fill=(255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format='JPEG', quality=70)
+    return buf.getvalue()

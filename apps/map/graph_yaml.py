@@ -13,7 +13,7 @@ graph (apps.sim.scenario), so a layout reads the same in both and can be copied 
     passing: [B]           # nodes that are passing places
     doors: []              # nodes at doors
     lifts: []              # nodes at lifts
-    zones:                 # kind: keep_out, slow, one_way, no_stop, uv_permitted or uv_prohibited
+    zones:                 # kind: keep_out, slow, one_way, no_stop, uv_permitted, uv_prohibited or no_camera
       - {name: Theatre, kind: keep_out, polygon: [[1, 1], [4, 1], [4, 3]]}
       - {name: Corridor, kind: slow, polygon: [[5, 0], [9, 0], [9, 4], [5, 4]], parameters: {max_speed_mps: 0.5}}
 
@@ -51,7 +51,7 @@ SCHEMA = {
         'zones': {'type': 'array', 'items': {
             'type': 'object', 'required': ['name', 'kind', 'polygon'], 'additionalProperties': False,
             'properties': {'name': {'type': 'string'},
-                           'kind': {'enum': ['keep_out', 'slow', 'one_way', 'no_stop', 'uv_permitted', 'uv_prohibited']},
+                           'kind': {'enum': ['keep_out', 'slow', 'one_way', 'no_stop', 'uv_permitted', 'uv_prohibited', 'no_camera']},
                            'polygon': {'type': 'array', 'items': _POINT, 'description': '[x, y] corners in metres.'},
                            'parameters': {'type': 'object', 'properties': {'max_speed_mps': {'type': 'number'}}}}}},
     },
@@ -92,7 +92,7 @@ def to_yaml(document):
         out[-1] = 'stations: []'
     for key, kind in MARKED:
         out.append(f'{key}: {_flow([n["key"] for n in nodes if n.get("kind") == kind])}')
-    out.append('zones:                 # kind: keep_out, slow, one_way, no_stop, uv_permitted or uv_prohibited')
+    out.append('zones:                 # kind: keep_out, slow, one_way, no_stop, uv_permitted, uv_prohibited or no_camera')
     for z in zones:
         ring = z['polygon']['coordinates'][0]
         if len(ring) > 1 and ring[0] == ring[-1]:

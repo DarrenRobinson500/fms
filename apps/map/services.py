@@ -305,7 +305,8 @@ def publish(user, version, *, acknowledge_warnings=False, reason=''):
 
 
 # Zones whose area restricts robots: a rollback that leaves any part of one uncovered loosens the rules.
-RESTRICTING = (MapZone.Kind.KEEP_OUT, MapZone.Kind.UV_PROHIBITED, MapZone.Kind.NO_STOP, MapZone.Kind.ONE_WAY)
+RESTRICTING = (MapZone.Kind.KEEP_OUT, MapZone.Kind.UV_PROHIBITED, MapZone.Kind.NO_STOP, MapZone.Kind.ONE_WAY,
+               MapZone.Kind.NO_CAMERA)
 COVER_TOLERANCE_M2 = 0.01   # a sliver this small, from rounding, is not a loosening
 
 

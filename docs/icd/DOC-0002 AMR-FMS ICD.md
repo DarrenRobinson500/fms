@@ -178,7 +178,7 @@ Proposed 18 December 2026 (Darren; DOC-0014, Seeing what a robot's camera sees).
 - **Upload:** HTTPS POST to `/api/fleet/images/{imageId}/`, `multipart/form-data` with the field `image` (the JPEG) and optionally `x`, `y`, `theta` (where the robot was, map frame), using the robot's FMS API token as for map downloads and scan grids. The FMS answers 200 with `{"imageId", "status": "received"}`, also to the same picture sent again; 400 with `detail` if it cannot take it (not a JPEG, too big, an `imageId` it did not ask for, or one it has given up on). If the upload fails the robot tries twice more, 5 s apart, then reports `FAILED` "upload failed".
 - **Refused** (`FAILED`, with these words): "no camera", "camera fault", "person detection not ready", "camera not allowed here" (the robot is in a `no_camera` zone, judged from its own pose), "upload failed".
 - **No-camera zones:** see What the robot does with zones. The robot still uses its camera to drive there; it only refuses pictures.
-- **In the FMS:** pictures are kept 24 hours (a setting) and then deleted; every request and every view is in the audit log; only operators and administrators (a capability) can ask for or see one. **FMS: to build.**
+- **In the FMS:** pictures are kept 24 hours (a setting) and then deleted; every request and every view is in the audit log; only operators and administrators (a capability) can ask for or see one. Built on 19 December 2026; the FMS's simulated robots answer `captureImage` with a drawn picture.
 
 ### Repeated commands
 

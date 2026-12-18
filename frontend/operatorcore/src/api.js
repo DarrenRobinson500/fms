@@ -30,6 +30,11 @@ export const stopFleet = (reason = '') => post('/api/fleet/stop/', { reason })
 export const getFleetStatus = () => request('/api/fleet/status/')
 export const resumeRobot = (id, reason) => post(`/api/fleet/robots/${id}/resume/`, { reason })
 export const setRobotPosition = (id, x, y, theta, reason) => post(`/api/fleet/robots/${id}/position/`, { x, y, theta, reason })
+// Pictures from a robot's camera (DOC-0014; needs operator.robot_camera): ask for one, the last day's without the
+// pictures themselves, and one with its picture (each look is audited).
+export const askRobotImage = (id) => post(`/api/fleet/robots/${id}/images/`)
+export const getRobotImages = (id) => request(`/api/fleet/robots/${id}/images/`)
+export const getRobotImage = (imageId) => request(`/api/fleet/robot-images/${imageId}/`)
 export const resumeFloor = (id, reason) => post(`/api/fleet/floors/${id}/resume/`, { reason })
 export const getAlerts = (state = 'open') => request(`/api/fleet/alerts/?state=${state}&page_size=200`)
 export const acknowledgeAlert = (id) => post(`/api/fleet/alerts/${id}/acknowledge/`)
