@@ -296,17 +296,25 @@ describe('the Sites page', () => {
       expect(JSON.parse(options.body)).toEqual({ version: 1, reason: 'v3 blocks the lift' })
     })
 
-    it('offers no roll back to the live map, and deletes the draft once asked twice, beside Edit', async () => {
+    it('offers no roll back to the live map, and deletes the draft, with Edit on, once confirmed', async () => {
       const fetchMock = serve()
       place({ kind: 'floor', id: 10 })
-      fireEvent.click(await screen.findByRole('button', { name: 'v4 · Draft' }))   // no need to edit it first
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      fireEvent.click(await screen.findByRole('button', { name: 'v4 · Draft' }))
+      await screen.findByRole('button', { name: 'Edit' })
+      expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull()   // only while editing
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }))
+      let dialog = within(screen.getByRole('dialog'))
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect(posted(fetchMock, u => u.endsWith('/versions/3/'))).toHaveLength(0)
-      confirm.mockReturnValue(true)
       fireEvent.click(screen.getByRole('button', { name: 'Delete draft' }))
+      dialog = within(screen.getByRole('dialog'))
+      fireEvent.change(dialog.getByLabelText(/Reason/), { target: { value: 'start again from v3' } })
+      fireEvent.click(dialog.getByRole('button', { name: 'Delete draft' }))
       await waitFor(() => expect(posted(fetchMock, u => u.endsWith('/versions/3/'))).toHaveLength(1))
-      expect(posted(fetchMock, u => u.endsWith('/versions/3/'))[0][1].method).toBe('DELETE')
+      const [[, options]] = posted(fetchMock, u => u.endsWith('/versions/3/'))
+      expect([options.method, JSON.parse(options.body)]).toEqual(['DELETE', { reason: 'start again from v3' }])
       fireEvent.click(await screen.findByRole('button', { name: 'v3 · Published' }))
       await screen.findByText(/The live map, v3/)
       expect(screen.queryByRole('button', { name: /Roll back/ })).toBeNull()

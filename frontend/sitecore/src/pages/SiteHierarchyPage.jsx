@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
+import ConfirmDialog from '../../../shared/ConfirmDialog'
 import * as api from '../api'
 import { AddPlanButton, PlanControls, PlanSize, usePlan } from '../components/FloorPlan'
 import GraphDrawing from '../components/GraphDrawing'
@@ -140,22 +141,37 @@ function EditToggle({ on, onChange, unsaved }) {
   )
 }
 
-// Deletes the draft shown, once asked twice, beside Edit. The server refuses while a robot scans for it.
-function DeleteDraft({ version, onDeleted }) {
+// Deletes the draft shown, beside Edit while editing, after a confirmation saying what is lost. The server refuses
+// while a robot scans for it, and says so in the confirmation.
+function DeleteDraft({ version, floorName, onDeleted }) {
+  const [asking, setAsking] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => setError(''), [version.id])
+  useEffect(() => { setAsking(false); setReason(''); setError('') }, [version.id])
+  const cancel = useCallback(() => { if (!busy) { setAsking(false); setError('') } }, [busy])
   const remove = async () => {
-    if (!window.confirm('Delete this draft? What is drawn on it is lost.')) return
-    const res = await api.deleteDraft(version.id)
+    setBusy(true)
+    const res = await api.deleteDraft(version.id, reason.trim())
+    setBusy(false)
     if (!res.ok) return setError(res.error)
+    setAsking(false)
     onDeleted()
   }
   return (
-    <span className="flex items-center gap-2 text-xs">
-      {error && <span className="text-danger">{error}</span>}
-      <button onClick={remove} title="Delete this draft"
-        className="px-2 py-0.5 rounded border border-transparent text-subtle hover:text-danger hover:border-border">Delete draft</button>
-    </span>
+    <>
+      <button onClick={() => setAsking(true)} title="Delete this draft"
+        className="px-2 py-0.5 rounded border border-transparent text-xs text-subtle hover:text-danger hover:border-border">Delete draft</button>
+      {asking && (
+        <ConfirmDialog danger title={`Delete Draft ${version.id} of ${floorName}?`} confirmLabel="Delete draft"
+          busyLabel="Deleting…" busy={busy} error={error} onConfirm={remove} onCancel={cancel}
+          message="Its map and route graph, and the scans made for it, are deleted. This cannot be undone. The published map and the floor's stations are not affected.">
+          <label className="block text-sm text-muted">Reason (optional, kept in the audit log)
+            <input className={`${inputCls} mt-1 w-full`} value={reason} onChange={e => setReason(e.target.value)} autoFocus />
+          </label>
+        </ConfirmDialog>
+      )}
+    </>
   )
 }
 
@@ -405,7 +421,7 @@ function FloorMap({ title, floor, stations, station, robot, canMap, canPublish, 
       ),
       action: drafting && (
         <div className="flex items-center gap-1">
-          <DeleteDraft version={version} onDeleted={() => { setEditing(false); showCurrent() }} />
+          {editing && <DeleteDraft version={version} floorName={floor.name} onDeleted={() => { setEditing(false); showCurrent() }} />}
           <EditToggle on={editing} onChange={setEditing} unsaved={unsaved} />
         </div>
       ),

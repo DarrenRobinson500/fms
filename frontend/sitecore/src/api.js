@@ -73,7 +73,8 @@ export const alignPlan = (floorId, alignment) =>
   request(`${MAP}/floors/${floorId}/plan/`, { method: 'PATCH', body: JSON.stringify(alignment) })
 export const deletePlan = (floorId) => request(`${MAP}/floors/${floorId}/plan/`, { method: 'DELETE' })
 export const newDraft = (versionId, reason) => mapPost(`/versions/${versionId}/draft/`, { reason })
-export const deleteDraft = (versionId) => request(`${MAP}/versions/${versionId}/`, { method: 'DELETE' })
+export const deleteDraft = (versionId, reason = '') => request(`${MAP}/versions/${versionId}/`, {
+  method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) })
 export const getGraph = (versionId) => request(`${MAP}/versions/${versionId}/graph/`)
 // A new draft scenario on this version's floor, to try it in the simulator (CONVENTIONS 160).
 export const tryInScenario = (versionId, name) =>
