@@ -1,4 +1,4 @@
-import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { readGraph } from './graphText'
@@ -86,6 +86,7 @@ describe('drawing the route graph', () => {
     SVGElement.prototype.createSVGPoint = () => ({ x: 0, y: 0, matrixTransform() { return { x: this.x / 10, y: this.y / 10 } } })
   })
   afterEach(() => {
+    cleanup()
     vi.restoreAllMocks()
     delete SVGElement.prototype.getScreenCTM
     delete SVGElement.prototype.createSVGPoint

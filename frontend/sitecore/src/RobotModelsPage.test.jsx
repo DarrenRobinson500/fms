@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -46,7 +46,7 @@ describe('robot models', () => {
     localStorage.setItem('fleet_token', 'tok')
     window.history.replaceState({}, '', '/site/robot-models')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('lists every model by key, with its battery and charge levels, and the drafts never published', async () => {
     serve()

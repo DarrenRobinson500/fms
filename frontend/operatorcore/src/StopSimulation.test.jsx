@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { posts, serve, useFakeSockets } from './testing'
@@ -26,6 +26,7 @@ describe('stop simulation, on the operator map', () => {
     window.history.replaceState({}, '', '/operator/map')
   })
   afterEach(() => {
+    cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })

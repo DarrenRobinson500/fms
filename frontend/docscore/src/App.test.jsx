@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -43,7 +43,7 @@ describe('documents', () => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('lists the documents', async () => {
     at('/documents')
@@ -96,7 +96,7 @@ describe('a document', () => {
     localStorage.setItem('fleet_token', 'tok')
     at('/documents/1')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('shows the draft, and its Markdown', async () => {
     serve({ 'GET /api/docs/documents/1/': doc(), 'GET /api/docs/versions/10/': version() })

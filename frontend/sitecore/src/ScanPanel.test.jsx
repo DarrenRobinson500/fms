@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ScanPanel, { pngSize, signalColour } from './components/ScanPanel'
 
@@ -21,7 +21,7 @@ const preview = ({ overlay, svgProps }) => (
   <svg data-testid="preview" {...(svgProps ? svgProps(0.1) : {})}>{overlay && overlay(0.1, {})}</svg>
 )
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('ScanPanel', () => {
   it('reads a PNG size and colours Wi-Fi', () => {

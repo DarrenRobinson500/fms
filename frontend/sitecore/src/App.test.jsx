@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -28,7 +28,7 @@ describe('site setup, the old page', () => {
     localStorage.setItem('fleet_token', 'tok')
     window.history.replaceState({}, '', '/site/sites-old')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('shows a site, its floors, and a floor\'s stations', async () => {
     serve()

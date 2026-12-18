@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -36,7 +36,7 @@ describe('people', () => {
     localStorage.clear()
     localStorage.setItem('fleet_token', 'tok')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('lists people with their functions', async () => {
     window.history.replaceState({}, '', '/coreadmin/people')

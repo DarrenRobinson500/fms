@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { posts, serve, useFakeSockets } from './testing'
@@ -23,6 +23,7 @@ describe('test pause', () => {
     window.history.replaceState({}, '', '/operator/missions')
   })
   afterEach(() => {
+    cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })

@@ -1,4 +1,4 @@
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -48,7 +48,7 @@ describe('site hierarchy', () => {
     localStorage.setItem('fleet_token', 'tok')
     window.history.replaceState({}, '', '/site/')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('starts as a list of sites, and opens to floors by level, then stations', async () => {
     serve()

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -51,7 +51,7 @@ describe('simulator', () => {
     localStorage.setItem('fleet_token', 'tok')
     window.history.replaceState({}, '', '/site/simulator')
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   it('is Simulation\'s Results view, one item in the menu, and its old address still works', async () => {
     serve()
