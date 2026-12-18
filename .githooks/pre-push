@@ -9,10 +9,11 @@
 #   anything else                                                   Django tests, and front-end too if it changed
 # The Django tests tagged 'slow' (long simulated runs, minutes each) run only when the push changes code they
 # drive: the dispatcher, traffic, the simulator, fleet stop, fleetcore, robots, the bridge or the map's changes.
-# Front-end tests and lint run beside the parallel Django tests; the live tests (tagged 'serial': real processes,
-# wall-clock timing) run last, alone, as load slows them. Test databases are kept between runs (--keepdb).
+# The live tests (tagged 'serial': real fleetcore, bridge and simulator processes, MQTT, wall-clock timing) run
+# only when the push changes the code they start, last and alone, as load slows them. Front-end tests and lint run
+# beside the parallel Django tests. Test databases are kept between runs (--keepdb).
 #   FLEET_TEST_ALL=1 git push    everything, whatever changed
-#   FLEET_TEST_SLOW=1 git push   the slow tests too
+#   FLEET_TEST_SLOW=1 git push   the slow and live tests too
 #   FLEET_TEST_DRY=1 git push    say what would run, and stop (nothing pushed)
 set -e
 
@@ -49,15 +50,17 @@ others() { printf '%s\n' "$CHANGED" | grep -v '^$' | grep -Evq "$1"; }
 
 DOCS='^(docs/.*\.(md|png|jpg|svg|pdf)|[^/]*\.md|apps/[^/]+/README\.md)$'
 FRONT='^(frontend/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json)'
+LIVE_CODE='^(apps/(mission|traffic|sim|fleet|fleetcore|robot|bridge)/|fleet/)'
 SLOW_CODE='^(apps/(mission|traffic|sim|fleet|fleetcore|robot|bridge)/|apps/map/(changes|push|routes|graph|grid|models)\.py|apps/map/migrations/|fleet/)'
 
 if [ -n "$ALL" ]; then
-  RUN_DJANGO=1; RUN_FRONT=1; RUN_SLOW=1
+  RUN_DJANGO=1; RUN_FRONT=1; RUN_SLOW=1; RUN_LIVE=1
 else
-  RUN_DJANGO=""; RUN_FRONT=""; RUN_SLOW="${FLEET_TEST_SLOW:-}"
+  RUN_DJANGO=""; RUN_FRONT=""; RUN_SLOW="${FLEET_TEST_SLOW:-}"; RUN_LIVE="${FLEET_TEST_SLOW:-}"
   others "$DOCS|$FRONT" && RUN_DJANGO=1
   matches "$FRONT" && RUN_FRONT=1
   matches "$SLOW_CODE" && RUN_SLOW=1
+  matches "$LIVE_CODE" && RUN_LIVE=1
 fi
 
 # Kept test databases are migrated, but their parallel copies are not: a push with migrations builds them anew.
@@ -65,7 +68,7 @@ KEEPDB="--keepdb"
 matches '/migrations/' && KEEPDB=""
 
 if [ -n "${FLEET_TEST_DRY:-}" ]; then   # say what would run, and run nothing
-  echo "django=${RUN_DJANGO:-no} slow=${RUN_SLOW:-no} front=${RUN_FRONT:-no} keepdb=${KEEPDB:-no}"
+  echo "django=${RUN_DJANGO:-no} slow=${RUN_SLOW:-no} live=${RUN_LIVE:-no} front=${RUN_FRONT:-no} keepdb=${KEEPDB:-no}"
   exit 1
 fi
 
@@ -78,6 +81,7 @@ fi
 said() { [ -n "$1" ] && echo "yes" || echo "$2"; }
 echo "Running pre-push checks: Django $(said "$RUN_DJANGO" 'skipped (nothing it tests changed)')," \
      "slow simulations $(said "$RUN_SLOW" 'skipped (FLEET_TEST_SLOW=1 to run them)')," \
+     "live tests $(said "$RUN_LIVE" 'skipped (FLEET_TEST_SLOW=1 to run them)')," \
      "front-end $(said "$RUN_FRONT" 'skipped (nothing it tests changed)')"
 echo ""
 
@@ -124,7 +128,9 @@ if [ -n "$RUN_DJANGO" ]; then
   fi
   front_result || exit 1
   # Then the live tests, which start real processes and time against the wall clock, alone.
-  $PYTHON manage.py test $KEEPDB --noinput --verbosity=0 --tag serial
+  if [ -n "$RUN_LIVE" ]; then
+    $PYTHON manage.py test $KEEPDB --noinput --verbosity=0 --tag serial
+  fi
   echo "  Django: OK"
   echo ""
 fi
