@@ -30,7 +30,9 @@ carries on. That covers "is it moving yet?" without a standing stream.
    (`operator` or `blocked`), `maxWidth` (pixels, default 1280). The operator's **What it sees** button sends it;
    so does the FMS itself, once, when a robot reports `pathBlocked` or `stuck`, at most once a minute per robot.
 2. **On the robot.** It takes the left camera's rectified image, finds people with the ZED SDK's person detection
-   and blurs each one whole, not just faces (a face turned away still shows a patient), and encodes a JPEG. It may
+   and blurs each one whole, not just faces (a face turned away still shows a patient), generously: the box with a
+   margin, or the SDK's mask grown. It **fails closed**: if person detection is not running or has erred, it sends no
+   picture (`FAILED`, "person detection not ready"), never an unblurred one. It encodes a JPEG. It may
    add a strip along the bottom with the nearest obstacle's distance straight ahead, from the depth image. Nothing is
    kept on the robot.
 3. **Sending.** HTTPS POST to `/api/robots/images/{imageId}/`, `multipart/form-data`, field `image`, with the
@@ -38,11 +40,26 @@ carries on. That covers "is it moving yet?" without a standing stream.
    the reason: no camera, camera fault, upload failed after 3 tries, or a `no_camera` zone (below).
 4. **No-camera zones.** A new map zone kind, `no_camera`, drawn on the Sites page round patient rooms, bathrooms,
    theatres and anywhere else the hospital says. Inside one the robot refuses `captureImage` (`FAILED`, "camera not
-   allowed here"); it still uses the camera to drive. The FMS greys the button out there too.
+   allowed here"); it still uses the camera to drive. It checks against its own pose, not only the FMS's view of
+   where it is; the FMS greys the button out there too.
 5. **In the FMS.** Pictures are kept 24 hours (a setting), then deleted. Each request and each view is in the audit
    log: who, which robot, when, why. Only people with a new capability, `robot.camera` (operators and site admins by
    default), can ask for or see one. Shown on the operator page: a **What it sees** button on each robot, the latest
    picture with its time and where the robot was, and the picture attached to a blocked or stuck alert.
+
+## Hardware (Nitro, 18 December 2026)
+
+- The ZED 2i connects by USB 3: a free USB 3 port on the Orin for each camera. Its depth starts at about 0.3 m, so
+  the last 0.3 m in front of it is blind to depth. The 2.1 mm lens gives about 110 x 70 degrees; the 4 mm lens is
+  much narrower.
+- One camera cannot do both jobs well: for obstacles, forward at about 0.3-0.5 m, tilted down to see the floor
+  ahead; for an operator's view, about 1 m up. Which and how many is Darren's hardware decision.
+- The robot's driving stack uses no GPU, so the GPU is free for the ZED SDK; the limits are the Orin's 8 GB shared
+  memory and the CPU time to handle depth. To be measured in the Orin stage (WIP-0003): depth at the SDK's lighter
+  modes, person detection at a low rate, and their effect on state gaps and Nav2.
+- In Gazebo there is no ZED model: GZ01 gets Gazebo's rgbd_camera and an IMU, publishing on the ZED ROS 2 wrapper's
+  topic names, so the robot side does not change when the real camera comes. That tests the picture path, not person
+  detection, which needs the real camera.
 
 ## Simulation
 
@@ -65,6 +82,8 @@ plugin on GZ01 stands in for the ZED 2i; person blurring is tested with a person
 | Where `no_camera` zones are needed | Each site |
 | Which camera(s), where mounted, and GPU headroom on the Orin for person detection alongside Nav2 | Nitro, Alex |
 | Whether a blocked robot sends a picture by itself, or only when asked | Darren |
+| Whether faces on screens and in reflections, which person detection does not catch, must be blurred too | Darren, with the hospital |
+| How many cameras and where: one forward and low for obstacles, one higher for the operator's view, or one for both | Darren |
 
 ## Build order
 
