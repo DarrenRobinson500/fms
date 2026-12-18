@@ -145,6 +145,11 @@ class ReScanApiTest(RedisMixin, ApiMixin, APITestCase):
         self.assertEqual(command['params'], {'scanId': scan.scan_id, 'mode': 'explore', 'maxSpeed_mps': 0.5,
                                              'maxDuration_s': 7200.0, 'fromMap': self.published.vda_map_id})
 
+    def test_a_draft_is_numbered_as_it_would_be_published(self):
+        res = self.client.get(f'/api/map/versions/{self.draft.pk}/')
+        self.assertEqual((res.data['number'], res.data['next_number']), (None, 2))
+        self.assertIsNone(self.client.get(f'/api/map/versions/{self.published.pk}/').data['next_number'])
+
     def test_a_re_scan_takes_no_starting_pose_and_a_marked_one_means_a_first_scan(self):
         self.assertEqual(self.start(rescan=True, x_m=1.0, y_m=1.0, theta_rad=0.0).status_code, 400)
         self.assertEqual(self.start(x_m=1.0, y_m=1.0, theta_rad=0.0).status_code, 201)

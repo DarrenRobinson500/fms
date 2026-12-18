@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react'
 import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
 import { mapPoint } from '../../../shared/mapPoint'
 import * as api from '../api'
+import { versionLabel } from './Preview'
 
 // Scanning a floor with a robot (apps.map.scans, ICD Draft 4: Scanning a floor), under a draft's map on the Sites page
 // (Scan, with Edit on).
@@ -128,8 +129,8 @@ function StartForm({ version, robots, rescan, preview, onStarted }) {
       )}
       <p>A robot standing on this floor maps it. A person stays with it, with its joystick: the robot moves only while
         the joystick is connected, and the FMS never steers it. {kind === 'rescan'
-        ? `What it finds changed is listed here afterwards; the changes you accept go into Draft ${version.id}.`
-        : `Its map goes into Draft ${version.id}, which keeps its route graph.`}</p>
+        ? `What it finds changed is listed here afterwards; the changes you accept go into ${versionLabel(version)}.`
+        : `Its map goes into ${versionLabel(version)}, which keeps its route graph.`}</p>
       {robots.length ? (
         <label className="flex items-center gap-2"><span className="w-16 shrink-0">Robot</span>
           <select aria-label="Robot" className={`${inputCls} flex-1`} value={robot} onChange={e => setRobot(e.target.value)}>

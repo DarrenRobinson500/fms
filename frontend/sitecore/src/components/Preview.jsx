@@ -11,7 +11,8 @@ export const ZONE_FILL = { keep_out: '#dc2626', slow: '#f59e0b', no_stop: '#7c3a
   uv_permitted: '#16a34a', uv_prohibited: '#be185d' }
 
 // How a version is named: v3 once published, Draft 7 before.
-export const versionLabel = (v) => (v.status === 'published' ? `v${v.number}` : `Draft ${v.id}`)
+// A draft is called by the number it would get if published now, as its tablet shows it (its id only if that is unknown).
+export const versionLabel = (v) => (v.status === 'published' ? `v${v.number}` : v.next_number ? `Draft v${v.next_number}` : `Draft ${v.id}`)
 
 // Metres in the site frame, y up; SVG's y runs down, so y is drawn as -y.
 // grid: false for a floor with no grid image yet (a scenario being written); title names it for screen readers.

@@ -1,5 +1,6 @@
 import math
 
+from django.db.models import Max
 from rest_framework import serializers
 
 from .graph import polygon_problem, zone_parameters_problem
@@ -18,14 +19,22 @@ class MapVersionSerializer(serializers.ModelSerializer):
     node_count = serializers.SerializerMethodField()
     edge_count = serializers.SerializerMethodField()
     zone_count = serializers.SerializerMethodField()
+    next_number = serializers.SerializerMethodField()
 
     class Meta:
         model = MapVersion
         fields = ['id', 'floor', 'number', 'status', 'based_on', 'reason', 'grid_sha256', 'resolution_m',
                   'origin_x_m', 'origin_y_m', 'origin_theta_rad', 'width_cells', 'height_cells', 'created_by',
                   'created_at', 'updated_at', 'published_by', 'published_at', 'content_sha256', 'editors',
-                  'is_current', 'node_count', 'edge_count', 'zone_count']
+                  'is_current', 'node_count', 'edge_count', 'zone_count', 'next_number']
         read_only_fields = [f for f in fields if f != 'reason']
+
+    def get_next_number(self, v):
+        """A draft's number if it were published now (the Sites page calls it Draft v10); None once published."""
+        if v.status != MapVersion.Status.DRAFT:
+            return None
+        top = MapVersion.objects.filter(floor_id=v.floor_id, number__isnull=False).aggregate(n=Max('number'))['n']
+        return (top or 0) + 1
 
     def get_created_by(self, v):
         return _person(v.created_by)

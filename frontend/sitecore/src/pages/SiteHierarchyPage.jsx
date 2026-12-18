@@ -7,7 +7,7 @@ import { AddPlanButton, PlanControls, PlanSize, usePlan } from '../components/Fl
 import GraphDrawing from '../components/GraphDrawing'
 import MapChanges from '../components/MapChanges'
 import { Findings, GraphEditor, ReloadMap, VersionActions } from '../components/MapTools'
-import { Preview } from '../components/Preview'
+import { Preview, versionLabel } from '../components/Preview'
 import PublishButton from '../components/PublishButton'
 import ScanPanel from '../components/ScanPanel'
 import { ImportSite, exportSite } from '../components/SiteFile'
@@ -163,7 +163,7 @@ function DeleteDraft({ version, floorName, onDeleted }) {
       <button onClick={() => setAsking(true)} title="Delete this draft"
         className="px-2 py-0.5 rounded border border-transparent text-xs text-subtle hover:text-danger hover:border-border">Delete draft</button>
       {asking && (
-        <ConfirmDialog danger title={`Delete Draft ${version.id} of ${floorName}?`} confirmLabel="Delete draft"
+        <ConfirmDialog danger title={`Delete ${versionLabel(version)} of ${floorName}?`} confirmLabel="Delete draft"
           busyLabel="Deleting…" busy={busy} error={error} onConfirm={remove} onCancel={cancel}
           message="Its map and route graph, and the scans made for it, are deleted. This cannot be undone. The published map and the floor's stations are not affected.">
           <label className="block text-sm text-muted">Reason (optional, kept in the audit log)

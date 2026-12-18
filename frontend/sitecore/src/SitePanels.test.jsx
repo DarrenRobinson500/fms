@@ -22,7 +22,7 @@ const base = { floor: 10, resolution_m: 0.1, origin_x_m: 0, origin_y_m: 0, width
 const V1 = { ...base, id: 1, number: 1, status: 'published', is_current: false }
 const V2 = { ...base, id: 2, number: 2, status: 'published', is_current: false }
 const V3 = { ...base, id: 4, number: 3, status: 'published', is_current: true }
-const DRAFT = { ...base, id: 3, number: null, status: 'draft', is_current: false, based_on: 4 }
+const DRAFT = { ...base, id: 3, number: null, status: 'draft', is_current: false, based_on: 4, next_number: 4 }
 const GRAPH = {
   nodes: [{ key: 'A', x_m: 1, y_m: 1, station: 'Pharmacy' }, { key: 'B', x_m: 8, y_m: 1, station: null }],
   edges: [{ from: 'A', to: 'B', width_m: 1.2, one_way: false }], zones: [],
@@ -305,6 +305,7 @@ describe('the Sites page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }))
       let dialog = within(screen.getByRole('dialog'))
+      expect(dialog.getByRole('heading').textContent).toMatch(/^Delete Draft v4 of /)
       fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(posted(fetchMock, u => u.endsWith('/versions/3/'))).toHaveLength(0)
@@ -377,7 +378,7 @@ describe('the Sites page', () => {
       const fetchMock = await openDraft()
       fireEvent.click(screen.getByRole('button', { name: 'Reload map' }))
       const form = within(await screen.findByRole('form', { name: 'Reload the map' }))
-      expect(form.getByLabelText(/Put it in Draft 3/).checked).toBe(false)   // it has a scan already
+      expect(form.getByLabelText(/Put it in Draft v4/).checked).toBe(false)   // it has a scan already
       fireEvent.change(form.getByLabelText('YAML file'), { target: { files: [new File(['resolution: 0.05'], 'f.yaml')] } })
       fireEvent.change(form.getByLabelText('Image'), { target: { files: [new File(['P5'], 'f.pgm')] } })
       // Submitted directly: jsdom does not count files set this way as filling a required input.
