@@ -4,7 +4,7 @@ orders to the robots and back through their state, as in fleetcore, but in one p
 S5 acceptance: 100 transport missions on 10 virtual robots all complete."""
 import collections
 
-from django.test import TestCase
+from django.test import TestCase, tag
 
 from apps.fleet.models import Alert
 from apps.map.models import MapChange, MapCurrent
@@ -28,6 +28,7 @@ def all_ended(h):
 
 class HundredMissionsTest(TestCase):
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_one_hundred_transport_missions_on_ten_robots_all_complete(self):
         sc = scenario(missions=None)
         self.assertEqual(len(sc.robot_list()), 10)

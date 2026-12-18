@@ -21,7 +21,7 @@ import unittest
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, tag
 
 from apps.map.models import MapChange
 from apps.mission.models import Mission, Status, StatusLog
@@ -123,6 +123,7 @@ class WeekTest(TransactionTestCase):
                 day += timedelta(days=1)
         return checked
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_half_an_hour(self):
         h, days = self.run_for(1800, 900)
         self.assertGreaterEqual(days[-1]['closed'], 10, days)   # of about 17 asked across the four floors

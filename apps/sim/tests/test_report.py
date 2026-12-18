@@ -1,7 +1,7 @@
 """The run report (apps.sim.report): empty-floor times as the simulator drives, and congestion measured per path."""
 import math
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, tag
 from rest_framework.test import APITestCase
 
 from apps.core.tests.helpers import ApiMixin, make_user
@@ -62,6 +62,7 @@ class CongestionTest(TestCase):
         for row in out['paths']:
             self.assertLess(row['lost_average_s'], 2.0, row)
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_six_robots_lose_time_to_each_other_and_it_shows_per_path(self):
         out = report.build(crossing(6, 900))
         self.assertEqual(out['robots'], 6)

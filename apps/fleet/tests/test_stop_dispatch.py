@@ -4,7 +4,7 @@ and after resuming every mission completes."""
 import math
 
 from django.db.models import Q
-from django.test import TestCase
+from django.test import TestCase, tag
 
 from apps.mission.models import StatusLog
 from apps.mission.tests.harness import FleetHarness
@@ -14,6 +14,7 @@ from apps.mission.tests.test_dispatch import all_ended
 
 class FleetStopWithWorkUnderWayTest(TestCase):
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_robots_stop_hold_their_missions_and_finish_them_after_resuming(self):
         h = FleetHarness(scenario(missions=None))
         h.run(120)

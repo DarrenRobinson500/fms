@@ -3,7 +3,7 @@ stopped in front of it is turned back once it has been there ten minutes, the co
 the floor carries on (CONVENTIONS 120)."""
 from datetime import datetime, timezone
 
-from django.test import TestCase
+from django.test import TestCase, tag
 
 from apps.map.models import MapChange
 from apps.mission.models import Mission, Status
@@ -16,6 +16,7 @@ FINISHED = (Status.CLOSED, Status.FAILED, Status.CANCELLED, Status.REJECTED)
 
 class ShelfInTheWayTest(TestCase):
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_the_floor_carries_on_round_a_shelf_moved_into_a_corridor(self):
         scenario = load('week_level1')[0]
         shelf = next(s for s in scenario.script if s.obstacle and s.obstacle.name == 'moved_shelf')

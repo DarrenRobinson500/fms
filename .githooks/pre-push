@@ -1,14 +1,21 @@
 #!/bin/sh
-# Blue's pre-push checks: nothing is pushed unless the Django tests, front-end tests and lint pass.
+# Pre-push checks: nothing is pushed unless the tests and lint for what it changes pass.
 # Activate once per clone: git config core.hooksPath .githooks
 # The Django tests need Postgres: `pnpm services` starts it.
+#
+# What runs depends on the files the push changes (against what the remote has):
+#   documents only (*.md, docs/ but not the ICD's JSON schemas)  nothing
+#   front-end only (frontend/, pnpm files)                          front-end tests and lint
+#   anything else                                                   Django tests, and front-end too if it changed
+# The Django tests tagged 'slow' (long simulated runs, minutes each) run only when the push changes code they
+# drive: the dispatcher, traffic, the simulator, fleet stop, fleetcore, robots, the bridge or the map's changes.
+# Front-end tests and lint run beside the parallel Django tests; the live tests (tagged 'serial': real processes,
+# wall-clock timing) run last, alone, as load slows them. Test databases are kept between runs (--keepdb).
+#   FLEET_TEST_ALL=1 git push    everything, whatever changed
+#   FLEET_TEST_SLOW=1 git push   the slow tests too
+#   FLEET_TEST_DRY=1 git push    say what would run, and stop (nothing pushed)
 set -e
 
-echo ""
-echo "Running pre-push checks..."
-echo ""
-
-echo "→ Django tests"
 if [ -f ".venv/Scripts/python" ] || [ -f ".venv/Scripts/python.exe" ]; then
   PYTHON=".venv/Scripts/python"
 elif [ -f ".venv/bin/python" ]; then
@@ -16,23 +23,112 @@ elif [ -f ".venv/bin/python" ]; then
 else
   PYTHON="python"
 fi
-$PYTHON manage.py makemigrations --check --dry-run > /dev/null || { echo "  Missing migrations: run makemigrations"; exit 1; }
-# In parallel, each worker with its own test database and Redis database (fleet/testrunner.py); then the
-# live tests, which start real processes and time against the wall clock, one at a time.
-$PYTHON manage.py test --verbosity=0 --durations 25 --exclude-tag serial --parallel "${FLEET_TEST_PARALLEL:-8}"
-$PYTHON manage.py test --verbosity=0 --tag serial
-echo "  Django: OK"
+
+# The files this push changes. Git gives: <local ref> <local sha> <remote ref> <remote sha>, a line per ref.
+ZERO=0000000000000000000000000000000000000000
+CHANGED=""
+ALL="${FLEET_TEST_ALL:-}"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue   # deleting a branch
+  if [ "$remote_sha" = "$ZERO" ]; then
+    base=$(git merge-base "$local_sha" origin/main 2>/dev/null || true)
+    [ -z "$base" ] && ALL=1 && continue
+  else
+    base="$remote_sha"
+  fi
+  if ! files=$(git diff --name-only "$base" "$local_sha" 2>/dev/null); then
+    ALL=1   # the remote's commit is not here: check everything
+    continue
+  fi
+  CHANGED="$CHANGED
+$files"
+done
+
+matches() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
+others() { printf '%s\n' "$CHANGED" | grep -v '^$' | grep -Evq "$1"; }
+
+DOCS='^(docs/.*\.(md|png|jpg|svg|pdf)|[^/]*\.md|apps/[^/]+/README\.md)$'
+FRONT='^(frontend/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json)'
+SLOW_CODE='^(apps/(mission|traffic|sim|fleet|fleetcore|robot|bridge)/|apps/map/(changes|push|routes|graph|grid|models)\.py|apps/map/migrations/|fleet/)'
+
+if [ -n "$ALL" ]; then
+  RUN_DJANGO=1; RUN_FRONT=1; RUN_SLOW=1
+else
+  RUN_DJANGO=""; RUN_FRONT=""; RUN_SLOW="${FLEET_TEST_SLOW:-}"
+  others "$DOCS|$FRONT" && RUN_DJANGO=1
+  matches "$FRONT" && RUN_FRONT=1
+  matches "$SLOW_CODE" && RUN_SLOW=1
+fi
+
+# Kept test databases are migrated, but their parallel copies are not: a push with migrations builds them anew.
+KEEPDB="--keepdb"
+matches '/migrations/' && KEEPDB=""
+
+if [ -n "${FLEET_TEST_DRY:-}" ]; then   # say what would run, and run nothing
+  echo "django=${RUN_DJANGO:-no} slow=${RUN_SLOW:-no} front=${RUN_FRONT:-no} keepdb=${KEEPDB:-no}"
+  exit 1
+fi
+
+echo ""
+if [ -z "$RUN_DJANGO" ] && [ -z "$RUN_FRONT" ]; then
+  echo "Documents only (or nothing new): no checks to run. Pushing..."
+  echo ""
+  exit 0
+fi
+said() { [ -n "$1" ] && echo "yes" || echo "$2"; }
+echo "Running pre-push checks: Django $(said "$RUN_DJANGO" 'skipped (nothing it tests changed)')," \
+     "slow simulations $(said "$RUN_SLOW" 'skipped (FLEET_TEST_SLOW=1 to run them)')," \
+     "front-end $(said "$RUN_FRONT" 'skipped (nothing it tests changed)')"
 echo ""
 
-echo "→ Frontend tests"
-pnpm -r --if-present run test
-echo "  Frontend tests: OK"
-echo ""
+FRONT_LOG=""
+FRONT_PID=""
+if [ -n "$RUN_FRONT" ]; then
+  FRONT_LOG=$(mktemp)
+  if [ -n "$RUN_DJANGO" ]; then
+    echo "→ Front-end tests and lint (beside the Django tests)"
+    ( pnpm -r --if-present run test && echo "  Frontend tests: OK" && pnpm -r --if-present run lint \
+      && echo "  Frontend lint: OK" ) > "$FRONT_LOG" 2>&1 &
+    FRONT_PID=$!
+  else
+    echo "→ Front-end tests and lint"
+    pnpm -r --if-present run test
+    echo "  Frontend tests: OK"
+    pnpm -r --if-present run lint
+    echo "  Frontend lint: OK"
+  fi
+fi
 
-echo "→ Frontend lint"
-pnpm -r --if-present run lint
-echo "  Frontend lint: OK"
-echo ""
+front_result() {
+  [ -z "$FRONT_PID" ] && return 0
+  if wait "$FRONT_PID"; then
+    grep -E "Tests +[0-9]|lint:|OK" "$FRONT_LOG" || true
+    FRONT_PID=""
+    return 0
+  fi
+  cat "$FRONT_LOG"
+  echo "  Front-end checks FAILED"
+  return 1
+}
+
+if [ -n "$RUN_DJANGO" ]; then
+  echo "→ Django tests"
+  if ! $PYTHON manage.py makemigrations --check --dry-run > /dev/null; then
+    echo "  Missing migrations: run makemigrations"; front_result || true; exit 1
+  fi
+  # In parallel, each worker with its own test database and Redis database (fleet/testrunner.py).
+  EXCLUDE="--exclude-tag serial"
+  [ -z "$RUN_SLOW" ] && EXCLUDE="$EXCLUDE --exclude-tag slow"
+  if ! $PYTHON manage.py test $KEEPDB --noinput --verbosity=0 --durations 15 $EXCLUDE --parallel "${FLEET_TEST_PARALLEL:-8}"; then
+    front_result || true; exit 1
+  fi
+  front_result || exit 1
+  # Then the live tests, which start real processes and time against the wall clock, alone.
+  $PYTHON manage.py test $KEEPDB --noinput --verbosity=0 --tag serial
+  echo "  Django: OK"
+  echo ""
+fi
+front_result || exit 1
 
 echo "All checks passed. Pushing..."
 echo ""

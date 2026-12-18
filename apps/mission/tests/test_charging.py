@@ -1,6 +1,6 @@
 """Charging (S8, FMS spec 10) in the charging_day world: the 3 x 3 grid with chargers C1 and C2 off G12 and C3
 off G10, run in-process with the simulator (harness.py)."""
-from django.test import TestCase, override_settings
+from django.test import TestCase, override_settings, tag
 
 import yaml
 
@@ -77,6 +77,7 @@ class EnergyTest(TestCase):
 
 class ChargingTest(TestCase):
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_an_idle_robot_below_the_opportunistic_level_charges_then_parks(self):
         h = charging_world([('CT01', 'G11', 50)])
         h.run(300)
@@ -220,6 +221,7 @@ class FloorsFromOneLayoutTest(TestCase):
     """Two floors of the week, built from one layout, so their node names are the same: a robot on one floor does
     not take a charger or a parking space on the other (the first 7-day run, CONVENTIONS 121)."""
 
+    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
     def test_each_floor_charges_and_parks_its_own_robots(self):
         floors = [load(f'week_level{level}')[0].model_copy(update={'missions': [], 'script': []}) for level in (0, 1)]
         h = FleetHarness(floors)
