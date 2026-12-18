@@ -8,6 +8,9 @@ from django.urls import include, path, re_path
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.generic import RedirectView
 
+from apps.customer.views import MenuView
+from apps.orders.views import KitchenView
+
 
 def health(request):
     """Up, and which version of the database it's on: the latest migration applied in each FMS app, so
@@ -72,4 +75,7 @@ urlpatterns = [
     re_path(r'^coreadmin/.*$', _spa_view('coreadmin')),
     re_path(r'^site/.*$', _spa_view('site')),
     re_path(r'^docs/.*$', _spa_view('docs')),
+    # Mock-ups of DOC-0009 Appendix B.2, placeholders until Orders is built (CONVENTIONS 162).
+    path('customer/', MenuView.as_view()),
+    path('orders/', KitchenView.as_view()),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

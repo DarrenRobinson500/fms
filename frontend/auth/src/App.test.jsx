@@ -153,7 +153,13 @@ describe('overview', () => {
     expect(screen.queryByRole('link', { name: 'Open Interface Control Document (ICD)' })).toBeNull()
     expect(screen.getByTestId('card-Interface Control Document (ICD)').textContent).not.toMatch(/not in your functions/i)
     // The layers show when they start, not who builds them.
-    expect(screen.getByTestId('card-Autonomy · ROS 2 and Nav2').textContent).toContain('From Feb 2027')
+    // Built in amr and running in simulation: drawn as built, saying so. The firmware is still planned.
+    expect(screen.getByTestId('card-Autonomy · ROS 2 and Nav2').textContent).toContain('Built · in simulation')
+    expect(screen.getByTestId('card-Autonomy · ROS 2 and Nav2').className).toContain('bg-primary')
+    expect(screen.getByTestId('card-VDA 5050 adapter').className).toContain('bg-primary')
+    expect(screen.getByTestId('card-Firmware · STM32H7').className).toContain('border-dashed')
+    expect(screen.getByTestId('card-Robot simulation · Gazebo').className).toContain('bg-primary')
+    expect(screen.getByText('ROBOT SOFTWARE')).toBeTruthy()
     expect(screen.getByTestId('card-VDA 5050 adapter').textContent).not.toContain('Claude Code')
     expect(screen.queryByText('Planned, no owner yet')).toBeNull()
     expect(screen.getByTestId('card-Robot simulation · Gazebo').textContent).toContain('desktop PC')
@@ -164,7 +170,7 @@ describe('overview', () => {
     render(<App />)
     await screen.findByText('● Halted')
     const boxes = document.querySelectorAll('[data-testid^="card-"]')
-    expect(boxes.length).toBe(20)
+    expect(boxes.length).toBe(22)
     for (const box of boxes) {
       fireEvent.mouseOver(box)
       expect(screen.getByRole('tooltip').textContent, box.dataset.testid).toBe(box.dataset.hint)
@@ -186,6 +192,18 @@ describe('overview', () => {
     expect(screen.getByRole('link', { name: 'AMR Onboard Compute Specification' }).getAttribute('href')).toContain('/docs/ref/DOC-0003')
     expect(screen.queryByTestId('card-Robot computer')).toBeNull()
     expect(screen.queryByTestId('card-Robot software plan')).toBeNull()
+  })
+
+  it('links the kitchen and customer mock-ups for everyone, each in a new tab', async () => {
+    serve(async () => ({ ok: false, json: async () => ({}) }))
+    render(<App />)
+    await screen.findByText('● Halted')
+    const kitchen = screen.getByRole('link', { name: 'Open the Orders · kitchen mock-up' })
+    expect(kitchen.getAttribute('href')).toContain('/orders/')
+    expect(kitchen.getAttribute('target')).toBe('_blank')
+    const menu = screen.getByRole('link', { name: 'Open the Customer · menu mock-up' })
+    expect(menu.getAttribute('href')).toContain('/customer/')
+    expect(menu.textContent).toContain('Mock-up')
   })
 
   it('splits Site setup from Site testing, which opens at the simulator', async () => {

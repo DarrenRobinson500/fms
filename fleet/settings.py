@@ -45,6 +45,8 @@ INSTALLED_APPS = [
     'apps.sim',
     'apps.telemetry',
     'apps.docs',
+    'apps.customer',
+    'apps.orders',
     'django_celery_beat',
     'django_celery_results',
 ]

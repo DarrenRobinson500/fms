@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen · Main kitchen</title>
+<!-- A mock-up of the kitchen screen (DOC-0009, Appendix B.2): static, with made-up tickets. Nothing here talks to
+     the FMS. Made for a wall-mounted touch screen in landscape. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f1f5f9; color: #0f172a; min-height: 100vh; }
+  .mock { background: #fef3c7; color: #92400e; font-size: 12px; text-align: center; padding: 6px 12px; }
+  header { display: flex; align-items: center; gap: 24px; background: #0f172a; color: #fff; padding: 12px 24px; }
+  header h1 { font-size: 20px; font-weight: 600; }
+  header h1 span { color: #94a3b8; font-weight: 400; }
+  header .stat { font-size: 14px; color: #cbd5e1; }
+  header .stat b { color: #fff; }
+  header .clock { margin-left: auto; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  main { display: grid; grid-template-columns: 1fr 1fr 1fr 250px; gap: 16px; padding: 16px 24px; }
+  .col h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #475569; margin-bottom: 10px; display: flex; justify-content: space-between; }
+  .col h2 span { background: #e2e8f0; border-radius: 999px; padding: 1px 9px; color: #0f172a; }
+
+  .ticket { background: #fff; border-radius: 10px; border: 1px solid #e2e8f0; border-top: 5px solid #64748b; padding: 12px 14px; margin-bottom: 12px; }
+  .ticket.new { border-top-color: #2563eb; }
+  .ticket.cooking { border-top-color: #d97706; }
+  .ticket.late { border-top-color: #dc2626; }
+  .ticket.sent { border-top-color: #0f766e; }
+  .ticket .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .ticket .room { font-size: 20px; font-weight: 700; }
+  .ticket .age { font-size: 14px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; }
+  .ticket.late .age { color: #dc2626; }
+  .ticket .num { font-size: 12px; color: #64748b; margin-top: 1px; }
+  .ticket ul { list-style: none; padding: 0; margin: 10px 0 0; }
+  .ticket li { font-size: 16px; padding: 3px 0; }
+  .ticket li b { display: inline-block; width: 28px; }
+  .ticket .req { margin-top: 6px; background: #fef2f2; color: #991b1b; font-size: 13px; font-weight: 600; padding: 5px 8px; border-radius: 6px; }
+  .ticket .robot { margin-top: 10px; font-size: 13px; color: #334155; background: #f8fafc; border-radius: 6px; padding: 7px 9px; display: flex; gap: 8px; align-items: center; }
+  .ticket .robot i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #0f766e; }
+  .ticket .robot.wait i { background: #d97706; }
+  .btns { display: flex; gap: 8px; margin-top: 12px; }
+  .btns button { flex: 1; border: none; border-radius: 8px; padding: 12px 8px; font-size: 15px; font-weight: 600; }
+  .primary { background: #0f172a; color: #fff; }
+  .secondary { background: #e2e8f0; color: #0f172a; }
+  .done { background: #0f766e; color: #fff; }
+
+  aside .box { background: #fff; border-radius: 10px; border: 1px solid #e2e8f0; padding: 12px 14px; margin-bottom: 12px; }
+  aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #475569; margin-bottom: 8px; }
+  .dish { display: flex; justify-content: space-between; align-items: center; font-size: 14px; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+  .dish:last-child { border-bottom: none; }
+  .dish.out span { color: #94a3b8; text-decoration: line-through; }
+  .switch { width: 36px; height: 20px; border-radius: 999px; background: #0f766e; position: relative; flex: none; }
+  .switch::after { content: ""; position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .dish.out .switch { background: #cbd5e1; }
+  .dish.out .switch::after { right: auto; left: 2px; }
+  .fleet div { display: flex; justify-content: space-between; font-size: 14px; padding: 4px 0; }
+  .fleet span { color: #475569; }
+  .rule { font-size: 12.5px; color: #475569; line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="mock" id="mock">Mock-up for DOC-0009, Appendix B.2. Not yet working: these tickets are made up.</div>
+<header>
+  <h1>Kitchen <span>· Main kitchen</span></h1>
+  <div class="stat"><b>7</b> open orders</div>
+  <div class="stat"><b>1</b> robot at the pass, <b>1</b> coming</div>
+  <div class="clock">12:36</div>
+</header>
+<main>
+  <section class="col">
+    <h2>New <span>2</span></h2>
+    <div class="ticket new">
+      <div class="top"><div class="room">Room 418</div><div class="age">2 min</div></div>
+      <div class="num">Order 1046 · 12:34</div>
+      <ul><li><b>1×</b>Mushroom Risotto</li><li><b>1×</b>Sparkling water</li></ul>
+      <div class="btns"><button class="primary">Start</button></div>
+    </div>
+    <div class="ticket new">
+      <div class="top"><div class="room">Room 307</div><div class="age">4 min</div></div>
+      <div class="num">Order 1045 · 12:32</div>
+      <ul><li><b>2×</b>Fish and Chips</li></ul>
+      <div class="req">One without tartare sauce</div>
+      <div class="btns"><button class="primary">Start</button></div>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>Cooking <span>3</span></h2>
+    <div class="ticket late">
+      <div class="top"><div class="room">Room 220</div><div class="age">21 min</div></div>
+      <div class="num">Order 1039 · 12:15</div>
+      <ul><li><b>1×</b>Beef Ragu</li><li><b>1×</b>Chicken Caesar Salad</li></ul>
+      <div class="btns"><button class="secondary">Ready in 5 min</button><button class="done">Ready</button></div>
+    </div>
+    <div class="ticket cooking">
+      <div class="top"><div class="room">Room 415</div><div class="age">9 min</div></div>
+      <div class="num">Order 1043 · 12:27</div>
+      <ul><li><b>1×</b>Chicken Caesar Salad</li></ul>
+      <div class="req">Allergy: no egg</div>
+      <div class="robot wait"><i></i>Ready at 12:39 · robot RR05 at the pass by 12:39</div>
+      <div class="btns"><button class="done">Ready</button></div>
+    </div>
+    <div class="ticket cooking">
+      <div class="top"><div class="room">Room 509</div><div class="age">6 min</div></div>
+      <div class="num">Order 1044 · 12:30</div>
+      <ul><li><b>1×</b>Mushroom Risotto</li><li><b>1×</b>Fish and Chips</li></ul>
+      <div class="btns"><button class="secondary">Ready in 5 min</button><button class="done">Ready</button></div>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>At the pass and sent <span>2</span></h2>
+    <div class="ticket sent">
+      <div class="top"><div class="room">Room 410</div><div class="age">16 min</div></div>
+      <div class="num">Order 1041 · 12:20</div>
+      <ul><li><b>1×</b>Mushroom Risotto</li></ul>
+      <div class="robot wait"><i></i>Robot RR03 at the pass now: put it in compartment 2 and confirm on the robot</div>
+    </div>
+    <div class="ticket sent">
+      <div class="top"><div class="room">Room 412</div><div class="age">14 min</div></div>
+      <div class="num">Order 1042 · 12:22</div>
+      <ul><li><b>1×</b>Beef Ragu</li></ul>
+      <div class="req">No parmesan</div>
+      <div class="robot"><i></i>On its way with RR02 · at the door by 12:40</div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="box">
+      <h2>On the menu</h2>
+      <div class="dish"><span>Beef Ragu</span><div class="switch"></div></div>
+      <div class="dish"><span>Mushroom Risotto</span><div class="switch"></div></div>
+      <div class="dish"><span>Chicken Caesar Salad</span><div class="switch"></div></div>
+      <div class="dish"><span>Fish and Chips</span><div class="switch"></div></div>
+      <div class="dish out"><span>Lemon Tart</span><div class="switch"></div></div>
+    </div>
+    <div class="box fleet">
+      <h2>Robots for the kitchen</h2>
+      <div><span>RR03</span>At the pass</div>
+      <div><span>RR05</span>Coming, 12:39</div>
+      <div><span>RR02</span>Delivering</div>
+    </div>
+    <div class="box rule">Hot food is delivered within 15 minutes of Ready. If it isn't, you are told, so you can remake it.</div>
+  </aside>
+</main>
+<script>if (location.search.includes('shot')) document.getElementById('mock').remove()</script>
+</body>
+</html>

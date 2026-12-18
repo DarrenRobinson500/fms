@@ -1,0 +1,133 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In-room dining · Room 412</title>
+<!-- A mock-up of the customer's menu (DOC-0009, Appendix B.2): static, with made-up dishes and an order in
+     progress. Nothing here talks to the FMS. Opened from the code on the card in the room, so no sign-in. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #e2e8f0; color: #0f172a; }
+  .mock { background: #fef3c7; color: #92400e; font-size: 12px; text-align: center; padding: 6px 12px; }
+  .phone { max-width: 420px; margin: 0 auto; min-height: 100vh; background: #f8fafc; position: relative; padding-bottom: 88px; }
+  header { background: #0f172a; color: #fff; padding: 18px 20px 20px; }
+  header .hotel { font-size: 13px; color: #94a3b8; letter-spacing: .04em; text-transform: uppercase; }
+  header .row { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+  header h1 { font-size: 22px; font-weight: 650; }
+  header .room { background: #1e293b; border: 1px solid #334155; border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+
+  .track { margin: -10px 14px 0; background: #fff; border-radius: 14px; box-shadow: 0 4px 14px rgba(15,23,42,.12); padding: 16px; position: relative; }
+  .track .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .track .what { font-weight: 650; font-size: 16px; }
+  .track .num { font-size: 12px; color: #64748b; }
+  .track .eta { margin-top: 6px; font-size: 14px; color: #0f766e; font-weight: 600; }
+  .steps { display: flex; margin: 14px 0 4px; }
+  .step { flex: 1; text-align: center; font-size: 11px; color: #94a3b8; position: relative; }
+  .step::before { content: ""; position: absolute; top: 8px; left: -50%; width: 100%; height: 3px; background: #e2e8f0; z-index: 0; }
+  .step:first-child::before { display: none; }
+  .step .dot { width: 19px; height: 19px; border-radius: 50%; background: #e2e8f0; margin: 0 auto 5px; position: relative; z-index: 1;
+               display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 700; }
+  .step.done, .step.now { color: #0f172a; }
+  .step.done .dot, .step.done::before, .step.now::before { background: #0f766e; }
+  .step.now .dot { background: #fff; border: 4px solid #0f766e; }
+  .code { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; background: #f0fdfa; border-radius: 10px; padding: 10px 12px; }
+  .code span { font-size: 13px; color: #334155; }
+  .code b { font-size: 22px; letter-spacing: .3em; font-variant-numeric: tabular-nums; color: #0f172a; }
+
+  nav { display: flex; gap: 8px; padding: 18px 14px 6px; overflow-x: auto; }
+  nav a { flex: none; padding: 7px 14px; border-radius: 999px; font-size: 14px; background: #fff; border: 1px solid #e2e8f0; color: #334155; text-decoration: none; }
+  nav a.on { background: #0f172a; color: #fff; border-color: #0f172a; }
+  nav a.off { color: #94a3b8; }
+  .served { padding: 4px 16px 0; font-size: 12px; color: #64748b; }
+
+  .dish { display: flex; gap: 12px; margin: 10px 14px; background: #fff; border-radius: 12px; padding: 12px; border: 1px solid #e2e8f0; }
+  .pic { flex: none; width: 76px; height: 76px; border-radius: 10px; object-fit: cover; background: #e2e8f0; }
+  .dish .body { flex: 1; min-width: 0; }
+  .dish h3 { font-size: 15px; font-weight: 620; }
+  .dish p { font-size: 13px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+  .tags { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
+  .tag { font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: #f1f5f9; color: #475569; }
+  .tag.v { background: #dcfce7; color: #166534; }
+  .tag.gf { background: #fef9c3; color: #854d0e; }
+  .dish .side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; }
+  .price { font-weight: 650; font-size: 15px; }
+  .add { width: 34px; height: 34px; border-radius: 50%; border: none; background: #0f172a; color: #fff; font-size: 20px; line-height: 1; }
+  .qty { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+  .qty button { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #cbd5e1; background: #fff; font-size: 16px; }
+  .dish.out { opacity: .5; }
+  .dish.out .pic { filter: grayscale(1); }
+  .dish.out .sold { font-size: 12px; font-weight: 600; color: #b91c1c; }
+
+  .basket { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 420px; padding: 12px 14px 18px; background: linear-gradient(to top, #f8fafc 70%, transparent); }
+  .basket button { width: 100%; display: flex; justify-content: space-between; align-items: center; background: #0f766e; color: #fff; border: none; border-radius: 12px; padding: 15px 18px; font-size: 16px; font-weight: 600; }
+  .basket .n { background: rgba(255,255,255,.2); border-radius: 6px; padding: 2px 8px; font-size: 14px; }
+  .credit { font-size: 10px; color: #94a3b8; text-align: center; margin: 8px 20px 0; }
+  .note { font-size: 11.5px; color: #64748b; text-align: center; margin: 14px 20px 0; }
+</style>
+</head>
+<body>
+<div class="mock" id="mock">Mock-up for DOC-0009, Appendix B.2. Not yet working: nothing here is ordered.</div>
+<div class="phone">
+  <header>
+    <div class="hotel">Example Hotel</div>
+    <div class="row"><h1>In-room dining</h1><div class="room">Room 412</div></div>
+  </header>
+
+  <section class="track" aria-label="Your order">
+    <div class="top"><div class="what">Beef Ragu</div><div class="num">Order 1042 · 12:22</div></div>
+    <div class="eta">On its way: at your door in about 4 minutes</div>
+    <div class="steps">
+      <div class="step done"><div class="dot">✓</div>Received</div>
+      <div class="step done"><div class="dot">✓</div>Being cooked</div>
+      <div class="step now"><div class="dot"></div>On its way</div>
+      <div class="step"><div class="dot"></div>At your door</div>
+    </div>
+    <div class="code"><span>Open the robot's compartment with</span><b>4719</b></div>
+  </section>
+
+  <nav>
+    <a class="on" href="#">All day</a>
+    <a class="off" href="#">Breakfast</a>
+    <a href="#">Desserts</a>
+    <a href="#">Drinks</a>
+  </nav>
+  <div class="served">Served 11:00 to 22:00. Breakfast is from 6:30 to 10:30.</div>
+
+  <div class="dish">
+    <img class="pic" src="{% static 'customer/dishes/beef-ragu.jpg' %}" alt="Beef Ragu">
+    <div class="body"><h3>Beef Ragu</h3><p>Slow-cooked beef in red wine and tomato, with pappardelle and parmesan.</p>
+      <div class="tags"><span class="tag gf">Gluten-free option</span></div></div>
+    <div class="side"><div class="price">$32</div><button class="add" aria-label="Add Beef Ragu">+</button></div>
+  </div>
+  <div class="dish">
+    <img class="pic" src="{% static 'customer/dishes/mushroom-risotto.jpg' %}" alt="Mushroom Risotto">
+    <div class="body"><h3>Mushroom Risotto</h3><p>Arborio rice, mushrooms, leek and parmesan.</p>
+      <div class="tags"><span class="tag v">Vegetarian</span><span class="tag gf">Gluten-free</span></div></div>
+    <div class="side"><div class="price">$28</div><button class="add" aria-label="Add Mushroom Risotto">+</button></div>
+  </div>
+  <div class="dish">
+    <img class="pic" src="{% static 'customer/dishes/chicken-caesar-salad.jpg' %}" alt="Chicken Caesar Salad">
+    <div class="body"><h3>Chicken Caesar Salad</h3><p>Grilled chicken, cos lettuce, croutons, egg and anchovy dressing.</p></div>
+    <div class="side"><div class="price">$26</div>
+      <div class="qty"><button aria-label="One fewer">−</button>1<button aria-label="One more">+</button></div></div>
+  </div>
+  <div class="dish">
+    <img class="pic" src="{% static 'customer/dishes/fish-and-chips.jpg' %}" alt="Fish and Chips">
+    <div class="body"><h3>Fish and Chips</h3><p>Beer-battered flathead, chips, peas and tartare sauce.</p></div>
+    <div class="side"><div class="price">$30</div><button class="add" aria-label="Add Fish and Chips">+</button></div>
+  </div>
+  <div class="dish out">
+    <img class="pic" src="{% static 'customer/dishes/lemon-tart.jpg' %}" alt="Lemon Tart">
+    <div class="body"><h3>Lemon Tart</h3><p>Lemon curd in sweet pastry, with candied orange peel.</p>
+      <div class="tags"><span class="tag v">Vegetarian</span></div></div>
+    <div class="side"><div class="price">$14</div><div class="sold">Sold out</div></div>
+  </div>
+  <p class="note">Charged to your room. Tell us about allergies in the note when you order.</p>
+  <p class="credit">Photos from Wikimedia Commons: Jeremy Keith, spurekar, Daderot, Grendelkhan and John (CC BY, CC BY-SA, CC0).</p>
+
+  <div class="basket"><button><span class="n">1</span><span>View order</span><span>$26</span></button></div>
+</div>
+<script>if (location.search.includes('shot')) document.getElementById('mock').remove()</script>
+</body>
+</html>

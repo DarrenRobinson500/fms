@@ -28,7 +28,7 @@ const BANDS = [
   { label: 'Set up', y: 0, h: 184, fill: '#f1f5f9', inset: true },
   { label: 'Fleet engine · runs in the background', y: 488, h: 168, stroke: '#cbd5e1', inset: true },
   { label: 'Outside the FMS', y: 752, h: 168, stroke: '#cbd5e1', dashed: true },
-  { label: 'Planned AMR', y: 1096, h: 208, stroke: '#cbd5e1', dashed: true },
+  { label: 'Robot software', y: 1096, h: 208, stroke: '#cbd5e1', dashed: true },
 ]
 
 // Documents the picture links to, by reference (a reference keeps working when a document is renamed).
@@ -43,29 +43,33 @@ const ICD_CARD = {
 }
 
 // The robot's software from the top (the FMS's side) down to the hardware, then what it runs on. Dates are
-// the Robot software plan's.
+// the Robot software plan's. `built`: Nitro has built it in amr and it runs in Gazebo against this FMS (Gate B,
+// 12 December 2026), not yet on the robot's own computer.
 const ROBOT_CARDS = [
-  { title: 'VDA 5050 adapter', hint: "The robot's side of the ICD. It turns FMS orders into Nav2 goals and actions, reports the robot's state twice a second, and stops the robot if the FMS heartbeat stops.", desc: 'Orders to Nav2 goals, state at 2 Hz, heartbeat stop', status: 'From Dec 2026', x: 876, y: 1144 },
-  { title: 'Autonomy · ROS 2 and Nav2', hint: 'How the robot gets around on its own: it knows where it is on the map, plans a path, avoids obstacles and docks to charge. Built on ROS 2 and Nav2.', desc: 'Localisation, paths, obstacles, docking', status: 'From Feb 2027', x: 600, y: 1144 },
+  { title: 'VDA 5050 adapter', built: true, hint: "The robot's side of the ICD. It turns FMS orders into Nav2 goals and actions, reports the robot's state twice a second, and stops the robot if the FMS heartbeat stops. Built in amr; runs on the Nitro, driving a Gazebo robot on this FMS's jobs.", desc: 'Orders to Nav2 goals, state at 2 Hz, heartbeat stop', status: 'Built · in simulation (Gate B, 12 Dec 2026)', x: 876, y: 1144 },
+  { title: 'Autonomy · ROS 2 and Nav2', built: true, hint: 'How the robot gets around on its own: it knows where it is on the map, plans a path, avoids obstacles and docks to charge. Built on ROS 2 and Nav2; runs on the Nitro, in Gazebo, with docking still to come.', desc: 'Localisation, paths, obstacles, docking', status: 'Built · in simulation (Gate B, 12 Dec 2026)', x: 600, y: 1144 },
   { title: 'Firmware · STM32H7', hint: "The small program on the robot's microcontroller: drives the motors, measures wheel travel, reads the IMU and battery, and stops the robot if the main computer goes quiet for 200 ms.", desc: 'Drives, odometry, IMU, battery, 200 ms watchdog', status: 'From Feb 2027', x: 324, y: 1144 },
   { title: 'Safety · hardwired', hint: 'Safety done in wiring, not software: E-stops, bumpers, a speed cap and the UV-C lamp cut-off act directly, whatever the software does.', desc: 'E-stops, bumpers, speed cap, UV-C lamp cut-off', status: 'Apr 2027', x: 48, y: 1144 },
 ]
 // Under the layers, a plain link to the AMR Onboard Compute Specification.
 const COMPUTER_LINK = { ref: COMPUTE_SPEC_REF, lead: 'Robot computer:', text: 'AMR Onboard Compute Specification', x: 48, y: 1256 }
 
-// Between the robot's layers: planned, so drawn dashed. [x1, y1, x2, y2, what it carries].
+// Between the robot's layers: [x1, y1, x2, y2, what it carries, dashed]. Dashed where a side is still planned.
 const ROBOT_FLOWS = [
-  [875, 1176, 829, 1176, 'From the VDA 5050 adapter to Nav2: goals and actions'],
-  [829, 1208, 875, 1208, 'From Nav2 to the VDA 5050 adapter: progress and position'],
-  [599, 1176, 553, 1176, 'From Nav2 to the firmware: velocity commands'],
-  [553, 1208, 599, 1208, 'From the firmware to Nav2: odometry, IMU and battery'],
-  [277, 1192, 323, 1192, 'From the safety chain to the firmware: its state, mirrored'],
+  [875, 1176, 829, 1176, 'From the VDA 5050 adapter to Nav2: goals and actions', false],
+  [829, 1208, 875, 1208, 'From Nav2 to the VDA 5050 adapter: progress and position', false],
+  [599, 1176, 553, 1176, 'From Nav2 to the firmware: velocity commands', true],
+  [553, 1208, 599, 1208, 'From the firmware to Nav2: odometry, IMU and battery', true],
+  [277, 1192, 323, 1192, 'From the safety chain to the firmware: its state, mirrored', true],
 ]
 
 const APP_CARDS = [
-  { app: 'operator', title: 'Operator', hint: "Where the fleet is run day to day: the live map of every robot, sending and cancelling missions, stopping robots, and the alerts that need someone's attention.", desc: 'Live map, missions, robots, alerts', x: 48, y: 256 },
-  { title: 'Infection control', hint: 'Planned: plan UV-C cleaning of rooms by the UV Sentinel robots, and keep a record of the dose each room received, for infection-control audits.', desc: 'UV cleaning plans and dose records', planned: 'Later release', x: 416, y: 256 },
-  { title: 'Maintenance', hint: "Planned: each robot's health, battery wear and faults over time, with its service history, so problems are fixed before they stop a robot.", desc: 'Robot health, faults and service history', planned: 'Later release', x: 784, y: 256 },
+  // Five to a row, as the engine's: the run-the-fleet apps, then the two ordering screens, mock-ups for now.
+  { app: 'operator', title: 'Operator', hint: "Where the fleet is run day to day: the live map of every robot, sending and cancelling missions, stopping robots, and the alerts that need someone's attention.", desc: 'Live map, missions, robots, alerts', x: 48, y: 256, w: 192 },
+  { title: 'Infection control', hint: 'Planned: plan UV-C cleaning of rooms by the UV Sentinel robots, and keep a record of the dose each room received, for infection-control audits.', desc: 'UV cleaning plans and dose records', planned: 'Later release', x: 264, y: 256, w: 192 },
+  { title: 'Maintenance', hint: "Planned: each robot's health, battery wear and faults over time, with its service history, so problems are fixed before they stop a robot.", desc: 'Robot health, faults and service history', planned: 'Later release', x: 480, y: 256, w: 192 },
+  { mockup: '/orders/', title: 'Orders · kitchen', hint: "A mock-up of the kitchen screen (DOC-0009, Appendix B.2): each order's ticket from new to cooking to sent, and the robot coming for it. Static, with made-up orders.", desc: 'Tickets, ready times, robots coming', x: 696, y: 256, w: 192 },
+  { mockup: '/customer/', title: 'Customer · menu', hint: "A mock-up of the guest's menu (DOC-0009, Appendix B.2): order from the room, and follow the meal to the door. Static, with made-up dishes.", desc: 'Menu, order, follow it to the door', x: 912, y: 256, w: 192 },
   // Four to a row here, so narrower. Site testing is a part of the Site setup app (`path` within it).
   { app: 'site', title: 'Site setup', hint: 'Describes each site for the FMS: its floors, maps, stations, charging docks and which robots work there. Map changes the robots notice come here for review.', desc: 'Sites, floors, stations, maps, robots', x: 48, y: 48, w: 240 },
   { app: 'site', path: 'simulator', hint: "Tries the fleet out without real robots: virtual robots on the site's real maps run scenarios, and the results are kept as reports.", title: 'Site testing', desc: 'Simulator, scenarios, reports', x: 320, y: 48, w: 240 },
@@ -83,7 +87,7 @@ const SERVICE_CARDS = [
   { title: 'Snowflake', hint: "Planned: each night the workers send the fleet's KPIs to Snowflake, the analytics database, for reports outside the FMS.", desc: 'Analytics export', planned: 'Jun 27 (S10)', x: 48, y: 800 },
   { title: 'Building systems', hint: 'Planned: the FMS talks to lifts, automatic doors and the fire alarm, so robots can change floors, pass doors and clear the way in an alarm.', desc: 'Lifts, doors, fire alarm', planned: 'Later release', x: 324, y: 800 },
   // Not on the robot: our robot's software driving a simulated one, on a desktop PC, against this FMS.
-  { title: 'Robot simulation · Gazebo', hint: "Planned: our robot's real software driving a simulated robot in Gazebo on a desktop PC, against this FMS, so it is tested before the first robot is built.", desc: "Our robot's own software, on a desktop PC", planned: 'Feb–Mar 2027', x: 600, y: 800 },
+  { title: 'Robot simulation · Gazebo', hint: "Our robot's real software driving a simulated robot in Gazebo on a desktop PC (the Nitro), against this FMS, so it is tested before the first robot is built. It has done FMS deliveries since 12 December 2026.", desc: "Our robot's own software, on a desktop PC", status: 'Built · in simulation (Gate B, 12 Dec 2026)', x: 600, y: 800 },
 ]
 
 // [x1, y1, x2, y2, what it carries]: the tip is at (x2, y2).
@@ -120,6 +124,9 @@ const PROCESS_TONE = {
   unknown: { colour: '#cbd5e1', label: 'Unknown' },
 }
 
+// The mock-ups are plain Django pages (CONVENTIONS 162): on the Django server itself in development.
+const onServer = path => (import.meta.env.DEV ? `http://localhost:8100${path}` : path)
+
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 // What an app's card says about it now: only for apps the person may open (the server sends nothing else).
@@ -140,12 +147,13 @@ function appStatus(app, counts) {
 }
 
 // `hint` is what the box is: Overview shows it under the box while the pointer is over it or it has focus.
-function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label, hint }) {
+function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label, hint, newTab }) {
   const styles = {
     open: 'bg-primary text-white hover:brightness-125',
     planned: 'bg-white text-slate-600 border-[1.5px] border-dashed border-slate-400',
     service: 'bg-primary text-white',
     doc: 'bg-white text-slate-600 border-2 border-primary hover:bg-slate-50',
+    mockup: 'bg-white text-slate-600 border-[1.5px] border-dashed border-primary hover:bg-slate-50',
   }
   const body = (
     <>
@@ -158,7 +166,7 @@ function Card({ x, y, w, h, href, kind, title, desc, status, statusColour, label
   return (
     <foreignObject x={x} y={y} width={w} height={h}>
       {href
-        ? <a href={href} aria-label={label} data-hint={hint} aria-description={hint} className={cls} data-testid={`card-${title}`}>{body}</a>
+        ? <a href={href} target={newTab ? '_blank' : undefined} rel={newTab ? 'noreferrer' : undefined} aria-label={label} data-hint={hint} aria-description={hint} className={cls} data-testid={`card-${title}`}>{body}</a>
         : <div data-hint={hint} aria-description={hint} className={cls} data-testid={`card-${title}`}>{body}</div>}
     </foreignObject>
   )
@@ -184,6 +192,7 @@ function Legend() {
       <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} bg-primary`} />Built</li>
       <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border-[1.5px] border-dashed border-slate-400`} />Planned</li>
       <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border-2 border-primary`} />A document</li>
+      <li className="flex items-center gap-2"><span aria-hidden="true" className={`${swatch} border-[1.5px] border-dashed border-primary`} />A mock-up</li>
     </ul>
   )
 }
@@ -286,12 +295,19 @@ export default function Overview({ user, onSignedOut }) {
           ))}
           {FLOWS.map(([x1, y1, x2, y2, label]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} label={label} />)}
           <Arrow x1={144} y1={632} x2={144} y2={799} dashed label="From Workers to Snowflake: nightly KPIs (planned)" />
-          {ROBOT_FLOWS.map(([x1, y1, x2, y2, label]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} dashed label={label} />)}
+          {ROBOT_FLOWS.map(([x1, y1, x2, y2, label, dashed]) => <Arrow key={label} x1={x1} y1={y1} x2={x2} y2={y2} dashed={dashed} label={label} />)}
           {FLOW_LABELS.map(l => (
             <text key={`${l.text}-${l.y}`} x={l.x} y={l.y} fontSize="13" textAnchor={l.anchor || 'start'}
               fill={l.muted ? '#475569' : '#115e59'}>{l.text}</text>
           ))}
           {APP_CARDS.map(c => {
+            if (c.mockup) {
+              return (
+                <Card key={c.title} x={c.x} y={c.y} w={c.w} h={112} href={onServer(c.mockup)} newTab kind="mockup"
+                  title={c.title} desc={c.desc} status="Mock-up · opens in a new tab" label={`Open the ${c.title} mock-up`}
+                  hint={c.hint} />
+              )
+            }
             const href = c.app && apps.includes(c.app)
               ? withHandoff(APPS.find(a => a.key === c.app).href + (c.path || '')) : null
             const kind = c.planned ? 'planned' : 'open'
@@ -303,8 +319,8 @@ export default function Overview({ user, onSignedOut }) {
             )
           })}
           {SERVICE_CARDS.map(c => {
-            let status = c.planned
-            let colour
+            let status = c.planned || c.status
+            let colour = c.status ? '#99f6e4' : undefined
             if (c.process) {
               const p = processes[c.process]
               const tone = PROCESS_TONE[p?.state] || PROCESS_TONE.unknown
@@ -323,8 +339,8 @@ export default function Overview({ user, onSignedOut }) {
             <text key={l.text} x={l.x} y={l.y} fontSize="13" textAnchor={l.anchor || 'start'} fill="#115e59">{l.text}</text>
           ))}
           {ROBOT_CARDS.map(c => (
-            <Card key={c.title} x={c.x} y={c.y} w={228} h={96} kind="planned" title={c.title}
-              desc={c.desc} status={c.status} hint={c.hint} />
+            <Card key={c.title} x={c.x} y={c.y} w={228} h={96} kind={c.built ? 'service' : 'planned'} title={c.title}
+              desc={c.desc} status={c.status} statusColour={c.built ? '#99f6e4' : undefined} hint={c.hint} />
           ))}
           <foreignObject x={COMPUTER_LINK.x} y={COMPUTER_LINK.y} width={WIDTH - 2 * COMPUTER_LINK.x} height="28">
             <p className="m-0 text-sm leading-7 text-slate-700" data-testid="computer-link">
