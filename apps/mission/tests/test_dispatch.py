@@ -9,9 +9,10 @@ from django.test import TestCase
 from apps.fleet.models import Alert
 from apps.map.models import MapChange, MapCurrent
 from apps.mission import routing
-from apps.mission.dispatcher import BLOCKED_REROUTE_S, REFUSALS_BEFORE_ALERT
+from apps.mission.dispatcher import BLOCKED_REROUTE_S, QUEUE_LIMIT, REFUSALS_BEFORE_ALERT
 from apps.mission.models import Mission, StatusLog
 from apps.robot.models import Robot
+from apps.site.models import Floor
 
 from .harness import FleetHarness
 from .helpers import ask, at, scenario, world
@@ -330,6 +331,50 @@ class EmergencyReserveTest(TestCase):
         h.run(400, until=all_ended)
         mission.refresh_from_db()
         self.assertEqual((mission.status, mission.robot_id), ('closed', only.pk))
+
+
+class QueueCapTest(TestCase):
+    """The allocator sees at most QUEUE_LIMIT queued missions a floor. They were once the 200 oldest across all
+    floors, so 200 missions no free robot could do (another floor's, or too heavy) starved every other mission:
+    found 18 December in a copy of the dev database, free robots idle beside their own floor's work."""
+
+    def backlog(self, h, n, **fields):
+        """n queued missions older than anything asked later, with fields changed."""
+        first = ask(h.stations, now=at(h.now - 3600))
+        clones = []
+        for i in range(n):
+            m = Mission.objects.get(pk=first.pk)
+            m.pk = None
+            for name, value in fields.items():
+                setattr(m, name, value)
+            clones.append(m)
+        Mission.objects.bulk_create(clones)
+        Mission.objects.filter(pk=first.pk).update(**fields)
+
+    def test_missions_no_free_robot_can_do_do_not_hide_one_it_can(self):
+        h = FleetHarness(scenario(robots=1))
+        self.backlog(h, QUEUE_LIMIT + 50, mass_kg=100000)
+        mission = ask(h.stations, now=at(h.now))
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.robot_id, next(iter(h.robots.values())).pk)
+
+    def test_another_floors_backlog_does_not_hide_this_floors_work(self):
+        h = FleetHarness(scenario(robots=1))
+        other = Floor.objects.create(site=h.version.floor.site, name='Other', level=h.version.floor.level + 1)
+        self.backlog(h, QUEUE_LIMIT + 50, floor=other)
+        mission = ask(h.stations, now=at(h.now))
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.robot_id, next(iter(h.robots.values())).pk)
+
+    def test_an_emergency_behind_a_full_queue_is_seen(self):
+        h = FleetHarness(scenario(robots=1))
+        self.backlog(h, QUEUE_LIMIT + 50)
+        mission = ask(h.stations, now=at(h.now), priority='emergency')
+        h.run(5)
+        mission.refresh_from_db()
+        self.assertEqual(mission.robot_id, next(iter(h.robots.values())).pk)
 
 
 class StaleStateTest(TestCase):

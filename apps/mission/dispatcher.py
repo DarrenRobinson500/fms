@@ -68,6 +68,7 @@ PARK_TRAVEL_WEIGHT = 0.25      # of the trip to a space, against its distance fr
 EARLY_DISPATCH_S = 60.0        # a mission with an earliest pickup is dispatched this long before it
 UV_TOLERANCE_S = 1.5           # lamp-on time counts as enough within this (the dispatcher samples once a second)
 UV_SAMPLE_GAP_S = 2.5          # longer than this between samples, a lamp found off is not counted as on until now
+QUEUE_LIMIT = 200              # queued missions a floor the allocator weighs at once (_needs_in_reach)
 EMERGENCY_RESERVE = {8: 1}     # FMS-SCH-05: from 8 robots in service, keep 1 free for emergencies
 NOT_DONE = ('WAITING', 'INITIALIZING', 'RUNNING', 'PAUSED')
 # A robot that has not taken this many orders in a row (e.g. it lacks an action the order needs) is not offered
@@ -819,25 +820,22 @@ class Dispatcher:
         if not free:
             self.last_allocation = None
             return
-        queued = self.queued()[:200]
-        queued = [m for m in queued if not m.earliest_pickup or m.earliest_pickup.timestamp() <= now + EARLY_DISPATCH_S]
+        queued = [m for m in self.queued()
+                  if not m.earliest_pickup or m.earliest_pickup.timestamp() <= now + EARLY_DISPATCH_S]
         # In service: robots that could take work now. Offline, faulted or unlocalised robots are not, so a fleet
         # with one robot working is not made to keep it free for emergencies because others are switched off.
         in_service = sum(1 for v in views.values() if not v.problem)
-        if not queued or not free:
-            self.last_allocation = None
-            return
-        missions = {m.pk: m for m in queued}
         offers = {v.robot.pk: v for v in free}
-        needs = [allocator.Need(
-            id=m.pk, priority=m.priority, waited_s=max(0.0, now - m.requested_at.timestamp()),
-            latest_s=(m.latest_delivery.timestamp() - now) if m.latest_delivery else None,
-            capabilities=needed_capabilities(m.kind, m.handling), mass_kg=m.mass_kg, floor_id=m.floor_id)
-            for m in queued]
         offer_list = [allocator.Offer(id=v.robot.pk, capabilities=frozenset(v.robot.model.capabilities),
                                       payload_kg=v.robot.model.payload_kg, battery_pct=v.live.get('battery'),
                                       floor_id=v.version.floor_id, must_pct=v.robot.model.charge_must_pct,
                                       opportunistic_pct=v.robot.model.charge_opportunistic_pct) for v in free]
+        needs = self._needs_in_reach(queued, offer_list, now)
+        if not needs:
+            self.last_allocation = None
+            return
+        wanted = {n.id for n in needs}
+        missions = {m.pk: m for m in queued if m.pk in wanted}
 
         def eta(need, offer):
             return self._eta(missions[need.id], offers[offer.id])
@@ -850,6 +848,24 @@ class Dispatcher:
             run = self._fill(missions[mission_id], offers[robot_id], pool, now)
             taken.update(m.pk for m in run)
             self._assign(run, offers[robot_id], cost, eta_s, result.method, now, out)
+
+    @staticmethod
+    def _needs_in_reach(queued, offer_list, now):
+        """The queued missions the allocator considers: those some free robot could do (its floor, capabilities
+        and payload), at most QUEUE_LIMIT a floor, the most urgent first (the allocator's own cost of leaving
+        them queued). Undoable missions, or another floor's, never hide the ones a free robot can take."""
+        by_floor = {}
+        for m in queued:
+            need = allocator.Need(
+                id=m.pk, priority=m.priority, waited_s=max(0.0, now - m.requested_at.timestamp()),
+                latest_s=(m.latest_delivery.timestamp() - now) if m.latest_delivery else None,
+                capabilities=needed_capabilities(m.kind, m.handling), mass_kg=m.mass_kg, floor_id=m.floor_id)
+            if any(allocator.can_do(need, o) for o in offer_list):
+                by_floor.setdefault(m.floor_id, []).append(need)
+        needs = []
+        for floor_needs in by_floor.values():   # queued is oldest first; sorted() keeps that among equals
+            needs += sorted(floor_needs, key=allocator.defer_cost, reverse=True)[:QUEUE_LIMIT]
+        return needs
 
     def _fill(self, anchor, view, pool, now):
         """The missions the robot takes from the anchor's source in one run, in drop order (runs.py)."""
