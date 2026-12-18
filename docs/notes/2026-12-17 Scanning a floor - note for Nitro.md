@@ -51,7 +51,7 @@ The FMS's own simulated robots already do the robot side of the first set (every
 3. **Goals:** `exploreToward` (Nav2 goal on the live map, unknown space allowed, within 1 m) and `returnToStart` (known space only). Arriving, failing and being replaced, each reported as the ICD says.
 4. **Save and upload:** map_saver files, `serialize_map` into a tar, POST with retries, and the start action `FINISHED` once the upload is accepted.
 5. **End to end against the FMS on Fleet's laptop**, with GZ01 or GZ02:
-   - On the FMS's Maps page, make a draft of a floor and press "Scan with a robot". Explore first, then drive.
+   - On the FMS's Sites page, select a floor, open its draft, turn on Edit and press "Scan" under the map. Explore first, then drive.
    - Darren migrates the FMS database and restarts `pnpm dev` beforehand.
    - The FMS needs the scanning commits pushed: Darren pushes fms, and you `git pull` fms.
 
@@ -60,7 +60,7 @@ The FMS's own simulated robots already do the robot side of the first set (every
 - **Re-scanning a floor that already has a map:** carry on from the saved pose graph, or line up the new grid with the old one in the FMS.
 - **Exploring without a person:** not allowed for now. It depends on Alex's sensors for glass, overhangs and drop-offs.
 - **Which joystick,** how it pairs and where its resume and stop buttons are (Alex and Darren). Use any gamepad as a stand-in.
-- **Battery:** the ICD says the robot stops exploring at its charge cut-off and reports `held`. Doing a floor in parts across charges is still open.
+- **Doing a floor in parts across charges** is still open. Decided 18 December (ICD Draft 6): at its charge cut-off the robot reports `lowBattery`, not `held`; at `maxDuration_s` it stops, keeps its grid and reports `timeUp` until the person finishes or throws the scan away; and a joystick that reconnects waits for the stick or resume.
 
 ## The FMS side still to build (Fleet)
 
