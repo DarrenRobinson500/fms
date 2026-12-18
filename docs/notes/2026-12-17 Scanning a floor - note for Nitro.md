@@ -60,7 +60,7 @@ The FMS's own simulated robots already do the robot side of the first set (every
 - **Re-scanning a floor that already has a map:** carry on from the saved pose graph, or line up the new grid with the old one in the FMS.
 - **Exploring without a person:** not allowed for now. It depends on Alex's sensors for glass, overhangs and drop-offs.
 - **Which joystick,** how it pairs and where its resume and stop buttons are (Alex and Darren). Use any gamepad as a stand-in.
-- **Doing a floor in parts across charges** is still open. Decided 18 December (ICD Draft 6): at its charge cut-off the robot reports `lowBattery`, not `held`; at `maxDuration_s` it stops, keeps its grid and reports `timeUp` until the person finishes or throws the scan away; and a joystick that reconnects waits for the stick or resume.
+- **Doing a floor in parts across charges** is still open. Decided 18 December (ICD Draft 6): at the scan reserve (15 %, a robot setting above the cut-off) the robot reports `lowBattery`, not `held`, and the person can still drive it; `batteryEmpty` still stops it at the cut-off; at `maxDuration_s` it stops, keeps its grid and reports `timeUp` until the person finishes or throws the scan away; and a joystick that reconnects waits for the stick or resume.
 
 ## The FMS side still to build (Fleet)
 
