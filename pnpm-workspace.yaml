@@ -2,6 +2,8 @@ packages:
   - 'frontend/*'
 
 allowBuilds:
+  # Through jspdf (docscore's Create PDF): its install script only prints a funding message.
+  core-js: false
   esbuild: true
 
 # The rich-text editor (frontend/docscore) runs on the tiptap and prosemirror-markdown releases blue's Library editor

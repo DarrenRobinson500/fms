@@ -11,6 +11,7 @@ import CommentSidebar, { useComments } from '../components/CommentSidebar'
 import ConfirmDialog from '../components/ConfirmDialog'
 import RichTextEditor from '../components/RichTextEditor'
 import VersionDiffModal from '../components/VersionDiffModal'
+import { createPdf } from '../lib/documentPdf'
 import { merge3 } from '../lib/merge'
 import { uploadPicture } from '../lib/pictures'
 
@@ -34,6 +35,7 @@ export default function DocumentPage({ me }) {
   const [mode, setMode] = useState('rendered')       // rendered | markdown
   const [dialog, setDialog] = useState(null)         // 'publish' | 'reset' | 'diff' | 'details'
   const [busy, setBusy] = useState(false)
+  const [makingPdf, setMakingPdf] = useState(false)
   const [dialogError, setDialogError] = useState('')
   const [reason, setReason] = useState('')
   const [details, setDetails] = useState(null)       // the Details dialog's fields: {title, reference, author}
@@ -220,6 +222,19 @@ export default function DocumentPage({ me }) {
     a.click()
     URL.revokeObjectURL(url)
   }
+  // Create PDF: the version shown, as it is on screen (a draft's text as typed, saved or not).
+  const makePdf = async () => {
+    setMakingPdf(true)
+    setNotice('')
+    try {
+      const name = await createPdf(doc, version, editable ? editorBody : version.content)
+      setNotice(`Saved ${name}.`)
+    } catch (e) {
+      setNotice(e.message || 'The PDF could not be made.')
+    } finally {
+      setMakingPdf(false)
+    }
+  }
 
   if (error) return <div className="space-y-2"><ErrorText error={error} /><Link to="/documents" className="text-accent text-sm">All documents</Link></div>
   if (!doc || !version) return <p className="text-sm text-muted">Loading…</p>
@@ -260,6 +275,7 @@ export default function DocumentPage({ me }) {
           {versions.length > 1 && <button type="button" onClick={() => setDialog('diff')} className={btn}>Compare versions</button>}
           <button type="button" onClick={copyDocumentLink} className={btn}>Copy link</button>
           <button type="button" onClick={download} className={btn}>Download .md</button>
+          <button type="button" onClick={makePdf} disabled={makingPdf} className={btn}>{makingPdf ? 'Making PDF…' : 'Create PDF'}</button>
           {doc.is_author && version.status === 'draft' && doc.can_edit && (
             <button type="button" onClick={() => setDialog('publish')} className={`${btn} bg-primary text-white border-primary hover:bg-primary/90`}>Publish</button>
           )}

@@ -1,6 +1,10 @@
 import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { createPdf } from './lib/documentPdf'
+
+// Create PDF lays the text out in the browser (lib/documentPdf, tested there): here, only what it's given.
+vi.mock('./lib/documentPdf', () => ({ createPdf: vi.fn(async () => 'DOC-0001 Charging v1.pdf') }))
 
 // jsdom lays nothing out: the editor's measuring answers nothing.
 document.elementFromPoint ??= () => null
@@ -105,6 +109,18 @@ describe('a document', () => {
     expect(screen.queryByTestId('save-status')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Markdown' }))
     expect(screen.getByTestId('markdown').textContent).toBe('Robots charge at night.')
+  })
+
+  it('makes a PDF of the version shown, with the text as typed', async () => {
+    serve({ 'GET /api/docs/documents/1/': doc(), 'GET /api/docs/versions/10/': version() })
+    render(<App />)
+    await screen.findByText('Robots charge at night.')
+    act(() => editorOf().commands.insertContentAt(1, 'Each '))
+    fireEvent.click(screen.getByRole('button', { name: 'Create PDF' }))
+    expect(await screen.findByText('Saved DOC-0001 Charging v1.pdf.')).toBeTruthy()
+    const [given, shown, text] = createPdf.mock.calls.at(-1)
+    expect([given.reference, shown.number, shown.status]).toEqual(['DOC-0001', 1, 'draft'])
+    expect(text).toMatch(/^Each Robots charge at night\./)
   })
 
   it('goes back to the list of documents', async () => {
