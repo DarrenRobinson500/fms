@@ -10,7 +10,9 @@ The web process sends robots nothing itself (apps.fleet.position): what people a
 
     startMapping     scanId, mode, maxSpeed_mps, maxDuration_s, and the starting pose x, y, theta if one was marked;
                      for a re-scan, fromMap (the floor's current mapId) and no pose
-    resumeExploring  scanId: exploring again after the joystick or a pause stopped it
+    resumeExploring  scanId: exploring again after the joystick, a pause or a goal stopped it; not once the battery is at
+                     the scan reserve (phase lowBattery) or the time is up (timeUp): the scan is then finished or thrown
+                     away
     stopMapping      scanId, keep: save and upload the grid (keep true) or throw the scan away
 
 Each is sent again, unchanged, every RESEND_S until the robot answers it, as map pushes are (apps.map.push). The robot
@@ -49,6 +51,7 @@ TRAIL_EVERY_M = 1.0           # a trail point every metre the robot moves
 TRAIL_MAX = 20000
 SILENT_FAIL_S = 600.0         # an open scan the robot has said nothing about for this long past its time is failed
 POSE_GRAPH_MAX = 50 * 1024 * 1024
+NO_RESUME = {'lowBattery': 'its battery is low', 'timeUp': 'the scan has reached its time limit'}   # phase -> why
 
 
 class ScanError(ValueError):
@@ -179,6 +182,9 @@ def resume(user, scan):
         raise ScanError('Only a scan under way can resume exploring.')
     if scan.mode != MapScan.Mode.EXPLORE:
         raise ScanError('This robot is driven with the joystick: there is no exploring to resume.')
+    if scan.phase in NO_RESUME:
+        raise ScanError(f'{scan.robot.name} cannot explore any more: {NO_RESUME[scan.phase]}. Finish the scan to keep '
+                        f'the map so far, or throw it away.')
     audit.record(user, 'resume_scan', scan, None, {'scan_id': scan.scan_id})
     _command(scan, 'resume')
     return scan

@@ -20,7 +20,18 @@ import { versionLabel } from './Preview'
 const POLL_MS = 2000
 const OPEN = ['starting', 'running', 'saving']
 const PHASE = { exploring: 'exploring', driving: 'being driven', explored: 'explored: nothing left to explore',
-  held: 'held: the joystick or a pause stopped it', saving: 'saving its map', uploading: 'uploading its map' }
+  travelling: 'driving itself to a point', waiting: 'waiting', held: 'held: its joystick dropped out',
+  lowBattery: 'stopped: low battery', timeUp: 'stopped: time limit reached', saving: 'saving its map', uploading: 'uploading its map' }
+// What the person with the robot does next, once it has stopped (ICD Draft 6, the scan entry's phases).
+const FINISH = 'Finish to keep the map so far, or throw it away.'
+const NEXT = {
+  explored: 'Drive it with the joystick into anything it missed, then Finish.',
+  waiting: `Drive it with the joystick, or ${FINISH}`,
+  held: 'Reconnect the joystick, then move the stick to carry on.',
+  lowBattery: `It will not explore any further. Drive it back with the joystick before the battery runs out. ${FINISH} Then charge it.`,
+  timeUp: `It will not explore any further, but the joystick still moves it. ${FINISH}`,
+}
+const CAN_RESUME = ['held', 'waiting']
 
 // Width and height of a PNG from its base64 text (the IHDR chunk), so the map so far can be placed in metres.
 export function pngSize(b64) {
@@ -228,9 +239,13 @@ function LiveScan({ scan, preview, onChanged }) {
         <span style={{ color: signalColour(-70) }}>weak</span>, <span style={{ color: signalColour(-80) }}>poor</span>,{' '}
         <span style={{ color: signalColour(null) }}>no reading</span>.
       </p>
+      {scan.status === 'running' && NEXT[progress.phase] && (
+        <p role="status" className={['lowBattery', 'timeUp'].includes(progress.phase) ? 'text-warning font-medium' : 'text-muted'}>
+          {NEXT[progress.phase]}{scan.mode === 'explore' && CAN_RESUME.includes(progress.phase) && ' Or press Resume exploring.'}</p>
+      )}
       <ErrorText error={error} />
       <div className="flex items-center gap-3">
-        {scan.mode === 'explore' && scan.status === 'running' && progress.phase === 'held' && (
+        {scan.mode === 'explore' && scan.status === 'running' && CAN_RESUME.includes(progress.phase) && (
           <button className={buttonCls} onClick={() => act('resume')}>Resume exploring</button>
         )}
         {scan.status === 'running' && <button className={buttonCls} onClick={() => act('finish')}>Finish</button>}

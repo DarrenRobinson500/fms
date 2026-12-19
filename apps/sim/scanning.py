@@ -13,6 +13,9 @@ refused if the robot is not on that map.
 the graph, until it has been near every one it can reach (`frontiers` counts those left); then it holds, `explored`,
 and waits for stopMapping. In `drive` nobody holds a joystick in a simulation, so it stays where it is.
 
+At maxDuration_s it stops, `timeUp`, and at SCAN_RESERVE_PCT of its battery it stops, `lowBattery` (ICD Draft 6); in
+both it keeps its grid and waits for stopMapping. A low battery is the one reported when both are so.
+
 At stopMapping with keep the robot hands its grid to the simulator run as a scanUpload message (the run uploads it
 as a robot would, apps.sim.runner); startMapping is then FINISHED."""
 import base64
@@ -31,6 +34,9 @@ MAP_EVERY_S = 5.0           # scanMap, as the ICD has it
 MAP_CELL_M = 0.1            # scanMap no finer than this
 RAYS = 240
 NEAR_NODE_M = 1.0
+MAX_DURATION_S = 7200.0     # ICD default, when startMapping gives none
+SCAN_RESERVE_PCT = 15.0     # ICD, Scanning a floor, Battery: at or below it a scan stops
+STOPPED = {'lowBattery': 'the battery is at the scan reserve', 'timeUp': 'the scan has reached maxDuration_s'}
 
 
 def truth_grid(floor):
@@ -63,13 +69,14 @@ def png_b64(cells):
 
 class SimScan:
 
-    def __init__(self, robot, scan_id, mode, start_action, now, max_speed):
+    def __init__(self, robot, scan_id, mode, start_action, now, max_speed, max_duration=MAX_DURATION_S):
         world = robot.world
         self.robot, self.scan_id, self.mode, self.start_action = robot, scan_id, mode, start_action
         self.truth, self.res = world.truth()
         self.seen = np.zeros(self.truth.shape, dtype=bool)
         self.max_speed = max(0.05, min(max_speed, robot.model.max_speed_mps))
         self.phase = 'exploring' if mode == 'explore' else 'driving'
+        self.ends_at = now + max_duration
         self.visited = set()
         self.route = []          # (x, y) still to drive to
         self.distance_m = 0.0
@@ -155,6 +162,7 @@ class SimScan:
         """One simulator step. held: the robot must not move (a pause, an e-stop, a fatal error)."""
         r = self.robot
         r.v = r.omega = 0.0
+        self._limits(now)
         if self.phase == 'exploring' and not held:
             if not self.route:
                 self.route = self._plan()
@@ -166,6 +174,17 @@ class SimScan:
         if now >= self.next_reveal:
             self.next_reveal = now + REVEAL_EVERY_S
             self._reveal()
+
+    def _limits(self, now):
+        r = self.robot
+        if 100 * r.energy_wh / r.model.battery.capacity_wh <= SCAN_RESERVE_PCT:
+            phase = 'lowBattery'
+        elif now >= self.ends_at and self.phase != 'lowBattery':
+            phase = 'timeUp'
+        else:
+            return
+        if self.phase != phase:
+            self.phase, self.route, r.dirty = phase, [], True
 
     def _drive(self, dt):
         r = self.robot

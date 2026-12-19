@@ -120,6 +120,12 @@ class ScanApiTest(RedisMixin, ApiMixin, APITestCase):
         self.assertIn('joystick', self.post(f'/api/map/scans/{scan.pk}/resume/', {}).data['detail'])
         MapScan.objects.filter(pk=scan.pk).update(mode='explore')
         self.assertEqual(self.post(f'/api/map/scans/{scan.pk}/resume/', {}).status_code, 200)
+        sent = commands(self.redis)
+        for phase, why in (('lowBattery', 'battery is low'), ('timeUp', 'time limit')):   # ICD Draft 6: it has stopped for good
+            MapScan.objects.filter(pk=scan.pk).update(phase=phase)
+            res = self.post(f'/api/map/scans/{scan.pk}/resume/', {})
+            self.assertEqual((res.status_code, why in res.data['detail']), (400, True), res.data)
+        self.assertEqual(commands(self.redis), sent)   # nothing more was sent
         self.assertEqual(commands(self.redis)[-1]['do'], 'resume')
 
     def test_a_draft_being_scanned_for_is_neither_published_nor_removed(self):
@@ -238,6 +244,10 @@ class BridgeScanTest(RedisMixin, TransactionTestCase):
         self.assertEqual(fields['scan'], {'scan_id': 's1', 'phase': 'held', 'area_m2': 41.5, 'distance_m': None,
                                           'frontiers': None})
         self.assertEqual(fields['wifi_rssi_dbm'], -67.0)
+        for phase in ('travelling', 'waiting', 'lowBattery', 'timeUp', 'dancing'):   # ICD Draft 6; one not known is left blank
+            state['information'][0]['infoReferences'][1]['referenceValue'] = phase
+            kept = live_fields(decode(topic, json.dumps(state).encode())[1])['scan']['phase']
+            self.assertEqual(kept, None if phase == 'dancing' else phase)
         state['information'] = []
         self.assertIsNone(live_fields(decode(topic, json.dumps(state).encode())[1])['scan'])   # the scan is over
 
@@ -322,3 +332,51 @@ class SimulatedScanTest(RedisMixin, TestCase):
         self.assertEqual(grid.value(9.0, 1.0), FREE)        # the corridor
         self.assertEqual(draft.nodes.count(), 6)            # the draft kept its graph
         self.assertGreater(np.count_nonzero(grid.cells == FREE) * grid.resolution ** 2, 40)
+
+
+class SimulatedScanLimitsTest(RedisMixin, TestCase):
+    """A simulated robot's scan stops at its time limit and at the battery's scan reserve, keeps its grid and waits for
+    the person to finish it or throw it away (ICD Draft 6)."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.mission.tests.harness import FleetHarness
+        from apps.sim.tests.helpers import BASE, scenario
+        floor = {**BASE['floor'], 'map': {'width_m': 20, 'height_m': 5, 'walls': [[11, 2.5, 11, 5]]}}
+        self.h = FleetHarness(scenario(floor=floor))
+        self.agent = self.h.sim.robots['R1']
+
+    def act(self, kind, action_id, **params):
+        from apps.mission import orders
+        body = orders.instant(orders.action(kind, action_id, 'NONE', scanId='s1', **params))
+        self.h._send([(robot_key('fleetsim', 'R1'), 'instantActions', body)])
+        self.h.run(2)
+
+    def stopped_in(self, phase):
+        """It is in this phase, stays where it is, refuses to resume, and keeps its scan until told."""
+        self.assertEqual((self.agent.scan.phase, self.agent.mode), (phase, 'TEACHIN'))
+        at = (self.agent.x, self.agent.y)
+        self.act('resumeExploring', f'resume-{phase}')
+        self.h.run(5)
+        self.assertEqual(self.agent.action_states[f'resume-{phase}']['actionStatus'], 'FAILED')
+        self.assertEqual((self.agent.scan.phase, self.agent.x, self.agent.y), (phase, *at))
+        self.assertEqual(self.agent.action_states['start']['actionStatus'], 'RUNNING')
+
+    def test_it_stops_at_its_time_limit_and_can_still_be_finished(self):
+        self.act('startMapping', 'start', mode='explore', maxDuration_s=10.0)
+        self.assertEqual(self.agent.scan.phase, 'exploring')
+        self.h.run(10)
+        self.stopped_in('timeUp')
+        self.act('stopMapping', 'stop', keep=True)
+        self.assertEqual(self.agent.action_states['start']['actionStatus'], 'FINISHED')
+        self.assertIsNone(self.agent.scan)
+
+    def test_it_stops_at_the_scan_reserve_and_says_so_even_after_its_time_is_up(self):
+        self.act('startMapping', 'start', mode='explore', maxDuration_s=12.0)
+        self.agent.energy_wh = self.agent.model.battery.capacity_wh * 0.15
+        self.h.run(2)
+        self.stopped_in('lowBattery')
+        self.h.run(15)
+        self.assertEqual(self.agent.scan.phase, 'lowBattery')
+        self.act('stopMapping', 'stop', keep=False)
+        self.assertEqual(self.agent.action_states['start']['actionStatus'], 'FAILED')

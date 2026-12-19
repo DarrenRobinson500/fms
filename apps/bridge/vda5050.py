@@ -290,7 +290,8 @@ INFO_LAMP = 'lampState'          # infoReferences: lamp = ON | OFF
 INFO_UV_SENSOR = 'uvIrradiance'  # infoReferences: irradiance_w_m2 = <number>
 INFO_SCAN = 'scan'               # infoReferences: scanId, phase, area_m2, distance_m, frontiers (Scanning a floor)
 INFO_WIFI = 'wifi'               # infoReferences: rssi_dbm = <number>, bssid (proposed, for the coverage map)
-SCAN_PHASES = ('exploring', 'driving', 'explored', 'held', 'saving', 'uploading')
+SCAN_PHASES = ('exploring', 'driving', 'travelling', 'waiting', 'explored', 'held', 'lowBattery', 'timeUp', 'saving',
+               'uploading')
 
 
 # Outbound messages.

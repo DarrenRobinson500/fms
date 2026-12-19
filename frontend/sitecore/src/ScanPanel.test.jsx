@@ -58,7 +58,7 @@ describe('ScanPanel', () => {
     })
     render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
     expect(await screen.findByText('120 m²')).toBeTruthy()
-    expect(screen.getByText(/held: the joystick or a pause stopped it/)).toBeTruthy()
+    expect(screen.getByText(/held: its joystick dropped out/)).toBeTruthy()
     expect(screen.getByText('-71 dBm')).toBeTruthy()
     const map = screen.getByTestId('scan-map')
     expect([map.getAttribute('width'), map.getAttribute('height'), map.getAttribute('y')]).toEqual(['3', '2', '-2'])
@@ -67,6 +67,22 @@ describe('ScanPanel', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/map/scans/7/resume/', expect.objectContaining({ method: 'POST' })))
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/map/scans/7/finish/', expect.objectContaining({ method: 'POST' })))
+  })
+
+  it.each([
+    ['lowBattery', /stopped: low battery/, /Drive it back with the joystick before the battery runs out/, false],
+    ['timeUp', /stopped: time limit reached/, /the joystick still moves it/, false],
+    ['waiting', /Scanning: waiting/, /Or press Resume exploring/, true],
+    ['travelling', /driving itself to a point/, null, false],
+  ])('says why the robot stopped and what to do next: %s', async (phase, label, next, canResume) => {
+    serve((url) => (url === '/api/map/versions/3/scans/' ? { scans: [RUNNING], robots: ROBOTS }
+      : { ...RUNNING, live: { robot: { online: true }, progress: { phase }, map: null } }))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    expect(await screen.findByText(label)).toBeTruthy()
+    if (next) expect(screen.getByRole('status').textContent).toMatch(next)
+    else expect(screen.queryByRole('status')).toBeNull()
+    expect(!!screen.queryByRole('button', { name: 'Resume exploring' })).toBe(canResume)
+    expect(screen.getByRole('button', { name: 'Finish' })).toBeTruthy()
   })
 
   it('tells the page once the grid is in the draft', async () => {

@@ -286,9 +286,10 @@ class VirtualRobot:
             if why:
                 self._action_state(aid, kind, 'FAILED', why)
                 return
-            from .scanning import SimScan
+            from .scanning import MAX_DURATION_S, SimScan
             self.scan = SimScan(self, str(params.get('scanId')), params['mode'], aid, now,
-                                float(params.get('maxSpeed_mps') or 0.5))
+                                float(params.get('maxSpeed_mps') or 0.5),
+                                float(params.get('maxDuration_s') or MAX_DURATION_S))
             self.mode = 'TEACHIN'
             self._action_state(aid, kind, 'RUNNING')
             return
@@ -299,6 +300,10 @@ class VirtualRobot:
         if kind == 'resumeExploring':
             if scan.mode != 'explore':
                 self._action_state(aid, kind, 'FAILED', 'driven with the joystick: nothing to resume')
+                return
+            from .scanning import STOPPED
+            if scan.phase in STOPPED:
+                self._action_state(aid, kind, 'FAILED', STOPPED[scan.phase])
                 return
             if scan.phase == 'held':
                 scan.phase = 'exploring'
