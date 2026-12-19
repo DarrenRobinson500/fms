@@ -35,6 +35,7 @@ import logging
 import os
 import socket
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import psycopg
@@ -43,7 +44,7 @@ from django.db import connection as django_connection
 
 from apps.core import clock, fleetlog
 from apps.robot import events
-from apps.robot.live import CAMERA, EPOCH, FLEETCORE, POSITIONS, RESUME, SCANS, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
+from apps.robot.live import CAMERA, EPOCH, FLEETCORE, POSITIONS, RESUME, SCANS, SLOW, STOPPED, TRAFFIC, TRAFFIC_RELEASE, LiveStore
 from apps.robot.models import RobotEvent
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ STOP_READ_EVERY_S = 0.05   # real seconds: well inside a tick at normal speed, s
 REGISTRY_REFRESH_S = 10.0
 LOCK_CHECK_S = 1.0
 SCANS_EVERY_S = 1.0
+SLOW_TURN_S = 1.0          # real seconds: a turn of the loop this long is logged with its steps (robots hold after 3 s)
+SLOW_KEEP = 100
 
 
 def _conninfo():
@@ -125,6 +128,27 @@ class Fleetcore:
         from apps.fleet.camera import CameraFollower
         self.camera = CameraFollower()
         self._camera_at = float('-inf')
+        self.steps = {}           # this turn of the loop: step -> real seconds it took
+
+    @contextmanager
+    def timed(self, step):
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self.steps[step] = self.steps.get(step, 0.0) + time.monotonic() - started
+
+    async def turn_done(self, took):
+        """Logs a slow turn of the loop with its slowest steps first, and keeps the newest in Redis (fleet:fleetcore:slow).
+        Then starts the next turn's steps afresh."""
+        steps, self.steps = self.steps, {}
+        if took < SLOW_TURN_S:
+            return
+        slowest = {k: round(v, 2) for k, v in sorted(steps.items(), key=lambda s: -s[1]) if v >= 0.05}
+        fleetlog.log(logger, logging.WARNING, 'slow turn', took_s=round(took, 2),
+                     steps=', '.join(f'{k} {v}' for k, v in slowest.items()))
+        await self.store.r.lpush(SLOW, json.dumps({'at': time.time(), 'took_s': round(took, 2), 'steps': slowest}))
+        await self.store.r.ltrim(SLOW, 0, SLOW_KEEP - 1)
 
     async def activate(self):
         """On taking the lock: dispatch and traffic start afresh, from the reservations the last active
@@ -229,17 +253,19 @@ class Fleetcore:
         await self.db.run(_robot_alerts, online, states, self.halted, bool(self.stopped), now)
 
     async def tick(self):
-        await self.refresh_registry()
+        with self.timed('registry'):
+            await self.refresh_registry()
         if clock.paused():   # test pause (apps.core.clock): time stands still and nothing happens
             await self.store.r.hset(FLEETCORE, mapping={'instance': self.instance, 'tick_at': time.time()})
             return
-        await self.fleet_stop()
-        await self.heartbeat()
-        await self.watchdog()
-        await self.alerts()
+        for step in (self.fleet_stop, self.heartbeat, self.watchdog, self.alerts):
+            with self.timed(step.__name__):
+                await step()
         try:
-            await self.follow_scans()
-            await self.follow_camera()
+            with self.timed('scans'):
+                await self.follow_scans()
+            with self.timed('camera'):
+                await self.follow_camera()
         except Exception:   # a scan must not stop the heartbeat, the watchdog or dispatch
             logger.exception('following scans failed')
         try:
@@ -283,8 +309,11 @@ class Fleetcore:
         for key, state in live.items():
             state['online'] = key in online
         messages = await self.db.run(self.camera.step, commands, live, now)
+        # Aged from here, not from before the database work: the bridge drops a message 2 s old, and a picture asked
+        # for a little late is still wanted (an order is not, so orders keep the stricter time).
+        created = self.clock()
         for key, kind, body in messages:
-            await self.store.send(key, kind, body, created=now)
+            await self.store.send(key, kind, body, created=created)
 
     async def release_work(self):
         """Dispatch (S5) and traffic (S6) release orders here, unless halted."""
@@ -296,18 +325,21 @@ class Fleetcore:
         messages = []
         if not 0 <= now - self._dispatch_at < DISPATCH_EVERY_S:
             self._dispatch_at = now
-            messages += await self.db.run(self.dispatcher.step, now)
+            with self.timed('dispatch'):
+                messages += await self.db.run(self.dispatcher.step, now)
         if not 0 <= now - self._traffic_at < TRAFFIC_EVERY_S:
             self._traffic_at = now
-            for key in await self.store.r.spop(TRAFFIC_RELEASE, 100) or []:
-                await self.db.run(self.traffic.release, key, now)
-            messages += await self.db.run(self.traffic.step, now)
-            if self.traffic.changed:
-                self.traffic.changed = False
-                snapshot = await self.db.run(self.traffic.snapshot, now)
-                await self.store.set_as_holder(TRAFFIC, json.dumps(snapshot))
-        for key, kind, body in messages:
-            await self.store.send(key, kind, body, created=now)
+            with self.timed('traffic'):
+                for key in await self.store.r.spop(TRAFFIC_RELEASE, 100) or []:
+                    await self.db.run(self.traffic.release, key, now)
+                messages += await self.db.run(self.traffic.step, now)
+                if self.traffic.changed:
+                    self.traffic.changed = False
+                    snapshot = await self.db.run(self.traffic.snapshot, now)
+                    await self.store.set_as_holder(TRAFFIC, json.dumps(snapshot))
+        with self.timed('send'):
+            for key, kind, body in messages:
+                await self.store.send(key, kind, body, created=now)
 
 
 
@@ -388,15 +420,22 @@ async def run(stop=None, on_active=None):
             if on_active:
                 on_active()
             checked = time.time()
+            turn = time.monotonic()
             while not stop.is_set():
                 started = time.monotonic()
+                await core.turn_done(started - turn)   # the turn before, its sleep included
+                turn = started
                 if time.time() - checked >= LOCK_CHECK_S:
                     checked = time.time()
-                    if not await lock.still_held():
+                    with core.timed('lock'):
+                        held = await lock.still_held()
+                    if not held:
                         fleetlog.log(logger, logging.ERROR, 'lost the fleetcore lock; standing by', instance=core.instance)
                         await lock.release()
                         break
-                if not await core.still_current():
+                with core.timed('epoch'):
+                    current = await core.still_current()
+                if not current:
                     # Another instance took over while this one was not looking (hung, then woke): act no more.
                     fleetlog.log(logger, logging.ERROR, 'another fleetcore has taken over; standing by',
                                  instance=core.instance)
@@ -405,7 +444,8 @@ async def run(stop=None, on_active=None):
                 await core.tick()
                 # Ten ticks a clock second: faster in wall time when a simulator runs faster (apps.core.clock).
                 period = max(0.01, TICK_S / clock.speed())
-                await asyncio.sleep(max(0.0, period - (time.monotonic() - started)))
+                with core.timed('sleep'):
+                    await asyncio.sleep(max(0.0, period - (time.monotonic() - started)))
     finally:
         await lock.release()
         await redis_client.aclose()

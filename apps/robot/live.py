@@ -27,6 +27,7 @@ ONLINE = PREFIX + 'online'
 UNKNOWN = PREFIX + 'unknown'
 OUTBOUND = PREFIX + 'outbound'
 FLEETCORE = PREFIX + 'fleetcore'
+SLOW = PREFIX + 'fleetcore:slow'                # fleetcore's newest slow turns, newest first (list of JSON, for diagnosis)
 BRIDGE = PREFIX + 'bridge'                      # vdabridge's liveness: {at, broker: connected|lost}
 WORKERS = PREFIX + 'workers'                    # Celery workers' liveness: {hostname: at}
 EPOCH = PREFIX + 'epoch'                        # one more each time a fleetcore takes the lock (fencing)

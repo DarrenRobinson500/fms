@@ -10,7 +10,7 @@ from django.test import TransactionTestCase, override_settings
 from apps.core.asyncrun import selector_policy
 from apps.core.dbworker import DbWorker
 from apps.fleetcore.service import AdvisoryLock, Fleetcore
-from apps.robot.live import EPOCH, FLEETCORE, OUTBOUND, TRAFFIC, LiveStore, async_client, read_live
+from apps.robot.live import CAMERA, EPOCH, FLEETCORE, OUTBOUND, SLOW, TRAFFIC, LiveStore, async_client, read_live
 from apps.robot.models import RobotEvent
 from apps.robot.tests.helpers import RedisMixin, make_robot
 
@@ -62,6 +62,35 @@ class FleetcoreTest(RedisMixin, TransactionTestCase):
         [event] = RobotEvent.objects.filter(robot=self.robot, kind='offline')
         self.assertEqual(event.payload['reason'], 'watchdog')
         self.assertAlmostEqual(event.payload['silent_for_s'], limit + 0.1, places=1)
+
+    def test_a_picture_asked_for_is_aged_from_after_the_database_work(self):
+        """Else a slow moment in the database has the bridge drop it as stale (19 December 2026)."""
+        def slow_step(commands, live, now):
+            self.clock.t += 2.7
+            return [(c['robot'], 'instantActions', {'actions': []}) for c in commands]
+
+        async def steps(core, store):
+            core.camera.step = slow_step
+            await store.r.rpush(CAMERA, json.dumps({'image_id': 'a', 'robot': 'acme/R1'}))
+            await core.follow_camera()
+        self.scenario(steps)
+        [(_, sent)] = self.redis.xrange(OUTBOUND)
+        self.assertEqual(float(sent['created']), self.clock.t)
+
+    def test_a_slow_turn_is_kept_with_its_steps_and_a_quick_one_is_not(self):
+        async def steps(core, store):
+            await core.tick()
+            timed = set(core.steps)
+            await core.turn_done(0.1)
+            quick = await store.r.llen(SLOW)
+            core.steps = {'heartbeat': 0.4, 'dispatch': 2.6, 'epoch': 0.001}
+            await core.turn_done(3.0)
+            return timed, quick, core.steps
+        timed, quick, left = self.scenario(steps)
+        self.assertLessEqual({'registry', 'fleet_stop', 'heartbeat', 'watchdog', 'alerts', 'scans', 'camera'}, timed)
+        self.assertEqual((quick, left), (0, {}))
+        [kept] = [json.loads(s) for s in self.redis.lrange(SLOW, 0, -1)]
+        self.assertEqual((kept['took_s'], list(kept['steps'].items())), (3.0, [('dispatch', 2.6), ('heartbeat', 0.4)]))
 
     def test_the_limit_is_never_more_than_the_three_seconds_of_rule_3(self):
         self.assertLessEqual(settings.FLEET_OFFLINE_AFTER_S, 3.0)
