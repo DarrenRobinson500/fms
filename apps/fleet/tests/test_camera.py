@@ -42,6 +42,10 @@ class CameraApiTest(RedisMixin, ApiMixin, APITestCase):
         version = MapVersion.objects.create(floor=floor)
         MapZone.objects.create(version=version, name='Bay 4', kind='no_camera',   # while a draft: published is fixed
                                polygon={'type': 'Polygon', 'coordinates': [[[10, 0], [14, 0], [14, 4], [10, 4], [10, 0]]]})
+        MapZone.objects.create(version=version, name='Ward 2', kind='no_camera',   # with a hole, 22 to 24 m
+                               polygon={'type': 'Polygon', 'coordinates': [
+                                   [[20, 0], [26, 0], [26, 6], [20, 6], [20, 0]],
+                                   [[22, 2], [24, 2], [24, 4], [22, 4], [22, 2]]]})
         MapVersion.objects.filter(pk=version.pk).update(status='published', number=1, published_at=timezone.now())
         MapCurrent.objects.create(floor=floor, version=version, since=timezone.now())
         self.robot = make_robot(current_map_version=version)
@@ -91,6 +95,12 @@ class CameraApiTest(RedisMixin, ApiMixin, APITestCase):
         self.redis.srem(ONLINE, KEY)
         self.assertIn('offline', self.ask(online=False).data['detail'])
         self.assertFalse(RobotImage.objects.exists())
+
+    def test_a_hole_in_a_no_camera_zone_is_outside_it(self):
+        self.at(21.0, 3.0)
+        self.assertIn('Ward 2', self.ask().data['detail'])
+        self.at(23.0, 3.0)
+        self.assertEqual(self.ask().status_code, 202)
 
     def test_the_robot_uploads_its_picture_and_an_operator_sees_it(self):
         self.ask()
@@ -152,13 +162,16 @@ class CameraFollowerTest(RedisMixin, APITestCase):
         image.refresh_from_db()
         self.assertEqual((image.status, image.why), ('failed', 'camera not allowed here'))
 
-    def test_no_answer_in_a_minute_is_given_up(self):
+    def test_no_answer_in_90_seconds_is_given_up(self):
         image = self.asked()
         self.follower.step([{'image_id': image.image_id, 'robot': KEY}], {KEY: {}}, 100.0)
-        self.follower.step([], {KEY: {}}, 161.0)
+        self.follower.step([], {KEY: {}}, 189.0)
+        image.refresh_from_db()
+        self.assertEqual(image.status, 'asked')
+        self.follower.step([], {KEY: {}}, 191.0)
         image.refresh_from_db()
         self.assertEqual(image.status, 'failed')
-        self.assertIn('within 60 s', image.why)
+        self.assertIn('within 90 s', image.why)
 
     def test_a_site_that_wants_it_gets_a_picture_when_a_robot_is_newly_blocked_once_a_minute(self):
         blocked = {KEY: {'online': True, 'x': 1.0, 'y': 1.0, 'errors': [{'type': 'pathBlocked', 'level': 'WARNING'}]}}

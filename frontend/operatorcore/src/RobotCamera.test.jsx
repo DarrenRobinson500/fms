@@ -90,6 +90,10 @@ describe("a robot's camera", () => {
     rerender(<RobotCamera robot={{ ...ROBOT, x: 5, online: false }} zones={[WARD]} />)
     expect(screen.getByRole('button', { name: 'Watch' }).disabled).toBe(true)
     expect(noCameraZone(ROBOT, [{ ...WARD, kind: 'keep_out' }])).toBeUndefined()
+    const hole = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5], [0.5, 0.5]]
+    const holed = { ...WARD, polygon: { coordinates: [...WARD.polygon.coordinates, hole] } }
+    expect(noCameraZone(ROBOT, [holed])).toBeUndefined()
+    expect(noCameraZone({ ...ROBOT, x: 0.2 }, [holed])).toBe(holed)
     await advance(0)
   })
 

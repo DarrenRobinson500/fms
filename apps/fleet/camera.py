@@ -25,7 +25,7 @@ logger = logging.getLogger('fleet.camera')
 
 MAX_BYTES = 1024 * 1024        # ICD: a JPEG of at most 1 MB
 MAX_WIDTH = 1280
-ANSWER_S = 60.0                # no answer from the robot in this long: given up
+ANSWER_S = 90.0                # no answer from the robot in this long: given up (its three upload tries can take 60 s)
 BLOCKED_EVERY_S = 60.0         # at most one picture a minute per robot for being blocked
 BLOCKED_ERRORS = ('pathBlocked', 'stuck')
 TIDY_EVERY_S = 60.0            # how often fleetcore deletes old pictures, whether or not anyone asks for one
@@ -91,14 +91,15 @@ def _inside(x, y, ring):
 
 
 def no_camera_zone(robot, live):
-    """The name of the no_camera zone of the robot's map it stands in, or None."""
+    """The name of the no_camera zone of the robot's map it stands in (not in a hole in it), or None. By the robot's
+    centre: the robot itself checks its whole body."""
     from apps.map.models import MapZone
     x, y = live.get('x'), live.get('y')
     if robot.current_map_version_id is None or x is None or y is None:
         return None
     for zone in MapZone.objects.filter(version_id=robot.current_map_version_id, kind=MapZone.Kind.NO_CAMERA):
-        rings = (zone.polygon or {}).get('coordinates') or []
-        if rings and _inside(x, y, [list(p[:2]) for p in rings[0]]):
+        outer, *holes = [[list(p[:2]) for p in ring] for ring in (zone.polygon or {}).get('coordinates') or []] or [[]]
+        if _inside(x, y, outer) and not any(_inside(x, y, hole) for hole in holes):
             return zone.name
     return None
 

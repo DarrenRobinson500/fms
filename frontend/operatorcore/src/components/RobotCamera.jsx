@@ -58,9 +58,12 @@ function insideRing([x, y], ring) {
   return inside
 }
 
+// Whether a point is in a polygon's outer ring and not in a hole in it.
+const insidePolygon = (p, [outer = [], ...holes]) => insideRing(p, outer) && !holes.some(h => insideRing(p, h))
+
 // The no_camera zone the robot is in, or undefined. The server and the robot each check too.
 export const noCameraZone = (robot, zones = []) => (robot.x == null || robot.y == null ? undefined
-  : zones.find(z => z.kind === 'no_camera' && insideRing([robot.x, robot.y], z.polygon.coordinates[0] || [])))
+  : zones.find(z => z.kind === 'no_camera' && insidePolygon([robot.x, robot.y], z.polygon.coordinates)))
 
 // Give it key={robot.id}: each robot starts afresh.
 export default function RobotCamera({ robot, zones }) {
