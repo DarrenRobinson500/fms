@@ -237,6 +237,20 @@ LOGGING = {
     'loggers': {'apps': {'handlers': ['console'], 'level': config('LOG_LEVEL', default='INFO'), 'propagate': False}},
 }
 
+if DEBUG and 'test' not in sys.argv:
+    # Development only: errors, with their tracebacks, are kept in logs/errors-<command>.log as well as printed, so a
+    # failed request can be looked into later. A file for each command: Windows cannot rotate one that another process
+    # has open. Opened at the first error (delay).
+    (BASE_DIR / 'logs').mkdir(exist_ok=True)
+    _command = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isidentifier() else Path(sys.argv[0]).stem or 'python'
+    LOGGING['handlers']['errors'] = {
+        'class': 'logging.handlers.RotatingFileHandler', 'level': 'ERROR', 'formatter': 'plain', 'delay': True,
+        'filename': BASE_DIR / 'logs' / f'errors-{_command}.log', 'maxBytes': 2_000_000, 'backupCount': 3,
+        'encoding': 'utf-8'}
+    LOGGING['loggers']['apps']['handlers'] = ['console', 'errors']
+    LOGGING['loggers'] |= {name: {'handlers': ['errors']} for name in ('django.request', 'django.channels', 'celery')}
+    LOGGING['loggers'] |= {name: {'handlers': ['console', 'errors']} for name in ('daphne', 'asyncio')}
+
 if 'test' in sys.argv:
     # Expected warnings would clutter the test output.
     LOGGING = {

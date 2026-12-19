@@ -27,6 +27,9 @@ Thumbs.db
 .vscode/
 *.iml
 
+# Errors kept in development (fleet/settings.py)
+logs/
+
 # Celery
 celerybeat-schedule.*
 
