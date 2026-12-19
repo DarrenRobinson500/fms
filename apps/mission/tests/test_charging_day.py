@@ -37,7 +37,7 @@ class ChargingDayTest(TestCase):
         self.assertEqual(sim['collisions'], 0, sim['collision_log'])
         return h, by_robot, closed
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_two_hours(self):
         h, by_robot, closed = self.run_for(7200)
         self.assertGreaterEqual(len(by_robot), 4, f'robots should have charged: {by_robot}')

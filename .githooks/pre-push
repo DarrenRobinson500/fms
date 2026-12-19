@@ -7,11 +7,11 @@
 #   documents only (*.md, docs/ but not the ICD's JSON schemas)  nothing
 #   front-end only (frontend/, pnpm files)                          front-end tests and lint
 #   anything else                                                   Django tests, and front-end too if it changed
-# The Django tests tagged 'slow' (long simulated runs, minutes each) run only when the push changes code they
-# drive: the dispatcher, traffic, the simulator, fleet stop, fleetcore, robots, the bridge or the map's changes.
-# The live tests (tagged 'serial': real fleetcore, bridge and simulator processes, MQTT, wall-clock timing) run
-# only when the push changes the code they start, last and alone, as load slows them. Front-end tests and lint run
-# beside the parallel Django tests. Test databases are kept between runs (--keepdb).
+# The Django tests tagged 'slow' (long simulated runs, minutes each) and the live tests (tagged 'serial': real
+# fleetcore, bridge and simulator processes, MQTT, wall-clock timing) run once a day: scripts/full_tests.sh
+# (CONVENTIONS 166). A push runs them only when it changes traffic, fleet stop or fleetcore's service (failover);
+# the live tests run last and alone, as load slows them. Stop the dev stack before any Django tests: their workers
+# starve its fleetcore, and robots lose the heartbeat. Front-end tests and lint run beside the parallel Django tests. Test databases are kept between runs (--keepdb).
 #   FLEET_TEST_ALL=1 git push    everything, whatever changed
 #   FLEET_TEST_SLOW=1 git push   the slow and live tests too
 #   FLEET_TEST_DRY=1 git push    say what would run, and stop (nothing pushed)
@@ -50,8 +50,7 @@ others() { printf '%s\n' "$CHANGED" | grep -v '^$' | grep -Evq "$1"; }
 
 DOCS='^(docs/.*\.(md|png|jpg|svg|pdf)|[^/]*\.md|apps/[^/]+/README\.md)$'
 FRONT='^(frontend/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json)'
-LIVE_CODE='^(apps/(mission|traffic|sim|fleet|fleetcore|robot|bridge)/|fleet/)'
-SLOW_CODE='^(apps/(mission|traffic|sim|fleet|fleetcore|robot|bridge)/|apps/map/(changes|push|routes|graph|grid|models)\.py|apps/map/migrations/|fleet/)'
+FULL_CODE='^apps/(traffic/([a-z_]+\.py|migrations/)|fleet/stop\.py|fleetcore/service\.py)'   # not their tests
 
 if [ -n "$ALL" ]; then
   RUN_DJANGO=1; RUN_FRONT=1; RUN_SLOW=1; RUN_LIVE=1
@@ -59,8 +58,7 @@ else
   RUN_DJANGO=""; RUN_FRONT=""; RUN_SLOW="${FLEET_TEST_SLOW:-}"; RUN_LIVE="${FLEET_TEST_SLOW:-}"
   others "$DOCS|$FRONT" && RUN_DJANGO=1
   matches "$FRONT" && RUN_FRONT=1
-  matches "$SLOW_CODE" && RUN_SLOW=1
-  matches "$LIVE_CODE" && RUN_LIVE=1
+  matches "$FULL_CODE" && RUN_SLOW=1 && RUN_LIVE=1
 fi
 
 # Kept test databases are migrated, but their parallel copies are not: a push with migrations builds them anew.
@@ -72,6 +70,11 @@ if [ -n "${FLEET_TEST_DRY:-}" ]; then   # say what would run, and run nothing
   exit 1
 fi
 
+LAST=$(cut -d' ' -f1 "$(git rev-parse --git-path fleet-full-tests)" 2>/dev/null || true)
+if [ -z "$FLEET_TEST_ALL" ] && [ $(( $(date +%s) - ${LAST:-0} )) -gt 86400 ]; then
+  echo "Note: no full test run has passed in the last day: sh scripts/full_tests.sh, with the dev stack stopped"
+fi
+
 echo ""
 if [ -z "$RUN_DJANGO" ] && [ -z "$RUN_FRONT" ]; then
   echo "Documents only (or nothing new): no checks to run. Pushing..."
@@ -80,8 +83,8 @@ if [ -z "$RUN_DJANGO" ] && [ -z "$RUN_FRONT" ]; then
 fi
 said() { [ -n "$1" ] && echo "yes" || echo "$2"; }
 echo "Running pre-push checks: Django $(said "$RUN_DJANGO" 'skipped (nothing it tests changed)')," \
-     "slow simulations $(said "$RUN_SLOW" 'skipped (FLEET_TEST_SLOW=1 to run them)')," \
-     "live tests $(said "$RUN_LIVE" 'skipped (FLEET_TEST_SLOW=1 to run them)')," \
+     "slow simulations $(said "$RUN_SLOW" 'left to the daily run')," \
+     "live tests $(said "$RUN_LIVE" 'left to the daily run')," \
      "front-end $(said "$RUN_FRONT" 'skipped (nothing it tests changed)')"
 echo ""
 
@@ -136,5 +139,5 @@ if [ -n "$RUN_DJANGO" ]; then
 fi
 front_result || exit 1
 
-echo "All checks passed. Pushing..."
+echo "All checks passed."
 echo ""

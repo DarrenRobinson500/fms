@@ -62,7 +62,7 @@ class CongestionTest(TestCase):
         for row in out['paths']:
             self.assertLess(row['lost_average_s'], 2.0, row)
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_six_robots_lose_time_to_each_other_and_it_shows_per_path(self):
         out = report.build(crossing(6, 900))
         self.assertEqual(out['robots'], 6)

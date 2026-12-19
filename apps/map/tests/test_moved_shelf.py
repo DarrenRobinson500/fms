@@ -69,7 +69,7 @@ class MovedShelfTest(TestCase):
         self.assertEqual(h.sim.collisions, [])
 
     @override_settings(FLEET_MAP_CHANGES={'static_s': 1800})
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_shelf_with_a_short_static_span(self):
         self.check(FleetHarness(load('moved_shelf')[0]), static_by_s=3600)
 

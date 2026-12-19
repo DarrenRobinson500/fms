@@ -46,7 +46,7 @@ class CrossingPathsTest(ScenarioRun, TestCase):
     name = 'crossing_paths'
     least_closed_per_hour = 80   # of 120 asked for an hour
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_half_an_hour(self):
         self.run_for(1800)
 
@@ -59,7 +59,7 @@ class NarrowCorridorTest(ScenarioRun, TestCase):
     name = 'narrow_corridor'
     least_closed_per_hour = 45   # of 60 asked for an hour
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_half_an_hour(self):
         self.run_for(1800)
 

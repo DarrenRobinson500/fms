@@ -14,7 +14,7 @@ from apps.mission.tests.test_dispatch import all_ended
 
 class FleetStopWithWorkUnderWayTest(TestCase):
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_robots_stop_hold_their_missions_and_finish_them_after_resuming(self):
         h = FleetHarness(scenario(missions=None))
         h.run(120)

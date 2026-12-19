@@ -16,7 +16,7 @@ FINISHED = (Status.CLOSED, Status.FAILED, Status.CANCELLED, Status.REJECTED)
 
 class ShelfInTheWayTest(TestCase):
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_the_floor_carries_on_round_a_shelf_moved_into_a_corridor(self):
         scenario = load('week_level1')[0]
         shelf = next(s for s in scenario.script if s.obstacle and s.obstacle.name == 'moved_shelf')

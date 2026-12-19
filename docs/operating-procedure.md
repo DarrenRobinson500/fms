@@ -36,7 +36,9 @@ Agreed with Darren on 12 December 2026.
 
 ## 4. Pushing
 
-- **Fleet** pushes `fms` when a piece of work is finished and its tests pass. The pre-push hook (Django tests, front-end tests, lint) is the gate. Darren stops his dev stack (`pnpm dev`) first, because the live speed tests fail under its load.
+- **Fleet** pushes `fms` when a piece of work is finished and its tests pass. The pre-push hook (Django tests, front-end tests, lint) is the gate. Darren stops his dev stack (`pnpm dev`) first for any push that runs Django tests: their eight workers slow fleetcore enough for robots to lose the heartbeat (19 December 2026: gaps up to 3.5 s on mains power, 17 s with the laptop on battery as well). So Fleet commits as it goes and saves such pushes for when the stack is down anyway. A push that changes traffic, fleet stop or fleetcore's service also runs the slow simulations and the live tests.
+- **The FMS laptop stays on mains power** while robots, simulated or not, are online: on battery fleetcore's loop stalls for up to 3 s with nothing else running.
+- **Once a day**, at the end of the day and with the dev stack stopped, Fleet runs everything on the latest `main`: `sh scripts/full_tests.sh`. A failure is fixed before new work starts, and Fleet tells Nitro if `main` is not to be pulled. Agreed with Darren on 19 December 2026 while every robot is simulated; before real robots run on the FMS, every push goes back to the full checks.
 - **Nitro** pushes `amr` at least once a day, at the end of each working session, and whenever Fleet is about to edit `amr`.
 - Both commit straight to `main`. No branches or pull requests while Darren is the only developer.
 

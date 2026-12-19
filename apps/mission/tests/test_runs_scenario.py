@@ -56,7 +56,7 @@ def run_hour(compartments):
 
 class BatchingPaysTest(TestCase):
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_four_compartments_against_one(self):
         batched, single = run_hour(4), run_hour(1)
         print(f'\n  pharmacy_round, an hour: batched {_show(batched)}\n                          one each {_show(single)}')
@@ -99,7 +99,7 @@ class RunLosesAMissionTest(TestCase):
         self.assertTrue(self.h.run(1800, until=ready), 'no run of two or more came about')
         return found['run']
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_one_cancelled_before_its_pick_the_rest_go_on(self):
         run = self.first_run()
         gone, rest = run[0], run[1:]
@@ -113,7 +113,7 @@ class RunLosesAMissionTest(TestCase):
         self.assertTrue({m.pk for m in rest} <= dropped)
         self.assertEqual(self.h.sim.stats()['collisions'], 0)
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_a_fault_with_part_of_the_run_loaded(self):
         run = self.first_run(loaded=True)
         robot = self.h.sim.robots[run[0].robot.serial]

@@ -28,7 +28,7 @@ def all_ended(h):
 
 class HundredMissionsTest(TestCase):
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_one_hundred_transport_missions_on_ten_robots_all_complete(self):
         sc = scenario(missions=None)
         self.assertEqual(len(sc.robot_list()), 10)

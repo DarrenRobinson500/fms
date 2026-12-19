@@ -123,7 +123,7 @@ class WeekTest(TransactionTestCase):
                 day += timedelta(days=1)
         return checked
 
-    @tag('slow')   # a long simulated run: skipped by pre-push unless its code changed (.githooks/pre-push)
+    @tag('slow')   # a long simulated run: left to the daily run (scripts/full_tests.sh)
     def test_half_an_hour(self):
         h, days = self.run_for(1800, 900)
         self.assertGreaterEqual(days[-1]['closed'], 10, days)   # of about 17 asked across the four floors
