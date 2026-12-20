@@ -46,8 +46,8 @@ sign)
     -out "$CA/robots/$serial.crt" -extfile "$CA/client.ext"
   if ! grep -q "^user $serial\$" "$ACL"; then
     t="uagv/v2/$manufacturer/$serial"
-    printf '\nuser %s\ntopic read %s/order\ntopic read %s/instantActions\ntopic write %s/state\ntopic write %s/visualization\ntopic write %s/connection\ntopic write %s/factsheet\ntopic write %s/mapChanges\n' \
-      "$serial" "$t" "$t" "$t" "$t" "$t" "$t" "$t" >> "$ACL"
+    printf '\nuser %s\ntopic read %s/order\ntopic read %s/instantActions\ntopic write %s/state\ntopic write %s/visualization\ntopic write %s/connection\ntopic write %s/factsheet\ntopic write %s/mapChanges\ntopic write %s/scanMap\n' \
+      "$serial" "$t" "$t" "$t" "$t" "$t" "$t" "$t" "$t" >> "$ACL"
   fi
   echo "Signed $manufacturer/$serial: send back $CA/robots/$serial.crt and $CA/ca.crt, then restart mosquitto for the ACL."
   ;;
