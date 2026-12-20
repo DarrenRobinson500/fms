@@ -48,6 +48,35 @@ describe('ScanPanel', () => {
     expect(sent).toEqual({ robot: 1, mode: 'drive', reason: 'first scan' })
   })
 
+  it('takes a typed starting pose, and starts only once it is whole', async () => {
+    const fetch = serve((url, options) => (url === '/api/map/versions/3/scans/' && !options.method
+      ? { scans: [], robots: ROBOTS } : { id: 9 }))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    await screen.findByLabelText('Robot')
+    const start = screen.getByRole('button', { name: 'Start scan' })
+    fireEvent.change(screen.getByLabelText('Starting x'), { target: { value: '6' } })
+    fireEvent.change(screen.getByLabelText('Starting y'), { target: { value: '4.05' } })
+    expect(start.disabled).toBe(true)   // no facing yet
+    fireEvent.change(screen.getByLabelText('Starting facing'), { target: { value: '-90' } })
+    expect(start.disabled).toBe(false)
+    fireEvent.click(start)
+    await waitFor(() => expect(fetch.mock.calls.some(c => c[1]?.method === 'POST')).toBe(true))
+    const sent = JSON.parse(fetch.mock.calls.find(c => c[1]?.method === 'POST')[1].body)
+    expect([sent.x_m, sent.y_m, sent.theta_rad.toFixed(4)]).toEqual([6, 4.05, (-Math.PI / 2).toFixed(4)])
+  })
+
+  it('fills the typed pose from the clicks, to correct them', async () => {
+    serve((url) => (url === '/api/map/versions/3/scans/' ? { scans: [], robots: ROBOTS } : {}))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    await screen.findByLabelText('Robot')
+    fireEvent.click(screen.getByRole('button', { name: 'Mark where it stands' }))
+    fireEvent.click(screen.getByTestId('preview'))   // where it stands: (6.5, 2.25), the mocked tap
+    expect([screen.getByLabelText('Starting x').value, screen.getByLabelText('Starting y').value]).toEqual(['6.5', '2.25'])
+    expect(screen.getByLabelText('Starting facing').value).toBe('')
+    fireEvent.change(screen.getByLabelText('Starting facing'), { target: { value: '0' } })
+    expect(screen.getByRole('button', { name: 'Start scan' }).disabled).toBe(false)
+  })
+
   it('shows the live scan: progress, the map so far, the trail and the robot, and finishes it', async () => {
     const fetch = serve((url, options) => {
       if (url === '/api/map/versions/3/scans/') return { scans: [RUNNING], robots: ROBOTS }

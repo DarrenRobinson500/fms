@@ -8,6 +8,7 @@ import { versionLabel } from './Preview'
 // (Scan, with Edit on).
 // Before a scan: choose a robot standing on the floor and the mode, and optionally mark on the map where it stands and
 // which way it faces (click where it is, then click the way it faces), so the scan comes out in the floor plan's frame.
+// The pose can be typed, or the clicks corrected by typing: clicks were 0.3 m and 2.3 degrees out on 18 December 2026.
 // During one, the live view: the map so far, the robot, its trail coloured by Wi-Fi signal, and its progress, with
 // Resume exploring, Finish and Throw away. The FMS never steers the robot: a person with it has the joystick. The
 // person may send it a goal (ICD Draft 6): tap the map so far and choose Explore over there (exploreToward), or Back to
@@ -104,6 +105,36 @@ function Trail({ trail, r }) {
   })
 }
 
+const DEG = 180 / Math.PI
+
+// The starting pose as typed: x and y in metres, facing in degrees (0 along x, anticlockwise). Each box keeps what was
+// typed until it is a number, so a half-typed "-" or "6." does not jump.
+function PoseFields({ pose, onChange, onTyping }) {
+  const shown = (v, digits) => (v == null ? '' : String(Number(v.toFixed(digits))))
+  const [text, setText] = useState({ x: '', y: '', deg: '' })
+  useEffect(() => {
+    setText({ x: shown(pose?.x, 2), y: shown(pose?.y, 2), deg: pose?.theta == null ? '' : shown(pose.theta * DEG, 1) })
+  }, [pose?.x, pose?.y, pose?.theta])
+  const edit = (field) => (e) => {
+    const next = { ...text, [field]: e.target.value }
+    setText(next)
+    const [x, y, deg] = [next.x, next.y, next.deg].map(v => (v.trim() === '' ? NaN : Number(v)))
+    const whole = [x, y, deg].every(Number.isFinite)
+    onTyping(!whole && Object.values(next).some(v => v.trim() !== ''))   // part typed: not yet a pose to send
+    if (whole) onChange({ x, y, theta: Math.atan2(Math.sin(deg / DEG), Math.cos(deg / DEG)) })
+  }
+  const box = (field, label, unit) => (
+    <label className="flex items-center gap-1">{label}
+      <input aria-label={`Starting ${label}`} inputMode="decimal" className={`${inputCls} w-20`} value={text[field]}
+        onChange={edit(field)} />{unit}</label>
+  )
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {box('x', 'x', 'm')}{box('y', 'y', 'm')}{box('deg', 'facing', '°')}
+    </div>
+  )
+}
+
 function StartForm({ version, robots, rescan, preview, onStarted }) {
   const canRescan = !!rescan?.from_map && !rescan.why_not
   const [kind, setKind] = useState(canRescan ? 'rescan' : 'first')
@@ -113,6 +144,7 @@ function StartForm({ version, robots, rescan, preview, onStarted }) {
   const [mode, setMode] = useState('explore')
   const [marking, setMarking] = useState(false)
   const [pose, setPose] = useState(null)   // { x, y, theta }: theta null until the second click
+  const [typing, setTyping] = useState(false)   // a pose part typed, not yet whole
   const [cursor, setCursor] = useState(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
@@ -190,10 +222,10 @@ function StartForm({ version, robots, rescan, preview, onStarted }) {
           onClick={() => { setMarking(!marking); if (!marking) setPose(null) }}>
           {marking ? 'Stop marking' : 'Mark where it stands'}</button>
         {pose && pose.theta != null && (
-          <span>at ({pose.x.toFixed(1)}, {pose.y.toFixed(1)}) facing {Math.round(pose.theta * 180 / Math.PI)}°{' '}
-            <button type="button" className={linkButtonCls} onClick={() => setPose(null)}>clear</button></span>
+          <button type="button" className={linkButtonCls} onClick={() => { setPose(null); setTyping(false) }}>clear</button>
         )}
       </div>
+      <PoseFields pose={pose} onChange={setPose} onTyping={setTyping} />
       {marking && (
         <>
           <p className="text-xs">{pose ? 'Now click the way it faces.' : 'Click where the robot stands.'}</p>
@@ -203,12 +235,13 @@ function StartForm({ version, robots, rescan, preview, onStarted }) {
           })}
         </>
       )}
-      {!pose && !marking && <p className="text-xs">Not marked: the scan&apos;s frame starts wherever the robot stands.</p>}
+      {!pose && !marking && <p className="text-xs">Not marked: the scan&apos;s frame starts wherever the robot stands. Mark it
+        on the map, or type it if you know it exactly (a charger&apos;s spot, say).</p>}
       </>)}
       <input aria-label="Reason" placeholder="Why (for example: first scan of the ward)" className={`${inputCls} w-full`}
         value={reason} onChange={e => setReason(e.target.value)} />
       <ErrorText error={error} />
-      <button type="submit" className={buttonCls} disabled={!robot || (kind === 'first' && pose && pose.theta == null)}>
+      <button type="submit" className={buttonCls} disabled={!robot || (kind === 'first' && (typing || (pose && pose.theta == null)))}>
         {kind === 'rescan' ? 'Start re-scan' : 'Start scan'}</button>
     </form>
   )
