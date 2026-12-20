@@ -20,9 +20,9 @@ CUSTOM_ACTIONS = ('startIrradiation', 'stopIrradiation', 'startAirTreatment', 's
 # Map distribution (VDA 5050 2.1's downloadMap and enableMap, with the FMS's sequence and signature added:
 # build spec rule 6). downloadMap: mapId, mapVersion, sequence, mapHash, mapDownloadLink, signature.
 MAP_ACTIONS = ('downloadMap', 'enableMap')
-# Scanning a floor (ICD Draft 4, Maps: Scanning a floor): the FMS starts, resumes and stops a robot's scan; it never
-# steers the robot.
-SCAN_ACTIONS = ('startMapping', 'resumeExploring', 'stopMapping')
+# Scanning a floor (ICD Draft 4, Maps: Scanning a floor): the FMS starts, resumes and stops a robot's scan, and sends
+# the goals a person asks for (ICD Draft 6); it never steers the robot.
+SCAN_ACTIONS = ('startMapping', 'resumeExploring', 'stopMapping', 'exploreToward', 'returnToStart')
 
 Theta = Annotated[float, Field(ge=-math.pi, le=math.pi, allow_inf_nan=False)]
 Metres = Annotated[float, Field(allow_inf_nan=False)]

@@ -286,6 +286,9 @@ class MapScan(models.Model):
     area_m2 = models.FloatField(null=True, blank=True)
     distance_m = models.FloatField(null=True, blank=True)
     frontiers = models.IntegerField(null=True, blank=True)
+    # The last goal a person sent from the live view (exploreToward or returnToStart, ICD Draft 6): {action_id, type,
+    # x, y (exploreToward), asked_at, and once the robot has answered it, status FINISHED or FAILED and why}. {}: none.
+    goal = models.JSONField(default=dict, blank=True)
     # Where it went, with the Wi-Fi signal there when the robot reports it: [[seconds from start, x, y, rssi_dbm]].
     trail = models.JSONField(default=list, blank=True)
     pose_graph = models.BinaryField(blank=True, default=b'', help_text="slam_toolbox's saved pose graph, as uploaded.")

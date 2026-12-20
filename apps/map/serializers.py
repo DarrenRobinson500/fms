@@ -225,7 +225,7 @@ class MapScanSerializer(serializers.ModelSerializer):
     class Meta:
         model = MapScan
         fields = ['id', 'scan_id', 'floor', 'version', 'robot', 'robot_name', 'mode', 'status', 'status_label',
-                  'start_x_m', 'start_y_m', 'start_theta_rad', 'phase', 'area_m2', 'distance_m', 'frontiers', 'trail',
+                  'start_x_m', 'start_y_m', 'start_theta_rad', 'phase', 'area_m2', 'distance_m', 'frontiers', 'goal', 'trail',
                   'started_by', 'started_at', 'stopped_by', 'ended_at', 'why', 'has_pose_graph', 'from_map',
                   'differences', 'comparison', 'differences_png']
         read_only_fields = fields

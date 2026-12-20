@@ -2,6 +2,9 @@ import { cleanup, act, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ScanPanel, { pngSize, signalColour } from './components/ScanPanel'
 
+// Where a tap on the map lands, in metres (jsdom has no SVG geometry).
+vi.mock('../../shared/mapPoint', () => ({ mapPoint: () => ({ x: 6.5, y: 2.25 }) }))
+
 // A 1 x 1 PNG, and one 30 x 20 (only its header is read).
 const PNG_30_20 = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
   0, 0, 0, 30, 0, 0, 0, 20, 8, 0, 0, 0))
@@ -83,6 +86,53 @@ describe('ScanPanel', () => {
     else expect(screen.queryByRole('status')).toBeNull()
     expect(!!screen.queryByRole('button', { name: 'Resume exploring' })).toBe(canResume)
     expect(screen.getByRole('button', { name: 'Finish' })).toBeTruthy()
+  })
+
+  it('sends the robot over there or back to the start, draws the goal and says how it went', async () => {
+    let goal = null
+    const fetch = serve((url, options) => {
+      if (url === '/api/map/versions/3/scans/') return { scans: [RUNNING], robots: ROBOTS }
+      if (url === '/api/map/scans/7/goal/') {
+        goal = { action_id: 'g', type: 'exploreToward', x: 6.5, y: 2.25, status: 'SENT' }
+        return RUNNING
+      }
+      return { ...RUNNING, live: { robot: { online: true }, progress: { phase: 'exploring' }, map: null, goal } }
+    })
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    expect(await screen.findByText(/Tap the map to send the robot somewhere/)).toBeTruthy()
+    fireEvent.click(screen.getByTestId('preview'))
+    expect(screen.getByText('At (6.5, 2.3):')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Explore over there' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/map/scans/7/goal/', expect.objectContaining({ method: 'POST' })))
+    const sent = JSON.parse(fetch.mock.calls.find(c => c[0] === '/api/map/scans/7/goal/')[1].body)
+    expect(sent).toEqual({ goal: 'toward', x: 6.5, y: 2.25 })
+    expect(await screen.findByText('Asked to go over there…')).toBeTruthy()
+    expect(screen.getAllByTestId('scan-goal').length).toBe(1)   // the goal, and no tapped point left over
+    goal = { ...goal, status: 'FAILED', why: 'no way there' }
+    fireEvent.click(screen.getByRole('button', { name: 'Back to start' }))
+    await waitFor(() => expect(fetch.mock.calls.filter(c => c[0] === '/api/map/scans/7/goal/').length).toBe(2))
+    expect(JSON.parse(fetch.mock.calls.filter(c => c[0] === '/api/map/scans/7/goal/')[1][1].body)).toEqual({ goal: 'start' })
+  })
+
+  it.each([
+    [{ type: 'exploreToward', status: 'FAILED', why: 'no way there' }, 'It did not go over there: no way there.', 0],
+    [{ type: 'returnToStart', x: 1, y: 1, status: 'RUNNING' }, 'Driving itself back to the start…', 1],
+    [{ type: 'returnToStart', x: 1, y: 1, status: 'FINISHED' }, 'It got back to the start.', 0],
+  ])('shows the last goal: %j', async (goal, text, flags) => {
+    serve((url) => (url === '/api/map/versions/3/scans/' ? { scans: [RUNNING], robots: ROBOTS }
+      : { ...RUNNING, live: { robot: { online: true }, progress: { phase: 'waiting' }, map: null, goal } }))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(screen.queryAllByTestId('scan-goal').length).toBe(flags)
+  })
+
+  it('offers no goals once the robot has stopped for good', async () => {
+    serve((url) => (url === '/api/map/versions/3/scans/' ? { scans: [RUNNING], robots: ROBOTS }
+      : { ...RUNNING, live: { robot: { online: true }, progress: { phase: 'lowBattery' }, map: null } }))
+    render(<ScanPanel version={DRAFT} preview={preview} onGrid={() => {}} />)
+    expect(await screen.findByText(/stopped: low battery/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Back to start' })).toBeNull()
+    expect(screen.queryByText(/Tap the map/)).toBeNull()
   })
 
   it('tells the page once the grid is in the draft', async () => {

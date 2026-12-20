@@ -147,5 +147,7 @@ export const getScans = (versionId) => request(`${MAP}/versions/${versionId}/sca
 export const startScan = (versionId, payload) => mapPost(`/versions/${versionId}/scans/`, payload)
 export const getScan = (scanId) => request(`${MAP}/scans/${scanId}/`)
 export const scanAction = (scanId, action, reason = '') => mapPost(`/scans/${scanId}/${action}/`, { reason })
+// A goal for a scanning robot (ICD Draft 6): { goal: 'toward', x, y } on the map so far, or { goal: 'start' }.
+export const scanGoal = (scanId, body) => mapPost(`/scans/${scanId}/goal/`, body)
 // A finished re-scan's differences: accepted, rejected or pending again (the draft's grid follows the accepted ones).
 export const decideScan = (scanId, ids, decision, reason = '') => mapPost(`/scans/${scanId}/decide/`, { ids, decision, reason })

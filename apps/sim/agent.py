@@ -185,7 +185,7 @@ class VirtualRobot:
         elif kind == 'startIrradiation':
             self._start_lamp(aid, params, now)
             return
-        elif kind in ('startMapping', 'resumeExploring', 'stopMapping'):
+        elif kind in ('startMapping', 'resumeExploring', 'stopMapping', 'exploreToward', 'returnToStart'):
             self._scan_action(kind, aid, params, now)
             return
         elif kind == 'captureImage':
@@ -266,7 +266,8 @@ class VirtualRobot:
         self._action_state(aid, 'captureImage', 'FINISHED')
 
     def _scan_action(self, kind, aid, params, now):
-        """Scanning a floor (ICD Draft 4): start, resume exploring, stop (keeping the grid or not)."""
+        """Scanning a floor (ICD Draft 4): start, resume exploring, stop (keeping the grid or not), and the goals
+        (ICD Draft 6: exploreToward, returnToStart)."""
         if aid in self.action_states:
             return   # sent again: already taken
         if kind == 'startMapping':
@@ -305,10 +306,22 @@ class VirtualRobot:
             if scan.phase in STOPPED:
                 self._action_state(aid, kind, 'FAILED', STOPPED[scan.phase])
                 return
-            if scan.phase == 'held':
-                scan.phase = 'exploring'
+            scan.drop_goal('replaced by resumeExploring')
+            if scan.phase in ('held', 'waiting', 'travelling'):
+                scan.phase, scan.route, self.dirty = 'exploring', [], True
             self._action_state(aid, kind, 'FINISHED')
             return
+        if kind in ('exploreToward', 'returnToStart'):
+            try:
+                x, y = (float(params['x']), float(params['y'])) if kind == 'exploreToward' else (None, None)
+            except (KeyError, TypeError, ValueError):
+                self._action_state(aid, kind, 'FAILED', 'x and y must be numbers')
+                return
+            why = scan.go(aid, kind, x, y)
+            if why:
+                self._action_state(aid, kind, 'FAILED', why)
+            return
+        scan.drop_goal('the scan was stopped')
         keep = params.get('keep') in (True, 'true', 'True')
         if keep:
             self.uploads.append(scan.upload())

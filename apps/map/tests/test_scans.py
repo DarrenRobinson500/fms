@@ -2,6 +2,7 @@
 throwing away a scan from the API, the robot's upload into the draft, what fleetcore sends and follows, and a
 simulated robot exploring a floor end to end."""
 import json
+import math
 
 import numpy as np
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -158,6 +159,47 @@ class ScanApiTest(RedisMixin, ApiMixin, APITestCase):
         other = {'yaml': SimpleUploadedFile('scan.yaml', ros_yaml().encode()), 'image': SimpleUploadedFile('scan.pgm', pgm())}
         self.assertEqual(self.client.post(f'/api/map/scans/{scan.scan_id}/grid/', other, format='multipart').status_code, 400)
 
+    def test_a_goal_is_sent_once_with_a_new_action_id_and_kept_for_the_live_view(self):
+        scan = MapScan.objects.get(pk=self.start(mode='drive', x_m=2.0, y_m=1.5, theta_rad=0.5).data['id'])
+        url = f'/api/map/scans/{scan.pk}/goal/'
+        self.assertIn('under way', self.post(url, {'goal': 'start'}).data['detail'])   # not before it runs
+        MapScan.objects.filter(pk=scan.pk).update(status='running', phase='driving')
+        res = self.post(url, {'goal': 'toward', 'x': 6.25, 'y': 3.5})
+        self.assertEqual(res.status_code, 200, res.data)
+        first = res.data['goal']
+        self.assertEqual((first['type'], first['x'], first['y']), ('exploreToward', 6.25, 3.5))
+        self.assertEqual(commands(self.redis)[-1], {
+            'scan_id': scan.scan_id, 'robot': 'acme/R1', 'do': 'goal',
+            'params': {'action_id': first['action_id'], 'type': 'exploreToward', 'x': 6.25, 'y': 3.5}})
+        second = self.post(url, {'goal': 'start'}).data['goal']   # in either mode; replaces the last
+        self.assertEqual(second['type'], 'returnToStart')
+        self.assertNotEqual(second['action_id'], first['action_id'])
+        live = self.client.get(f'/api/map/scans/{scan.pk}/').data['live']
+        self.assertEqual((live['goal']['status'], live['goal']['x'], live['goal']['theta']), ('SENT', 2.0, 0.5))
+        online(self.redis, actions={second['action_id']: 'RUNNING'})
+        self.assertEqual(self.client.get(f'/api/map/scans/{scan.pk}/').data['live']['goal']['status'], 'RUNNING')
+        self.assertEqual(AuditLog.objects.filter(action='scan_goal').count(), 2)
+
+    def test_a_goal_must_be_a_point_or_the_start_and_not_once_the_robot_has_stopped(self):
+        scan = MapScan.objects.get(pk=self.start().data['id'])
+        MapScan.objects.filter(pk=scan.pk).update(status='running')
+        url = f'/api/map/scans/{scan.pk}/goal/'
+        self.assertIn('numbers', self.post(url, {'goal': 'toward', 'x': 'here'}).data['detail'])
+        self.assertIn('not home', self.post(url, {'goal': 'home'}).data['detail'])
+        for phase, why in (('lowBattery', 'battery is low'), ('timeUp', 'time limit')):
+            MapScan.objects.filter(pk=scan.pk).update(phase=phase)
+            self.assertIn(why, self.post(url, {'goal': 'start'}).data['detail'])
+        self.assertFalse([c for c in commands(self.redis) if c['do'] == 'goal'])
+
+    def test_resuming_drops_the_goal_the_robot_drops(self):
+        scan = MapScan.objects.get(pk=self.start().data['id'])
+        MapScan.objects.filter(pk=scan.pk).update(status='running', phase='travelling')
+        self.post(f'/api/map/scans/{scan.pk}/goal/', {'goal': 'toward', 'x': 1, 'y': 1})
+        self.post(f'/api/map/scans/{scan.pk}/resume/', {})
+        scan.refresh_from_db()
+        self.assertEqual(scan.goal, {})
+        self.assertIsNone(self.client.get(f'/api/map/scans/{scan.pk}/').data['live']['goal'])
+
     def test_the_live_view_shows_the_robot_and_this_scans_map_so_far(self):
         scan = MapScan.objects.get(pk=self.start().data['id'])
         online(self.redis, x=3.0, y=1.0, wifi_rssi_dbm=-61.0,
@@ -222,6 +264,22 @@ class ScanFollowerTest(TestCase):
                                            {'scan_id': 's1', 'robot': 'acme/R1', 'do': 'stop', 'params': {'keep': True}}])
         self.assertEqual(actions, [('resumeExploring', 'scan-s1-resume-1'), ('resumeExploring', 'scan-s1-resume-2'),
                                    ('stopMapping', 'scan-s1-stop')])
+
+
+    def test_a_goal_is_sent_once_and_the_robots_answer_kept(self):
+        goal = {'scan_id': 's1', 'robot': 'acme/R1', 'do': 'goal',
+                'params': {'action_id': 'g1', 'type': 'exploreToward', 'x': 4.0, 'y': 2.0}}
+        self.assertEqual(self.step(1.0, commands=[goal]), [('exploreToward', 'g1')])
+        self.assertEqual(self.step(40.0), [])   # once only: a person asked
+        self.scan.goal = {'action_id': 'g1', 'type': 'exploreToward', 'x': 4.0, 'y': 2.0}
+        self.scan.save()
+        self.step(41.0, {'actions': {'g1': 'RUNNING'}})
+        self.assertNotIn('status', self.scan.goal)
+        self.step(42.0, {'actions': {'g1': 'FAILED'}, 'action_reasons': {'g1': 'no way there'}})
+        self.assertEqual((self.scan.goal['status'], self.scan.goal['why']), ('FAILED', 'no way there'))
+        self.step(43.0, {'actions': {}})   # the robot has forgotten it: the answer stays
+        self.assertEqual(self.scan.goal['status'], 'FAILED')
+        self.assertEqual(self.scan.status, 'starting')   # a goal's answer is not the scan's
 
 
 class BridgeScanTest(RedisMixin, TransactionTestCase):
@@ -380,3 +438,72 @@ class SimulatedScanLimitsTest(RedisMixin, TestCase):
         self.assertEqual(self.agent.scan.phase, 'lowBattery')
         self.act('stopMapping', 'stop', keep=False)
         self.assertEqual(self.agent.action_states['start']['actionStatus'], 'FAILED')
+
+
+class SimulatedScanGoalsTest(RedisMixin, TestCase):
+    """A simulated robot drives itself to a goal (ICD Draft 6): to a point and on, back to the start facing as it
+    started, and refuses a point it cannot get within a metre of. A new goal or the battery reserve replaces one."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.mission.tests.harness import FleetHarness
+        from apps.sim.tests.helpers import BASE, scenario
+        floor = {**BASE['floor'], 'map': {'width_m': 20, 'height_m': 5, 'walls': [[11, 2.5, 11, 5]]}}
+        self.h = FleetHarness(scenario(floor=floor))
+        self.agent = self.h.sim.robots['R1']
+
+    def act(self, kind, action_id, **params):
+        from apps.mission import orders
+        body = orders.instant(orders.action(kind, action_id, 'NONE', scanId='s1', **params))
+        self.h._send([(robot_key('fleetsim', 'R1'), 'instantActions', body)])
+        self.h.run(1)
+
+    def status(self, action_id):
+        return self.agent.action_states[action_id]['actionStatus']
+
+    def until(self, action_id, seconds=120):
+        for _ in range(seconds):
+            if self.status(action_id) != 'RUNNING':
+                break
+            self.h.run(1)
+        return self.status(action_id)
+
+    def test_driven_it_goes_to_the_point_waits_and_comes_back_to_the_start(self):
+        start = (self.agent.x, self.agent.y, self.agent.theta)
+        self.act('startMapping', 'start', mode='drive')
+        self.act('exploreToward', 'g1', x=9.0, y=2.0)
+        self.assertEqual((self.status('g1'), self.agent.scan.phase), ('RUNNING', 'travelling'))
+        self.assertEqual(self.until('g1'), 'FINISHED')
+        self.assertEqual(self.agent.scan.phase, 'waiting')
+        self.assertLess(math.dist((self.agent.x, self.agent.y), (9.0, 2.0)), 0.05)
+        self.act('returnToStart', 'g2')
+        self.assertEqual(self.until('g2'), 'FINISHED')
+        self.assertEqual(self.agent.scan.phase, 'waiting')
+        self.assertLess(math.dist((self.agent.x, self.agent.y), start[:2]), 0.05)
+        self.assertLess(abs(self.agent.theta - start[2]), 0.05)
+
+    def test_exploring_it_explores_on_from_the_point(self):
+        self.act('startMapping', 'start', mode='explore')
+        self.act('exploreToward', 'g1', x=13.0, y=2.0)
+        self.assertEqual(self.until('g1'), 'FINISHED')
+        self.assertEqual(self.agent.scan.phase, 'exploring')
+
+    def test_a_point_in_a_wall_fails_and_a_new_goal_replaces_one(self):
+        self.act('startMapping', 'start', mode='drive')
+        self.act('exploreToward', 'wall', x=11.0, y=4.5)
+        self.assertEqual((self.status('wall'), self.agent.action_states['wall']['resultDescription']),
+                         ('FAILED', 'no way there'))
+        self.assertEqual(self.agent.scan.phase, 'driving')
+        self.act('exploreToward', 'g1', x=17.0, y=1.0)
+        self.act('returnToStart', 'g2')
+        self.assertEqual(self.status('g1'), 'FAILED')
+        self.assertEqual(self.until('g2'), 'FINISHED')
+
+    def test_the_battery_reserve_ends_a_goal_and_refuses_more(self):
+        self.act('startMapping', 'start', mode='explore')
+        self.act('exploreToward', 'g1', x=17.0, y=1.0)
+        self.agent.energy_wh = self.agent.model.battery.capacity_wh * 0.15
+        self.h.run(2)
+        self.assertEqual((self.status('g1'), self.agent.scan.phase), ('FAILED', 'lowBattery'))
+        self.act('returnToStart', 'g2')
+        self.assertEqual(self.status('g2'), 'FAILED')

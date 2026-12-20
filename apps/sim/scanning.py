@@ -16,6 +16,13 @@ and waits for stopMapping. In `drive` nobody holds a joystick in a simulation, s
 At maxDuration_s it stops, `timeUp`, and at SCAN_RESERVE_PCT of its battery it stops, `lowBattery` (ICD Draft 6); in
 both it keeps its grid and waits for stopMapping. A low battery is the one reported when both are so.
 
+A goal from the FMS (ICD Draft 6) drives it, `travelling`, along the graph to the node nearest the goal, then
+straight on to the goal if no wall is in the way. exploreToward: arriving within GOAL_NEAR_M of the point is FINISHED,
+and it then explores on (explore) or waits (drive); otherwise FAILED, no way there. returnToStart: back to where the
+scan started, facing as it started, then `waiting`. A new goal, resumeExploring or stopMapping replaces a goal
+(FAILED), as do the time limit and the battery reserve. Unlike a real robot it does not plan through unknown space
+only as far as it has mapped: the graph is all it knows how to drive.
+
 At stopMapping with keep the robot hands its grid to the simulator run as a scanUpload message (the run uploads it
 as a robot would, apps.sim.runner); startMapping is then FINISHED."""
 import base64
@@ -36,6 +43,7 @@ RAYS = 240
 NEAR_NODE_M = 1.0
 MAX_DURATION_S = 7200.0     # ICD default, when startMapping gives none
 SCAN_RESERVE_PCT = 15.0     # ICD, Scanning a floor, Battery: at or below it a scan stops
+GOAL_NEAR_M = 1.0          # ICD: a point it cannot reach, it goes as close as it can, within 1 m
 STOPPED = {'lowBattery': 'the battery is at the scan reserve', 'timeUp': 'the scan has reached maxDuration_s'}
 
 
@@ -76,6 +84,8 @@ class SimScan:
         self.seen = np.zeros(self.truth.shape, dtype=bool)
         self.max_speed = max(0.05, min(max_speed, robot.model.max_speed_mps))
         self.phase = 'exploring' if mode == 'explore' else 'driving'
+        self.start_pose = (robot.x, robot.y, robot.theta)
+        self.goal = None         # {action_id, kind, x, y, theta (returnToStart)} while travelling to one
         self.ends_at = now + max_duration
         self.visited = set()
         self.route = []          # (x, y) still to drive to
@@ -139,15 +149,15 @@ class SimScan:
                     todo.append(nxt)
         return seen
 
-    def _plan(self):
-        """The way, along the graph, to the nearest node not yet visited; [] when there is none."""
+    def _plan(self, to=None):
+        """The way, along the graph, to the nearest node not yet visited, or to node `to`; [] when there is none."""
         start = self._nearest_node()
         dist, came, heap = {start: 0.0}, {}, [(0.0, start)]
         while heap:
             d, key = heapq.heappop(heap)
             if d > dist.get(key, math.inf):
                 continue
-            if key not in self.visited:
+            if (key == to) if to is not None else (key not in self.visited):
                 path = [key]
                 while path[-1] in came:
                     path.append(came[path[-1]])
@@ -158,11 +168,58 @@ class SimScan:
                     heapq.heappush(heap, (d + length, nxt))
         return []
 
+    # Goals (ICD Draft 6).
+
+    def _clear(self, a, b):
+        """No wall on the straight line from a to b."""
+        steps = max(1, int(math.dist(a, b) / (self.res / 2)))
+        for k in range(steps + 1):
+            rc = self._cell(a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps)
+            if rc is not None and self.truth[rc] == OCCUPIED:
+                return False
+        return True
+
+    def go(self, action_id, kind, x=None, y=None):
+        """A goal: exploreToward (x, y) or returnToStart. Replaces any goal under way. Returns why not, or None."""
+        if self.phase in STOPPED:
+            return STOPPED[self.phase]
+        self.drop_goal(f'replaced by {kind}')
+        theta = None
+        if kind == 'returnToStart':
+            x, y, theta = self.start_pose
+        to = min(self.nodes, key=lambda k: math.hypot(self.nodes[k][0] - x, self.nodes[k][1] - y))
+        route = self._plan(to) or [self.nodes[to]]
+        if self._clear(route[-1], (x, y)):
+            route.append((x, y))
+        elif kind == 'returnToStart' or math.dist(route[-1], (x, y)) > GOAL_NEAR_M:
+            return 'no way there'
+        self.goal = {'action_id': action_id, 'kind': kind, 'x': x, 'y': y, 'theta': theta}
+        self.route, self.phase, self.robot.dirty = route, 'travelling', True
+        self.robot._action_state(action_id, kind, 'RUNNING')
+        return None
+
+    def drop_goal(self, why):
+        """The goal under way, if any, is FAILED: something replaced it."""
+        if self.goal:
+            self.robot._action_state(self.goal['action_id'], self.goal['kind'], 'FAILED', why)
+            self.goal = None
+
+    def _arrive(self):
+        goal, self.goal = self.goal, None
+        self.robot._action_state(goal['action_id'], goal['kind'], 'FINISHED')
+        self.phase = 'exploring' if self.mode == 'explore' and goal['kind'] == 'exploreToward' else 'waiting'
+        self.robot.dirty = True
+
     def step(self, dt, now, held):
         """One simulator step. held: the robot must not move (a pause, an e-stop, a fatal error)."""
         r = self.robot
         r.v = r.omega = 0.0
         self._limits(now)
+        if self.phase == 'travelling' and not held:
+            if self.route:
+                self._drive(dt)
+            elif self.goal['theta'] is None or self._turn(self.goal['theta'], dt):
+                self._arrive()
         if self.phase == 'exploring' and not held:
             if not self.route:
                 self.route = self._plan()
@@ -184,6 +241,7 @@ class SimScan:
         else:
             return
         if self.phase != phase:
+            self.drop_goal(STOPPED[phase])
             self.phase, self.route, r.dirty = phase, [], True
 
     def _drive(self, dt):
@@ -194,12 +252,7 @@ class SimScan:
             self.route.pop(0)
             self._visit()
             return
-        want = math.atan2(ty - r.y, tx - r.x)
-        turn = (want - r.theta + math.pi) % (2 * math.pi) - math.pi
-        if abs(turn) > 0.02:
-            step = min(abs(turn), r.model.turn_rate_rps * dt)
-            r.theta = (r.theta + math.copysign(step, turn) + math.pi) % (2 * math.pi) - math.pi
-            r.omega = math.copysign(r.model.turn_rate_rps, turn)
+        if not self._turn(math.atan2(ty - r.y, tx - r.x), dt):
             return
         move = min(dist, self.max_speed * dt)
         r.x += math.cos(r.theta) * move
@@ -207,6 +260,17 @@ class SimScan:
         r.v = self.max_speed
         self.distance_m += move
         self._visit()
+
+    def _turn(self, want, dt):
+        """Turns towards heading `want`; True once facing it."""
+        r = self.robot
+        turn = (want - r.theta + math.pi) % (2 * math.pi) - math.pi
+        if abs(turn) <= 0.02:
+            return True
+        step = min(abs(turn), r.model.turn_rate_rps * dt)
+        r.theta = (r.theta + math.copysign(step, turn) + math.pi) % (2 * math.pi) - math.pi
+        r.omega = math.copysign(r.model.turn_rate_rps, turn)
+        return False
 
     # Messages.
 

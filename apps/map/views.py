@@ -709,6 +709,23 @@ class ScanActionView(MapView):
         return Response(MapScanSerializer(scan).data)
 
 
+class ScanGoalView(MapView):
+    """POST (goal: toward, with x and y on the map so far; or start): the robot drives itself there (ICD Draft 6,
+    exploreToward and returnToStart)."""
+    scoped_by = 'scan'
+    permission_classes = EDIT
+
+    def post(self, request, pk):
+        from . import scans
+        from .models import MapScan
+        scan = get_object_or_404(MapScan.objects.select_related('robot'), pk=pk)
+        try:
+            scan = scans.goal(request.user, scan, request.data.get('goal'), request.data.get('x'), request.data.get('y'))
+        except scans.ScanError as exc:
+            return _scan_error(exc)
+        return Response(MapScanSerializer(scan).data)
+
+
 class ScanDecideView(MapView):
     """POST (ids, decision: accepted, rejected or pending, reason): decide on some of a finished re-scan's
     differences; the draft's grid becomes the map it started from with the accepted ones."""

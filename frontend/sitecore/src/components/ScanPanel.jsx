@@ -9,7 +9,10 @@ import { versionLabel } from './Preview'
 // Before a scan: choose a robot standing on the floor and the mode, and optionally mark on the map where it stands and
 // which way it faces (click where it is, then click the way it faces), so the scan comes out in the floor plan's frame.
 // During one, the live view: the map so far, the robot, its trail coloured by Wi-Fi signal, and its progress, with
-// Resume exploring, Finish and Throw away. The FMS never steers the robot: a person with it has the joystick.
+// Resume exploring, Finish and Throw away. The FMS never steers the robot: a person with it has the joystick. The
+// person may send it a goal (ICD Draft 6): tap the map so far and choose Explore over there (exploreToward), or Back to
+// start (returnToStart); the robot plans and drives there itself. The goal is drawn until the robot reports it done or
+// failed, and a failed one shows the robot's reason.
 // A floor with a published map is re-scanned (ICD Draft 6): the robot starts from where it is on that map, so there is
 // no pose to mark, and afterwards its differences from the map are listed and drawn, each to accept or reject; the
 // draft's grid is the map with the accepted ones. A first scan, from scratch, can still be chosen there.
@@ -32,6 +35,8 @@ const NEXT = {
   timeUp: `It will not explore any further, but the joystick still moves it. ${FINISH}`,
 }
 const CAN_RESUME = ['held', 'waiting']
+const STOPPED = ['lowBattery', 'timeUp', 'saving', 'uploading']   // no goals: it will not drive itself any more
+const GOAL = { exploreToward: 'over there', returnToStart: 'back to the start' }
 
 // Width and height of a PNG from its base64 text (the IHDR chunk), so the map so far can be placed in metres.
 export function pngSize(b64) {
@@ -71,6 +76,24 @@ function Robot({ x, y, theta, r, colour = '#7c3aed', label }) {
         stroke={colour} strokeWidth={r} strokeLinecap="round" />}
     </g>
   )
+}
+
+function Flag({ x, y, r, colour, label }) {
+  return (
+    <g data-testid="scan-goal">
+      <line x1={x} y1={-y} x2={x} y2={-(y + r * 10)} stroke={colour} strokeWidth={r * 0.8} />
+      <path d={`M${x},${-(y + r * 10)} l${r * 6},${r * 2.5} l${-r * 6},${r * 2.5} z`} fill={colour} />
+      <circle cx={x} cy={-y} r={r * 1.5} fill={colour}><title>{label}</title></circle>
+    </g>
+  )
+}
+
+// What the robot made of the last goal, for the person: under way, done, or why not.
+function goalText(goal) {
+  const where = GOAL[goal.type]
+  if (goal.status === 'FINISHED') return `It got ${where}.`
+  if (goal.status === 'FAILED') return `It did not go ${where}${goal.why ? `: ${goal.why}` : ''}.`
+  return goal.status === 'RUNNING' ? `Driving itself ${where}…` : `Asked to go ${where}…`
 }
 
 function Trail({ trail, r }) {
@@ -193,9 +216,20 @@ function StartForm({ version, robots, rescan, preview, onStarted }) {
 
 function LiveScan({ scan, preview, onChanged }) {
   const [error, setError] = useState('')
+  const [point, setPoint] = useState(null)   // a point tapped on the map, not yet sent
   const live = scan.live || {}
   const robot = live.robot || {}
   const progress = live.progress || {}
+  const goal = live.goal
+  const canGoal = scan.status === 'running' && !STOPPED.includes(progress.phase)
+  const goalOpen = goal && !['FINISHED', 'FAILED'].includes(goal.status)
+  const send = async (body) => {
+    const res = await api.scanGoal(scan.id, body)
+    if (!res.ok) return setError(res.error)
+    setError('')
+    setPoint(null)
+    onChanged()
+  }
   const act = async (action) => {
     const reason = action === 'discard' ? window.prompt('Why throw this scan away?') : ''
     if (reason === null) return
@@ -225,14 +259,26 @@ function LiveScan({ scan, preview, onChanged }) {
       </dl>
       {preview({
         extent: [...mapEnds, ...trailEnds, ...(robot.x != null ? [{ x: robot.x, y: robot.y }] : [])],
+        ...(canGoal ? { svgProps: () => ({ style: { cursor: 'crosshair' }, onClick: (e) => setPoint(mapPoint(e)) }) } : {}),
         overlay: (r) => (
           <g data-testid="scan-overlay">
             <ScanMap map={map} />
             <Trail trail={scan.trail || []} r={r} />
+            {goalOpen && goal.x != null && <Flag x={goal.x} y={goal.y} r={r} colour="#0891b2" label={`Goal: ${GOAL[goal.type]}`} />}
+            {point && <Flag x={point.x} y={point.y} r={r} colour="#94a3b8" label="Tapped: not sent" />}
             <Robot x={robot.x} y={robot.y} theta={robot.theta} r={r} label={scan.robot_name} />
           </g>
         ),
       })}
+      {canGoal && (point
+        ? <div className="flex items-center gap-3 text-sm">
+            <span className="text-muted">At ({point.x.toFixed(1)}, {point.y.toFixed(1)}):</span>
+            <button className={buttonCls} onClick={() => send({ goal: 'toward', x: point.x, y: point.y })}>Explore over there</button>
+            <button className={linkButtonCls} onClick={() => setPoint(null)}>Cancel</button>
+          </div>
+        : <p className="text-xs text-muted">Tap the map to send the robot somewhere. It drives there itself; the joystick
+            still takes over at any time.</p>)}
+      {goal && <p role="status" className={goal.status === 'FAILED' ? 'text-warning' : 'text-muted'}>{goalText(goal)}</p>}
       <p className="text-xs text-muted">
         {map ? `Map so far from ${map.age_s} s ago. ` : 'No map from the robot yet. '}
         Trail: <span style={{ color: signalColour(-60) }}>good Wi-Fi</span>,{' '}
@@ -248,6 +294,7 @@ function LiveScan({ scan, preview, onChanged }) {
         {scan.mode === 'explore' && scan.status === 'running' && CAN_RESUME.includes(progress.phase) && (
           <button className={buttonCls} onClick={() => act('resume')}>Resume exploring</button>
         )}
+        {canGoal && <button className={buttonCls} onClick={() => send({ goal: 'start' })}>Back to start</button>}
         {scan.status === 'running' && <button className={buttonCls} onClick={() => act('finish')}>Finish</button>}
         {scan.status === 'saving' && <span className="text-muted">Waiting for the robot to upload its map…</span>}
         <button className={`${linkButtonCls} text-danger`} onClick={() => act('discard')}>Throw away</button>
@@ -415,12 +462,17 @@ export default function ScanPanel({ version, preview, onGrid }) {
     return () => { live = false; clearInterval(id) }
   }, [open?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!data) return <ErrorText error={error} />
+  const changed = async () => {   // what was asked for shows at once, not at the next poll
+    load()
+    const res = await api.getScan(open.id)
+    if (res.ok && OPEN.includes(res.data.status)) setScan(res.data)
+  }
   const last = data.scans.find(s => !OPEN.includes(s.status))
   return (
     <div className="space-y-3">
       <ErrorText error={error} />
       {open
-        ? (scan?.id === open.id ? <LiveScan scan={scan} preview={preview} onChanged={load} /> : <p className="text-sm text-muted">Loading the scan…</p>)
+        ? (scan?.id === open.id ? <LiveScan scan={scan} preview={preview} onChanged={changed} /> : <p className="text-sm text-muted">Loading the scan…</p>)
         : <StartForm version={version} robots={data.robots} rescan={data.rescan} preview={preview} onStarted={load} />}
       {!open && last?.from_map && last.status === 'done' && <Differences scanId={last.id} preview={preview} onGrid={onGrid} />}
       {!open && last && (

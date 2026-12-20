@@ -14,8 +14,16 @@ The web process sends robots nothing itself (apps.fleet.position): what people a
                      the scan reserve (phase lowBattery) or the time is up (timeUp): the scan is then finished or thrown
                      away
     stopMapping      scanId, keep: save and upload the grid (keep true) or throw the scan away
+    exploreToward    scanId, x, y: drive itself to a point tapped on the map so far (in the scan's frame), then
+                     carry on exploring (explore) or wait (drive)
+    returnToStart    scanId: drive itself back to where the scan started, then wait
 
-Each is sent again, unchanged, every RESEND_S until the robot answers it, as map pushes are (apps.map.push). The robot
+The robot plans and drives to a goal itself; the FMS still never steers it, and the joystick takes over at any time.
+
+startMapping and stopMapping are sent again, unchanged, every RESEND_S until the robot answers them, as map pushes
+are (apps.map.push); resumeExploring and the goals are sent once each time a person asks, each with a new actionId.
+The last goal is kept on the scan (MapScan.goal), so the live view draws it until the robot reports it FINISHED or
+FAILED, and shows the robot's reason for a FAILED one. The robot
 reports its progress in state (information entry `scan`), which ScanFollower copies onto the scan with the robot's
 trail and Wi-Fi signal, and the map so far on topic scanMap, which the bridge keeps in Redis for the live view.
 
@@ -52,6 +60,7 @@ TRAIL_MAX = 20000
 SILENT_FAIL_S = 600.0         # an open scan the robot has said nothing about for this long past its time is failed
 POSE_GRAPH_MAX = 50 * 1024 * 1024
 NO_RESUME = {'lowBattery': 'its battery is low', 'timeUp': 'the scan has reached its time limit'}   # phase -> why
+GOALS = {'toward': 'exploreToward', 'start': 'returnToStart'}   # what the live view asks for -> the ICD's action
 
 
 class ScanError(ValueError):
@@ -185,9 +194,55 @@ def resume(user, scan):
     if scan.phase in NO_RESUME:
         raise ScanError(f'{scan.robot.name} cannot explore any more: {NO_RESUME[scan.phase]}. Finish the scan to keep '
                         f'the map so far, or throw it away.')
-    audit.record(user, 'resume_scan', scan, None, {'scan_id': scan.scan_id})
-    _command(scan, 'resume')
+    with transaction.atomic():
+        scan = MapScan.objects.select_for_update().select_related('robot').get(pk=scan.pk)
+        if scan.goal:   # the robot drops a goal for resumeExploring (FAILED): not one to show any more
+            scan.goal = {}
+            scan.save(update_fields=['goal'])
+        audit.record(user, 'resume_scan', scan, None, {'scan_id': scan.scan_id})
+        transaction.on_commit(lambda: _command(scan, 'resume'))
     return scan
+
+
+def goal(user, scan, kind, x=None, y=None):
+    """A goal from the live view (ICD Draft 6): kind 'toward', explore over there (x, y: a point on the map so far, in
+    the scan's frame, which the live view draws the map so far in), or 'start', back to where the scan started. The
+    robot plans and drives there itself, in either mode; a new goal replaces the last."""
+    if kind not in GOALS:
+        raise ScanError(f'A goal is toward a point or back to the start, not {kind}.')
+    params = {}
+    if kind == 'toward':
+        try:
+            x, y = float(x), float(y)
+        except (TypeError, ValueError):
+            x = y = math.nan
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ScanError('The point must be numbers.')
+        params = {'x': round(x, 3), 'y': round(y, 3)}
+    with transaction.atomic():
+        scan = MapScan.objects.select_for_update().select_related('robot').get(pk=scan.pk)
+        if scan.status != MapScan.Status.RUNNING:
+            raise ScanError('Only a scan under way takes a goal.')
+        if scan.phase in NO_RESUME:
+            raise ScanError(f'{scan.robot.name} will not drive itself any more: {NO_RESUME[scan.phase]}. Drive it with '
+                            f'the joystick, then finish the scan to keep the map so far, or throw it away.')
+        before = {'goal': scan.goal or None}
+        action_id = f'scan-{scan.scan_id}-goal-{uuid.uuid4().hex[:8]}'
+        scan.goal = {'action_id': action_id, 'type': GOALS[kind], **params, 'asked_at': timezone.now().isoformat()}
+        scan.save(update_fields=['goal'])
+        audit.record(user, 'scan_goal', scan, before, {'goal': scan.goal})
+        transaction.on_commit(lambda: _command(scan, 'goal', action_id=action_id, type=GOALS[kind], **params))
+    return scan
+
+
+def start_point(scan):
+    """Where the scan started, in its frame, as returnToStart takes the robot: the starting pose marked on the plan,
+    or the first point of its trail (a re-scan, or no pose marked); None before the robot has reported one."""
+    if scan.start_x_m is not None:
+        return {'x': scan.start_x_m, 'y': scan.start_y_m, 'theta': scan.start_theta_rad}
+    if scan.trail:
+        return {'x': scan.trail[0][1], 'y': scan.trail[0][2], 'theta': None}
+    return None
 
 
 def stop(user, scan, keep, reason=''):
@@ -323,7 +378,14 @@ def live_view(scan):
     if scan_map:
         from apps.core import clock
         scan_map['age_s'] = round(clock.now() - scan_map.pop('received_at', clock.now()), 1)
-    return {'robot': shown, 'progress': progress, 'map': scan_map}
+    goal = None
+    if scan.goal:   # its status as recorded by fleetcore once answered, or as the robot reports it now
+        goal = dict(scan.goal)
+        if 'status' not in goal:
+            goal['status'] = (live.get('actions') or {}).get(goal['action_id']) or 'SENT'
+        if goal['type'] == 'returnToStart':
+            goal.update(start_point(scan) or {})
+    return {'robot': shown, 'progress': progress, 'map': scan_map, 'goal': goal}
 
 
 # What fleetcore does.
@@ -368,6 +430,9 @@ class ScanFollower:
             n = self.resumes[scan_id] = self.resumes.get(scan_id, 0) + 1
             aid = f'scan-{scan_id}-resume-{n}'
             out.append((key, 'instantActions', _action('resumeExploring', aid, scanId=scan_id)))   # once: a person asked
+        elif do == 'goal':   # once: a person asked; the web process chose its actionId, kept on the scan
+            xy = {k: params[k] for k in ('x', 'y') if k in params}
+            out.append((key, 'instantActions', _action(params['type'], params['action_id'], scanId=scan_id, **xy)))
         elif do == 'stop':
             aid = f'scan-{scan_id}-stop'
             self._send(key, aid, _action('stopMapping', aid, scanId=scan_id, keep=bool(params.get('keep'))), now, out)
@@ -399,6 +464,12 @@ class ScanFollower:
             changed.update(status=MapScan.Status.FAILED, ended_at=timezone.now(),
                            why=reasons.get(aid) or ('the robot could not start the scan' if scan.status == 'starting'
                                                     else 'the robot ended the scan without saving it'))
+        goal = scan.goal or {}
+        answer = actions.get(goal.get('action_id'))
+        if answer in ('FINISHED', 'FAILED') and 'status' not in goal:   # kept: the robot keeps only its latest actions
+            changed['goal'] = {**goal, 'status': answer, **({'why': reasons[goal['action_id']]}
+                                                             if answer == 'FAILED' and reasons.get(goal['action_id'])
+                                                             else {})}
         progress = state.get('scan') or {}
         if progress.get('scan_id') == scan.scan_id:
             for field in ('phase', 'area_m2', 'distance_m', 'frontiers'):
