@@ -175,7 +175,14 @@ class OneActiveInstanceTest(TransactionTestCase):
                 results = [await first.try_acquire(), await second.try_acquire(), await first.still_held(),
                            await second.still_held()]
                 await first.release()  # the active instance stops or its connection drops
-                results += [await second.try_acquire(), await second.still_held()]
+                # Postgres frees the lock once the closed session has ended on the server, a moment later: the
+                # standby tries again, as it does in service (failed about one run in three without this).
+                for _ in range(20):
+                    acquired = await second.try_acquire()
+                    if acquired:
+                        break
+                    await asyncio.sleep(0.1)
+                results += [acquired, await second.still_held()]
                 return results
             finally:
                 await first.release()
