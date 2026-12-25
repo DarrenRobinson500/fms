@@ -3,10 +3,10 @@
 This ICD fixes every message, timing and behaviour that crosses the link between the robot software and the Fleet Management System (FMS). It is the contract both sides build and test against. Draft 2 corrected Draft 1 against the FMS as built (8 December 2026) and added Darren's decisions of the same day; Draft 3 fills the gaps a robot engineer would hit. Claude writes both sides until the robotics software engineer joins in February 2027, who reviews it then (see Changing this document).
 
 - **Standard:** VDA 5050 version 2.1 over MQTT. This ICD only adds to it: where it is silent, VDA 5050 2.1 applies.
-- **Robot side:** ROS 2 Jazzy on a Jetson Orin Nano 8GB, with an STM32H7 safety and motor MCU. Only the Orin Nano talks to the FMS.
+- **Robot side:** ROS 2 Jazzy on a Jetson Orin Nano 8GB, the robot's only computer: there is no separate safety or motor controller. The e-stop and bumpers stop the motors through hardware (Safety and UV-C interlocks).
 - **FMS side:** the FMS's MQTT bridge and its map API. The FMS's built-in simulated robots are to follow this ICD and become its reference implementation; today they differ in places (see Conformance testing). Until they match, this document is what counts.
 - **Dates it serves:** 1 to 2 prototypes by 30 April 2027, 20 units built by 31 July 2027, a 20-unit demo in our own test grounds by 30 September 2027.
-- **Out of scope:** the safety controller, motor control, the lift interface (designed per site), and the FMS's own user interface.
+- **Out of scope:** the design of the robot's e-stop and bumper circuits, motor control, the lift interface (designed per site), and the FMS's own user interface.
 - **FMS: to build** marks what the FMS does not do yet. The robot team builds to the rule as written; the FMS will meet it before desktop testing unless the item says otherwise.
 
 **Changing this document:** a change to any message, field or timing needs both sides to agree and a new ICD version. Both sides then change together, and the FMS's simulated robot is updated in the same release. Version 1 is frozen in January 2027. The robotics software engineer reviews it in their first two weeks (February 2027); what they change is released as version 1.1, with a compatibility note.
@@ -19,6 +19,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Scanning a floor, re-scans (proposed 18 December 2026, Darren): a floor that already has a robot map is not scanned from scratch. The robot starts localised on the floor's current map (`startMapping` `fromMap`), so the grid comes out in that map's frame with no start pose to mark, and the FMS shows the person only the differences from the current map, each to accept or reject. A first scan, from scratch, is for a floor with no robot map, even if it has a floor plan. Needs a working robot to switch from its map to mapping and back.
 - Scanning a floor, hand-back (18 December 2026, Darren): after a scan the robot drives to the nearest route graph node before it reports `AUTOMATIC`, so it can be given orders and maps; an idle robot within 1.0 m of a node takes it as `lastNodeId`. The FMS lines a re-scan up with the map before comparing.
 - Camera (proposed 18 December 2026, Darren, DOC-0014): `captureImage`, a still picture with people blurred on the robot, failing closed, uploaded over HTTPS; the `no_camera` zone kind.
+- Robot hardware (25 December 2026, from Nitro): no separate safety or motor controller. The e-stop and bumpers stop the motors in hardware; the lidar fields and the speed limit are software on the Orin Nano and not safety-rated. What the robot reports does not change.
 
 ### Changes in Draft 4 (proposed)
 
@@ -417,11 +418,13 @@ The same rule applies to a lift: before the robot enters, the FMS releases the w
 
 ## Safety and UV-C interlocks
 
-Safety never depends on the link: the robot's own safety controller stops it and turns its lamps off whatever the FMS says. The FMS adds conditions of its own on top and never overrides the robot's.
+Safety never depends on the link: the robot stops itself and turns its lamps off whatever the FMS says. The FMS adds conditions of its own on top and never overrides the robot's.
 
 ### Robot side (always)
 
-- **Stops:** e-stop buttons, bumpers, the safety lidar fields and the safety speed limit run on the safety controller and STM32H7, not on the Orin Nano. The robot reports them in `safetyState` (`eStop`, `fieldViolation`) and as errors.
+- **Stops in hardware:** the e-stop button cuts the motors' power, and the bumpers trigger the motor drivers' own quick-stop inputs. Neither needs the Orin Nano or its software to be working. The Orin Nano also reads both, only to report them.
+- **Stops in software:** the lidar protective fields and the speed limit run on the Orin Nano. The lidar is not safety-rated, so these are not safety-rated functions, and they do not work if the Orin Nano or its software fails.
+- **Reporting:** the robot reports its stops in `safetyState` (`eStop`, `fieldViolation`) and as errors, whichever way they are made.
 - **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above the lamp reserve; not paused; not e-stopped; `operatingMode` `AUTOMATIC`; no part of the robot inside a `uv_prohibited` zone. All of them are checked when `startIrradiation` arrives and the whole time the lamps are on.
 - **Lamp reserve:** 20 % of the battery. At or below it the robot refuses `startIrradiation`, and turns lamps that are on off. The FMS keeps its own reserve for UV-C robots above this, so that it never sends a clean the robot would refuse or cut short: it gives a robot a clean only if it expects at least 25 % left at the end of the lamp time.
 - **No restart by itself:** when an interlock turns the lamps off, the irradiation is over and `startIrradiation` is `FAILED`. The lamps never come back on by themselves; the FMS must send `startIrradiation` again. The robot reports `startIrradiation` `FAILED` if any interlock fails when it is asked.
