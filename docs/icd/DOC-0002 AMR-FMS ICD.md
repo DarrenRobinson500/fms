@@ -21,6 +21,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Camera (proposed 18 December 2026, Darren, DOC-0014): `captureImage`, a still picture with people blurred on the robot, failing closed, uploaded over HTTPS; the `no_camera` zone kind.
 - Robot hardware (25 December 2026, from Nitro): no separate safety or motor controller. The e-stop and bumpers stop the motors in hardware; the lidar fields and the speed limit are software on the Orin Nano and not safety-rated. What the robot reports does not change.
 - Reset after a stop (26 December 2026, Darren): after an e-stop, a bump or being switched on, the robot stays stopped until a person presses its reset button. It reports `eStop` `MANUAL` or `bumperContact` until then, and after any reset it beeps and waits 5 s before it moves by itself. No new fields or error types.
+- Navigation software down (26 December 2026, Darren, from Nitro): new error `navigationDown`, FATAL. The robot drops its order and never resumes it; a load aboard stays with its mission, which the FMS sends again.
 
 ### Changes in Draft 4 (proposed)
 
@@ -454,6 +455,7 @@ The robot reports each problem in `state.errors` for as long as it lasts, and ta
 | --- | --- | --- | --- |
 | `bumperContact` | FATAL | A bumper was pressed, or the robot is still waiting for its reset after one was | By a person on the robot, after checking (reset button); not by the bumper's release |
 | `localisationLost` | FATAL | `positionInitialized` false or the localisation score below threshold | Once localised again, by itself or after `initPosition` |
+| `navigationDown` | FATAL | The robot's navigation software is not running or not active (it crashed, or is restarting), so the robot cannot drive. Reported within 5 s, not as `stuck` | By itself, once navigation has been active for 10 s without a break and the robot is localised |
 | `lampFailure` | FATAL | A UV-C lamp or its sensor has failed | By maintenance, in `SERVICE` mode |
 | `batteryEmpty` | FATAL | Below the cut-off; the robot cannot move | Once charged above the cut-off |
 | `stuck` | WARNING | Released path, not paused, not blocked, and no progress along it for 30 s (localisation or drive trouble, a wheel caught) | When it moves along the path again |
@@ -484,6 +486,12 @@ The robot reports each problem in `state.errors` for as long as it lasts, and ta
 The FMS gives a robot work again by itself, with no operator step, once all of these hold: no `FATAL` error, `eStop` `NONE`, `positionInitialized` true, `operatingMode` `AUTOMATIC`, and state fresh. Missions that stayed with the robot carry on.
 
 After a reset the FMS may therefore send work at once; it is the robot that beeps and waits before it moves (Safety and UV-C interlocks, Robot side).
+
+### Navigation software down
+
+- When its navigation software stops, the robot stops, reports `navigationDown` and drops its order as on a takeover (Manual and service modes): every action of that order not yet done is `FAILED`, and it keeps the order's `orderId`. It never drives on with that order, even once navigation is back.
+- The robot restarts its navigation software by itself. Once the error clears it is idle and takes new orders.
+- A transport whose load is aboard stays with the robot, and the dropped actions do not count as a failed pick or drop. Once the robot is back, the FMS sends what is left of the job as a new order from the robot's node. Other missions are treated as for any `FATAL` error.
 
 ### Manual and service modes
 

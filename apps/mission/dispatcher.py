@@ -92,6 +92,11 @@ STUCK_ALERT_S = 120.0
 BLOCKED_ALERT_S = 120.0
 
 
+def _navigation_down(view):
+    """Whether the robot says its navigation software is not running (ICD, navigationDown): it has dropped its order."""
+    return any(e.get('type') == 'navigationDown' for e in view.live.get('errors') or [])
+
+
 @dataclass
 class RobotView:
     robot: Robot
@@ -166,7 +171,7 @@ class Dispatcher:
         self.refusals = {}     # robot id -> orders not taken in a row (REFUSALS_BEFORE_ALERT)
         self.blocked = {}      # robot key -> (edge, since): reporting pathBlocked on that edge (BLOCKED_REROUTE_S)
         self.avoid = {}        # robot id -> {edge: until}: edges kept out of its own routes after a reroute
-        self.taken_over = {}   # mission id -> (since, order id the robot dropped): its robot was taken into MANUAL
+        self.taken_over = {}   # mission id -> (since, order id the robot dropped: MANUAL or navigationDown)
         self.positioned = set()   # robot keys whose position an operator has just set (fleetcore's)
         self.held_since = None  # alert key (robot-stuck:, robot-blocked:) -> when first reported, this time
 
@@ -410,6 +415,10 @@ class Dispatcher:
                         and view.robot.status == Robot.Status.ACTIVE):
                     # Its lamp is still followed: the fault has turned it off, and that ends the irradiation (ICD).
                     return self._follow_uv(mission, view, now, at, out)
+                if (mission.kind == Mission.Kind.TRANSPORT and mission.status in LOADED_OR_LATER
+                        and _navigation_down(view) and view.robot.status == Robot.Status.ACTIVE):
+                    return self._order_dropped(mission, view, now, 'navigation down: its loaded mission kept, sent '
+                                                                   'again when it is back')
                 self._robot_trouble(mission, view, now, at)
                 return
             if mission.pk in self.taken_over:
@@ -455,7 +464,7 @@ class Dispatcher:
             # The FMS cancelled this order to send the work again (a way closed, the 60 s reroute, a run that lost
             # a mission). VDA 5050 reports every action of a cancelled order not yet done as FAILED: those are
             # the cancel's, not a pick or drop that failed. Found when GZ01 was rerouted (WIP-0001 step 7).
-            # Likewise an order a robot dropped when a person took it into MANUAL (_taken_over).
+            # Likewise an order a robot dropped by itself (_order_dropped).
             return
         pick, drop = actions.get(orders.pick_id(mission)), actions.get(orders.drop_id(mission))
         if 'FAILED' in (pick, drop):
@@ -560,31 +569,39 @@ class Dispatcher:
                                    f'it was taken into service mode before delivering it. Someone must take it off.',
                                    robot=view.robot, mission=mission, at=at)
             return self._end(mission, Status.FAILED, at, f'{name} was taken into service mode')
-        if mission.pk not in self.taken_over:
-            self.taken_over[mission.pk] = (now, mission.order_id)
-            self.traffic.cancel(view.key, now, mission.order_id)   # it dropped the order: traffic lets go of it
-            self.replan.add(view.robot.pk)
-            fleetlog.log(logger, logging.WARNING, 'robot in manual mode: its mission kept, sent again when back',
-                         robot=view.key, mission=mission.pk)
+        self._order_dropped(mission, view, now, 'robot in manual mode: its mission kept, sent again when back')
         if now - self.taken_over[mission.pk][0] >= MANUAL_ALERT_S:
             alerts.raise_alert(f'manual:{view.key}', Alert.Kind.FAULT, Alert.Severity.WARNING,
                                f'{name} has been in manual mode for over {round(MANUAL_ALERT_S / 60)} minutes with '
                                f'mission {mission.pk}. The mission is sent again once it is back in automatic.',
                                robot=view.robot, mission=mission, at=at)
 
+    def _order_dropped(self, mission, view, now, why):
+        """The robot has dropped its order by itself, its actions FAILED (taken into MANUAL, or navigationDown, ICD):
+        those are not a pick or drop that failed. The mission stays with it, and its run is sent again from where
+        it stands once it is well (_replan_runs)."""
+        if mission.pk in self.taken_over:
+            return
+        self.taken_over[mission.pk] = (now, mission.order_id)
+        self.traffic.cancel(view.key, now, mission.order_id)   # it dropped the order: traffic lets go of it
+        self.replan.add(view.robot.pk)
+        fleetlog.log(logger, logging.WARNING, why, robot=view.key, mission=mission.pk)
+
     def _back_from_manual(self, mission, view, at):
-        """Back in AUTOMATIC: the alert, if any, clears; the takeover is over once the run has been sent again."""
+        """Back in AUTOMATIC, or its navigation back: the alert, if any, clears; it is over once the run has been
+        sent again."""
         alerts.clear_alert(f'manual:{view.key}', at=at)
         if mission.order_id != self.taken_over[mission.pk][1]:
             del self.taken_over[mission.pk]
 
     def _taken_over_unasked(self, views, now):
-        """A robot taken over (MANUAL, SERVICE) while on a trip no mission asked for, parking or moving aside for
-        traffic: it dropped the order (amr CONVENTIONS 21), so the trip is let go of, and once it is back in
+        """A robot taken over (MANUAL, SERVICE), or whose navigation went down, on a trip no mission asked for, parking
+        or moving aside for traffic: it dropped the order (amr CONVENTIONS 21), so the trip is let go of, and once it is back in
         AUTOMATIC it is parked afresh (_park). Missions' own orders are dealt with in _follow (_taken_over).
         Found in WIP-0001 step 7: GZ01, put in MANUAL on its way to park, got nothing after AUTOMATIC."""
         for pk, view in views.items():
-            if view.live.get('operating_mode') not in ('MANUAL', 'SERVICE') or not view.live.get('online'):
+            if not view.live.get('online') or not (view.live.get('operating_mode') in ('MANUAL', 'SERVICE')
+                                                   or _navigation_down(view)):
                 continue
             plan = self.traffic.plans.get(view.key)
             if plan is not None and plan.kind in ('park', 'nudge') and plan.cancelled_at is None:

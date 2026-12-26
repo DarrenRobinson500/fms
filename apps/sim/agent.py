@@ -21,7 +21,7 @@ Behaviour, kept simple and deterministic (every random draw comes from the robot
   moment one fails the lamp goes off and the irradiation is over (the action FAILED, with why in
   resultDescription): it never comes back on by itself.
 - Faults injected by the scenario: comms_loss, bumper, localisation_lost, estop, lamp_failure, person,
-  stuck, battery.
+  stuck, battery, navigation_down.
 - Change candidates: an obstacle within sensor range is reported once a second (FMS spec 5.1), with its
   radius; a hazard as kind hazard.
 - Scanning (ICD Draft 4): startMapping puts it in TEACHIN and it explores the scenario's floor, seeing its walls
@@ -338,16 +338,19 @@ class VirtualRobot:
         order as the ICD has it (amr CONVENTIONS 21): it stops, and every action not done is FAILED; it keeps the
         order's id. Orders are refused until it is back in AUTOMATIC."""
         if mode != 'AUTOMATIC' and self.mode == 'AUTOMATIC':
-            if self.running:
-                self._action_state(self.running[0]['actionId'], self.running[0]['actionType'], 'FAILED')
-            for a in self.pending + [a for n in self.nodes[self.next_i:] for a in n.get('actions', [])]:
-                self._action_state(a['actionId'], a['actionType'], 'FAILED')
-            self.nodes, self.edges, self.next_i, self.pending, self.running = [], {}, 0, [], None
-            self.v = self.omega = 0.0
+            self._drop_order()
         if mode == 'AUTOMATIC':
             self.errors_extra = [e for e in self.errors_extra if e['errorType'] != 'orderError']
         self.mode = mode
         self.dirty = True
+
+    def _drop_order(self):
+        if self.running:
+            self._action_state(self.running[0]['actionId'], self.running[0]['actionType'], 'FAILED')
+        for a in self.pending + [a for n in self.nodes[self.next_i:] for a in n.get('actions', [])]:
+            self._action_state(a['actionId'], a['actionType'], 'FAILED')
+        self.nodes, self.edges, self.next_i, self.pending, self.running = [], {}, 0, [], None
+        self.v = self.omega = 0.0
 
     def inject(self, kind, now, duration=None, params=None):
         if kind == 'battery':
@@ -358,6 +361,8 @@ class VirtualRobot:
                 self.localised = False
             if kind == 'estop':
                 self.e_stop = 'MANUAL'
+            if kind == 'navigation_down':
+                self._drop_order()
         self.dirty = True
 
     def _clear_faults(self, now):
@@ -638,7 +643,8 @@ class VirtualRobot:
     def errors(self):
         out = list(self.errors_extra)
         fault_errors = {'bumper': ('bumperContact', 'FATAL'), 'lamp_failure': ('lampFailure', 'FATAL'),
-                        'localisation_lost': ('localisationLost', 'FATAL'), 'stuck': ('stuck', 'WARNING')}
+                        'localisation_lost': ('localisationLost', 'FATAL'), 'stuck': ('stuck', 'WARNING'),
+                        'navigation_down': ('navigationDown', 'FATAL')}
         for kind, (error, level) in fault_errors.items():
             if kind in self.faults:
                 out.append({'errorType': error, 'errorLevel': level})

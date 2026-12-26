@@ -67,7 +67,8 @@ PART_DIRS = {'floor': SCENARIOS_DIR / 'floors', 'robot_model': SCENARIOS_DIR / '
 PART_LABELS = {'floor': 'floor', 'robot_model': 'robot model'}
 KEY_PATTERN = r'^[a-z0-9_]+$'
 
-FAULTS = ('comms_loss', 'bumper', 'localisation_lost', 'estop', 'lamp_failure', 'person', 'stuck', 'battery')
+FAULTS = ('comms_loss', 'bumper', 'localisation_lost', 'estop', 'lamp_failure', 'person', 'stuck', 'battery',
+          'navigation_down')
 STATION_KINDS = ('pickup', 'dropoff', 'charger', 'parking', 'swap')
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]

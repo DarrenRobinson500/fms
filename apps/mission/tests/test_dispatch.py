@@ -171,6 +171,55 @@ class FaultTest(TestCase):
         self.assertEqual((mission.status, mission.robot.serial), ('closed', serial))
         self.assertEqual(StatusLog.objects.filter(mission=mission, to_status='loaded').count(), 1, 'picked once')
 
+    def test_navigation_down_with_the_load_aboard_keeps_the_mission_and_goes_on_to_the_drop(self):
+        # GZ01's Nav2 died on 24 December 2026; the robot drops its order (ICD, navigationDown; Darren, 26 December).
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        serial = self.assigned(h, mission)
+        dropped = Mission.objects.get(pk=mission.pk).order_id
+        h.sim.robots[serial].inject('navigation_down', h.now, duration=30)
+        h.run(10)
+        self.assertEqual(self.problem(h, serial), 'fatal error: navigationDown')
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'in_transit', 'its dropped drop is no failure')
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual((mission.status, mission.robot.serial), ('closed', serial))
+        self.assertNotEqual(mission.order_id, dropped, 'sent again as a new order')
+        self.assertEqual(StatusLog.objects.filter(mission=mission, to_status='loaded').count(), 1, 'picked once')
+        self.assertFalse(Alert.objects.filter(key__startswith='aboard:').exists())
+
+    def test_navigation_down_before_loading_gives_the_mission_to_another_robot(self):
+        h = self.harness()
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'to_source')
+        serial = self.assigned(h, mission)
+        h.sim.robots[serial].inject('navigation_down', h.now, duration=600)
+        h.run(400, until=all_ended)
+        mission.refresh_from_db()
+        self.assertEqual(mission.status, 'closed')
+        self.assertNotEqual(mission.robot.serial, serial)
+
+    def test_navigation_down_on_the_way_to_park_is_parked_afresh_when_back(self):
+        h = self.harness(robots=1)
+        mission = ask(h.stations, now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(400, until=all_ended)
+        robot = next(iter(h.sim.robots.values()))
+
+        def parking(h):
+            plan = next(iter(h.dispatcher.traffic.plans.values()), None)
+            return plan is not None and plan.kind == 'park' and robot.order_active()
+        h.run(60, until=parking)
+        self.assertTrue(parking(h), 'on its way to park')
+        first = next(iter(h.dispatcher.traffic.plans.values())).order_id
+        robot.inject('navigation_down', h.now, duration=10)
+        h.run(120, until=lambda h: robot.order_id not in (first, '') and not robot.order_active())
+        self.assertNotEqual(robot.order_id, first, 'sent a new park order')
+        self.assertTrue(robot.order_id.startswith('park-'))
+
     def test_manual_for_over_ten_minutes_raises_an_alert_that_clears_when_it_is_back(self):
         h = self.harness()
         mission = ask(h.stations, now=at(h.now))
