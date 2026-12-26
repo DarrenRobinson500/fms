@@ -66,7 +66,7 @@ export function StopBanner({ status, floors, canResume, onChange }) {
         <form onSubmit={resume} className="flex flex-wrap items-center gap-2">
           <select aria-label="Floor to resume" className={inputCls} value={floor || stoppedFloors[0].id}
             onChange={e => setFloor(e.target.value)}>
-            {stoppedFloors.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {stoppedFloors.map(f => <option key={f.id} value={f.id}>{f.site_name ? `${f.site_name} · ${f.name}` : f.name}</option>)}
           </select>
           <input aria-label="Reason for resuming" className={inputCls} placeholder="Why it is safe to go on"
             value={reason} onChange={e => setReason(e.target.value)} required />

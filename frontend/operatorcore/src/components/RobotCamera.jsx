@@ -3,11 +3,14 @@ import { ErrorText, buttonCls, linkButtonCls } from '../../../shared/AppShell'
 import { askRobotImage, getRobotImage, getRobotImages } from '../api'
 
 // What a robot's camera sees (ICD Camera; DOC-0014): still pictures, people blurred on the robot. "What it sees"
-// asks for one; "Watch" asks for one a second for a minute and then stops by itself. Every picture opened is
-// in the audit log, so the last one is offered, not shown, until someone asks for it.
+// asks for one; "Watch" asks for one a second for a minute and then stops by itself. One the robot sends by itself
+// (blocked) while this is open is shown as it arrives. Every picture shown is in the audit log, so the last one
+// from before is offered, not shown, until someone asks for it. After a refusal no old picture stays up: it could
+// be taken for what the robot sees now.
 
 export const TICK_MS = 1000
 export const WATCH_MS = 60000
+export const LOOK_MS = 3000   // how often to look for a picture the robot sent by itself
 
 const time = (iso) => new Date(iso).toLocaleTimeString()
 
@@ -73,13 +76,48 @@ export default function RobotCamera({ robot, zones }) {
   const [error, setError] = useState('')
   const follow = useRef({ first: null, shown: 0, until: 0 })   // first: the first picture asked for here
 
+  const seen = useRef(null)   // the newest picture received that is known here; null until the first look
+
+  const show = (full) => {
+    seen.current = Math.max(seen.current ?? 0, full.id)
+    setLast(full)
+    setImage(full)
+  }
+
+  // While nothing is asked for here: what is already there, then any picture the robot sends by itself.
   useEffect(() => {
+    if (mode !== 'idle') return undefined
     let live = true
-    getRobotImages(robot.id).then(res => {
-      if (live && res.ok) setLast((res.data || []).find(i => i.status === 'received') || null)
-    })
-    return () => { live = false }
-  }, [robot.id])
+    let busy = false
+    const look = async () => {
+      if (busy) return
+      busy = true
+      try {
+        const res = await getRobotImages(robot.id)
+        if (!live || !res.ok) return
+        const received = (res.data || []).filter(i => i.status === 'received')   // newest first
+        if (seen.current === null) {
+          seen.current = received[0]?.id ?? 0
+          setLast(received[0] || null)
+          return
+        }
+        const sent = received.find(i => i.reason === 'blocked' && i.id > seen.current)
+        if (!sent) return
+        const full = await getRobotImage(sent.id)
+        if (!live || !full.ok) return
+        setError('')
+        show(full.data)
+      } finally {
+        busy = false
+      }
+    }
+    look()
+    const timer = setInterval(look, LOOK_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [mode, robot.id])
 
   useEffect(() => {
     if (mode === 'idle') return undefined
@@ -87,10 +125,11 @@ export default function RobotCamera({ robot, zones }) {
     let busy = false
     const f = follow.current
     const stop = (why = '') => { setError(why); setMode('idle') }
+    const refused = (why) => { setImage(null); stop(why) }
     const ask = async () => {
       const res = await askRobotImage(robot.id)
       if (!live) return false
-      if (!res.ok) { stop(res.error); return false }
+      if (!res.ok) { refused(res.error); return false }
       f.first ??= res.data.id
       return true
     }
@@ -105,10 +144,10 @@ export default function RobotCamera({ robot, zones }) {
         if (!live) return
         if (!full.ok) return stop(full.error)
         f.shown = arrived.id
-        setImage(full.data)
+        show(full.data)
       }
-      const failed = mine.find(i => i.status === 'failed' && i.id > f.shown)
-      if (failed) return stop(`No picture: ${failed.why}.`)
+      const failed = mine.find(i => i.status === 'failed' && i.reason !== 'blocked' && i.id > f.shown)
+      if (failed) return refused(`No picture: ${failed.why}.`)
       const over = mode === 'one' || Date.now() >= f.until
       if (over && !mine.some(i => i.status === 'asked' && i.id > f.shown)) stop()
     }

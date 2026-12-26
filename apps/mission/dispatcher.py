@@ -38,6 +38,7 @@ import logging
 from dataclasses import dataclass
 
 from django.db import transaction
+from django.db.models import Q
 
 from apps.core import fleetlog
 from apps.fleet import alerts
@@ -86,6 +87,9 @@ MANUAL_ALERT_S = 600.0
 # A robot reporting stuck (ICD Errors: no progress along a released path for 30 s, nothing seen in the way) gets an
 # alert after this: GZ01 stood 12 minutes on mission 2938 with none (Darren, 14 December 2026, WIP-0001 step 7).
 STUCK_ALERT_S = 120.0
+# The same for one reporting pathBlocked, which it still does only if the FMS found no way round (BLOCKED_REROUTE_S).
+# Darren, 24 December 2026: GZ01 stood in front of a person and nobody was told.
+BLOCKED_ALERT_S = 120.0
 
 
 @dataclass
@@ -164,7 +168,7 @@ class Dispatcher:
         self.avoid = {}        # robot id -> {edge: until}: edges kept out of its own routes after a reroute
         self.taken_over = {}   # mission id -> (since, order id the robot dropped): its robot was taken into MANUAL
         self.positioned = set()   # robot keys whose position an operator has just set (fleetcore's)
-        self.stuck_since = {}  # robot key -> when it first reported stuck, this time (STUCK_ALERT_S)
+        self.held_since = None  # alert key (robot-stuck:, robot-blocked:) -> when first reported, this time
 
     # The step.
 
@@ -205,7 +209,7 @@ class Dispatcher:
                 if mission.status in WITH_ROBOT:
                     busy.add(mission.robot_id)
         self.charging.give_up_for_critical([m for m in active if m.status in WITH_ROBOT], views, now, busy)
-        self._stuck_alerts(views, active, now)
+        self._held_alerts(views, active, now)
         self._taken_over_unasked(views, now)
         self._turn_back(views, now)
         self._reroute_blocked(views, now)
@@ -589,25 +593,33 @@ class Dispatcher:
                 fleetlog.log(logger, logging.INFO, f'robot taken over on a {plan.kind} trip: trip dropped',
                              robot=view.key, order=plan.order_id)
 
-    def _stuck_alerts(self, views, active, now):
-        """An alert for a robot that has reported stuck for STUCK_ALERT_S, cleared once it stops reporting it. Not
-        the traffic's 'kept waiting' alert: this robot is held up by itself (localisation, drive, its planner)."""
+    def _held_alerts(self, views, active, now):
+        """An alert for a robot that has reported stuck for STUCK_ALERT_S, or pathBlocked for BLOCKED_ALERT_S (one
+        with a way round has been sent it by then, _reroute_blocked), cleared once it stops reporting it. Not the
+        traffic's 'kept waiting' alert: these robots are not waiting for other robots."""
+        if self.held_since is None:   # alerts left open by the fleetcore before this one: cleared here once over
+            self.held_since = {key: now for key in Alert.objects.filter(cleared_at__isnull=True).filter(
+                Q(key__startswith='robot-stuck:') | Q(key__startswith='robot-blocked:')).values_list('key', flat=True)}
         missions = {m.robot_id: m for m in active if m.status in WITH_ROBOT}
         for pk, view in views.items():
             if not view.live.get('online'):
-                continue   # offline has its own alert; the stuck one stays as it was until the robot is heard again
-            stuck = next((e for e in view.live.get('errors') or [] if e.get('type') == 'stuck'), None)
-            if stuck is None:
-                if self.stuck_since.pop(view.key, None) is not None:
-                    alerts.clear_alert(f'robot-stuck:{view.key}', at=_dt(now))
-                continue
-            since = self.stuck_since.setdefault(view.key, now)
-            if now - since >= STUCK_ALERT_S:
+                continue   # offline has its own alert; these stay as they were until the robot is heard again
+            errors = {e.get('type'): e for e in view.live.get('errors') or []}
+            for error, prefix, limit, what, otherwise in (
+                    ('stuck', 'robot-stuck', STUCK_ALERT_S, 'reported stuck', 'no progress along its path'),
+                    ('pathBlocked', 'robot-blocked', BLOCKED_ALERT_S, 'been blocked', 'something is in its way')):
+                key = f'{prefix}:{view.key}'
+                if error not in errors:
+                    if self.held_since.pop(key, None) is not None:
+                        alerts.clear_alert(key, at=_dt(now))
+                    continue
+                if now - self.held_since.setdefault(key, now) < limit:
+                    continue
                 mission = missions.get(pk)
                 with_ = f' with mission {mission.pk}' if mission else ''
-                alerts.raise_alert(f'robot-stuck:{view.key}', Alert.Kind.FAULT, Alert.Severity.WARNING,
-                                   f'{view.robot.name} has reported stuck{with_} for over {round(STUCK_ALERT_S / 60)} '
-                                   f'minutes: {(stuck.get("description") or "no progress along its path").rstrip(". ")}. '
+                alerts.raise_alert(key, Alert.Kind.FAULT, Alert.Severity.WARNING,
+                                   f'{view.robot.name} has {what}{with_} for over {round(limit / 60)} minutes: '
+                                   f'{(errors[error].get("description") or otherwise).rstrip(". ")}. '
                                    f'Someone should look at it.', robot=view.robot, mission=mission, at=_dt(now))
 
     def _robot_trouble(self, mission, view, now, at):

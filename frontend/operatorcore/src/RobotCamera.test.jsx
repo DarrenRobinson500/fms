@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import RobotCamera, { AlertPicture, TICK_MS, WATCH_MS, noCameraZone } from './components/RobotCamera'
+import RobotCamera, { AlertPicture, LOOK_MS, TICK_MS, WATCH_MS, noCameraZone } from './components/RobotCamera'
 import { posts, serve } from './testing'
 
 const ROBOT = { id: 3, name: 'Tug 1', online: true, x: 1, y: 1 }
@@ -8,8 +8,7 @@ const WARD = { name: 'Ward 3', kind: 'no_camera', polygon: { coordinates: [[[0, 
 const ASKED = '2026-12-19T10:00:00Z'
 
 // A robot that answers each picture asked for at the next look, with `status`.
-function robot(status = 'received', why = '') {
-  const images = []
+function robot(status = 'received', why = '', images = []) {
   const fetchMock = serve({
     'POST /api/fleet/robots/3/images/': () => {
       images.unshift({ id: images.length + 1, status: 'asked', reason: 'operator', asked_at: ASKED, x: 1, y: 1, why: '' })
@@ -52,6 +51,44 @@ describe("a robot's camera", () => {
     await advance(TICK_MS)
     expect(screen.getByText('No picture: person detection not ready.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'What it sees' }).disabled).toBe(false)
+  })
+
+  it('takes the previous picture down when the robot refuses, while watching too', async () => {
+    for (const name of ['What it sees', 'Watch']) {
+      const images = []
+      robot('received', '', images)
+      render(<RobotCamera robot={ROBOT} />)
+      fireEvent.click(screen.getByRole('button', { name: 'What it sees' }))
+      await advance(TICK_MS)
+      expect(shown()).toBeTruthy()
+      robot('failed', 'camera not allowed here', images)
+      fireEvent.click(screen.getByRole('button', { name }))
+      await advance(TICK_MS * 2)
+      expect(screen.getByText('No picture: camera not allowed here.')).toBeTruthy()
+      expect(shown()).toBeUndefined()
+      cleanup()
+    }
+  })
+
+  it('shows a picture the robot sends by itself, but not one from before', async () => {
+    const images = [{ id: 1, status: 'received', reason: 'blocked', asked_at: ASKED, x: 1, y: 1, why: '' }]
+    const fetchMock = robot('received', '', images)
+    render(<RobotCamera robot={ROBOT} />)
+    await advance(LOOK_MS * 2)
+    expect(shown()).toBeUndefined()
+    expect(screen.getByRole('button', { name: /Show the last picture/ })).toBeTruthy()
+    images.unshift({ id: 2, status: 'received', reason: 'operator', asked_at: ASKED, x: 1, y: 1, why: '' })
+    await advance(LOOK_MS)
+    expect(shown()).toBeUndefined()   // someone else asked for that one
+    images.unshift({ id: 3, status: 'received', reason: 'blocked', asked_at: ASKED, x: 1, y: 1, why: '' })
+    await advance(LOOK_MS)
+    expect(shown()).toBe('data:image/jpeg;base64,pic3')
+    expect(screen.getByText(/sent because it was blocked/)).toBeTruthy()
+    const looks = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/robot-images/')).length
+    const once = looks()
+    await advance(LOOK_MS * 3)
+    expect(looks()).toBe(once)   // each look is audited: fetched once
+    expect(posts(fetchMock)).toHaveLength(0)
   })
 
   it('watches for a minute, a picture a second, then stops by itself', async () => {

@@ -70,9 +70,10 @@ def tidy():
 
 def alert_picture(alert):
     """The id of the newest picture of what held up the robot an alert is about, or None: for a robot that reports
-    itself stuck or is kept waiting. Seeing it still needs operator.robot_camera."""
+    itself stuck or blocked, or is kept waiting. Seeing it still needs operator.robot_camera."""
     from .models import Alert, RobotImage
-    if alert.robot_id is None or not (alert.kind == Alert.Kind.STUCK or alert.key.startswith('robot-stuck:')):
+    if alert.robot_id is None or not (alert.kind == Alert.Kind.STUCK
+                                     or alert.key.startswith(('robot-stuck:', 'robot-blocked:'))):
         return None
     images = RobotImage.objects.filter(robot_id=alert.robot_id, status=RobotImage.Status.RECEIVED,
                                        asked_at__gte=alert.raised_at - timedelta(seconds=BEFORE_ALERT_S))

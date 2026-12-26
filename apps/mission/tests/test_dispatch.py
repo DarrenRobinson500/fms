@@ -698,6 +698,47 @@ class BlockedRerouteTest(TestCase):
         self.assertIn(tuple(sorted((a, b))), h.dispatcher.avoid.get(robot.pk, {}))
         self.assertFalse(MapChange.objects.filter(klass='semi_static').exists(), 'not yet judged semi-static')
         self.assertGreaterEqual(h.now - started, BLOCKED_REROUTE_S)
+        self.assertFalse(Alert.objects.filter(key__startswith='robot-blocked:').exists(), 'it went round: no alert')
+
+    def test_with_no_way_round_an_alert_after_two_minutes_cleared_once_the_way_is_clear(self):
+        # GZ01 stood in front of a person and nobody was told (Darren, 24 December 2026).
+        h = FleetHarness(scenario(robots=1))
+        mission = ask(h.stations, source='Stores', destination='Ward 2', now=at(h.now))
+        h.missions.append(mission.pk)
+        h.run(300, until=lambda h: Mission.objects.get(pk=mission.pk).status == 'in_transit')
+        plan = next(iter(h.dispatcher.traffic.plans.values()))
+        robot = next(iter(h.robots.values()))
+        r = routing.routes(h.version, robot.model)
+        (ax, ay), (bx, by) = (r.positions[n] for n in plan.nodes[-2:])   # the last stretch: the only way in
+        self.assertIsNone(routing.routes(h.version, robot.model, frozenset({(*sorted(plan.nodes[-2:]), 0.0)}))
+                          .path(plan.nodes[-2], plan.nodes[-1]), 'the test needs a stretch with no way round')
+        h.sim.world.obstacles['person'] = ((ax + bx) / 2, (ay + by) / 2, 0.3, None)
+        sim = next(iter(h.sim.robots.values()))
+
+        def blocked(h):
+            return any(e['errorType'] == 'pathBlocked' for e in sim.state(h.now)['errors'])
+        h.run(300, until=blocked)
+        self.assertTrue(blocked(h))
+        h.run(110)
+        self.assertFalse(Alert.objects.filter(key__startswith='robot-blocked:').exists(), 'not before 2 minutes')
+        h.run(20)
+        alert = Alert.objects.get(key__startswith='robot-blocked:')
+        self.assertEqual((alert.kind, alert.severity, alert.mission_id, alert.cleared_at), ('fault', 'warning', mission.pk, None))
+        self.assertIn(f'has been blocked with mission {mission.pk} for over 2 minutes: ', alert.message)
+        del h.sim.world.obstacles['person']
+        h.run(400, until=all_ended)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.cleared_at)
+        self.assertEqual(Mission.objects.get(pk=mission.pk).status, 'closed')
+
+    def test_an_alert_left_open_by_the_fleetcore_before_is_cleared_once_the_robot_is_not_blocked(self):
+        h = FleetHarness(scenario(robots=1))
+        robot = next(iter(h.robots.values()))
+        key = f'robot-blocked:{robot.manufacturer}/{robot.serial}'
+        alert = Alert.objects.create(key=key, kind='fault', severity='warning', message='blocked', robot=robot, raised_at=at(h.now))
+        h.run(5)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.cleared_at)
 
 
 class CorridorTest(TestCase):

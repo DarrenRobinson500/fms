@@ -255,6 +255,7 @@ describe('operator screen', () => {
       render(<App />)
       const banner = await screen.findByRole('alert')
       expect(banner.textContent).toContain('Fleet stop: 1 robot stopped.')
+      expect(within(banner).getByRole('option').textContent).toBe('North · Ground')
       const button = within(banner).getByRole('button', { name: 'Resume floor' })
       expect(button.disabled).toBe(true)
       fireEvent.change(within(banner).getByRole('textbox', { name: 'Reason for resuming' }), { target: { value: 'spill cleaned' } })

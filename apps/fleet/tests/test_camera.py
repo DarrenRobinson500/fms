@@ -193,14 +193,16 @@ class CameraFollowerTest(RedisMixin, APITestCase):
         [left] = RobotImage.objects.all()
         self.assertEqual((left.pk, left.status), (lost.pk, 'failed'))
 
-    def test_a_stuck_robots_alert_has_its_newest_picture_and_others_have_none(self):
+    def test_a_stuck_or_blocked_robots_alert_has_its_newest_picture_and_others_have_none(self):
         now = timezone.now()
         for n, (minutes, status) in enumerate([(30, 'received'), (3, 'received'), (1, 'failed')]):
             RobotImage.objects.create(image_id=str(n) * 32, robot=self.robot, status=status,
                                       asked_at=now - timedelta(minutes=minutes))
         stuck = raise_alert(f'robot-stuck:{KEY}', 'fault', 'warning', 'stuck', robot=self.robot, at=now)
         fault = raise_alert(f'fault:{KEY}', 'fault', 'warning', 'e-stop', robot=self.robot, at=now)
+        blocked = raise_alert(f'robot-blocked:{KEY}', 'fault', 'warning', 'blocked', robot=self.robot, at=now)
         self.assertEqual(AlertSerializer(stuck).data['picture'], RobotImage.objects.get(image_id='1' * 32).pk)
+        self.assertEqual(AlertSerializer(blocked).data['picture'], AlertSerializer(stuck).data['picture'])
         self.assertIsNone(AlertSerializer(fault).data['picture'])
 
 
