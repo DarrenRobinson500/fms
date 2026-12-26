@@ -7,6 +7,7 @@ from .overview import OverviewView
 urlpatterns = [
     path('stop/', views.StopView.as_view()),
     path('status/', views.StatusView.as_view()),
+    path('resume/', views.ResumeAllView.as_view()),
     path('robots/<int:pk>/resume/', views.ResumeRobotView.as_view()),
     path('floors/<int:pk>/resume/', views.ResumeFloorView.as_view()),
     path('robots/<int:pk>/position/', views.SetPositionView.as_view()),

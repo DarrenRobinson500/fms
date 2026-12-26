@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ErrorText, inputCls, linkButtonCls } from '../../../shared/AppShell'
 import useTitle from '../../../shared/useTitle'
-import { acknowledgeAlert, getCurrentMap, getGraph, getOpenChanges } from '../api'
+import { acknowledgeAlert, getCurrentMap, getGraph, getOpenChanges, getStations } from '../api'
+import AskForm from '../components/AskForm'
 import CancelAll from '../components/CancelAll'
 import LiveMap, { MapKey, robotColour } from '../components/LiveMap'
 import RobotCamera, { AlertPicture } from '../components/RobotCamera'
@@ -162,7 +163,32 @@ function AlertsPanel({ alerts, canSeeCamera }) {
   )
 }
 
-export default function MapPage({ floors, floorId, onFloor, canCancelAll, canStopSimulation, canSetPosition, canSeeCamera }) {
+// The short way to a mission: the Missions page's form, for this floor's stations, opened beside the map. The mission
+// then shows in the list below by itself.
+function NewMission({ floorId }) {
+  const [open, setOpen] = useState(false)
+  const [stations, setStations] = useState([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) return undefined
+    let live = true
+    getStations().then(res => {
+      if (!live) return
+      setError(res.ok ? '' : res.error)
+      if (res.ok) setStations(res.data.filter(s => s.floor === floorId))
+    })
+    return () => { live = false }
+  }, [open, floorId])
+  return (
+    <div className="px-2 pb-2">
+      <button className={linkButtonCls} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : 'New mission'}</button>
+      <ErrorText error={error} />
+      {open && <AskForm stations={stations} className="pt-2" />}
+    </div>
+  )
+}
+
+export default function MapPage({ floors, floorId, onFloor, canAsk, canCancelAll, canStopSimulation, canSetPosition, canSeeCamera }) {
   useTitle('Map')
   const { version, graph, error, changes } = useFloorMap(floorId)
   const feed = useFleetFeed(floorId)
@@ -231,6 +257,7 @@ export default function MapPage({ floors, floorId, onFloor, canCancelAll, canSto
               <h2 className="px-2 py-1 text-xs font-semibold text-primary uppercase tracking-wide">Missions ({active.length})</h2>
               {canCancelAll && active.length > 0 && <CancelAll floorId={floorId} />}
             </div>
+            {canAsk && <NewMission key={floorId} floorId={floorId} />}
             <ul className="text-sm">
               {active.length === 0 && <li className="px-3 py-1 text-muted">None under way or waiting.</li>}
               {active.map(m => (

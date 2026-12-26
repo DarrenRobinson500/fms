@@ -3,7 +3,7 @@
 - Stop (FMS-SAF-08, rule 7): POST stop/ needs operator.fleet_stop (Fleet operator, Site admin, Infection
   control, Maintenance). A reason is welcome but not required: nothing should slow a stop. It reaches the
   robots without waiting for fleetcore (apps.fleet.stop).
-- Resume, one robot or every stopped robot on a floor: needs operator.fleet_resume (Fleet operator, Site
+- Resume, one robot, every stopped robot on a floor, or every one stopped: needs operator.fleet_resume (Fleet operator, Site
   admin) and a reason. 409 if none of them is stopped.
 - Alerts: the open ones (or all, newest first); acknowledging one needs the operator app. An alert about an
   event (a mission failed) clears when acknowledged; one about a condition clears when the condition ends.
@@ -116,6 +116,14 @@ class ResumeFloorView(_ResumeView):
         if not scope.allows(request.user, pk):
             return Response(status=status.HTTP_404_NOT_FOUND)
         return self.resume(request, floor=get_object_or_404(Floor, pk=pk))
+
+
+class ResumeAllView(_ResumeView):
+    """Every stopped robot the person may resume, those on no floor too (no floor's resume reaches them)."""
+
+    def post(self, request):
+        robots = Robot.objects.select_related('current_map_version')
+        return self.resume(request, robots=[r for r in robots if scope.allows_robot(request.user, r)])
 
 
 class Page(PageNumberPagination):

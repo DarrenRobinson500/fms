@@ -35,6 +35,7 @@ export const setRobotPosition = (id, x, y, theta, reason) => post(`/api/fleet/ro
 export const askRobotImage = (id) => post(`/api/fleet/robots/${id}/images/`)
 export const getRobotImages = (id) => request(`/api/fleet/robots/${id}/images/`)
 export const getRobotImage = (imageId) => request(`/api/fleet/robot-images/${imageId}/`)
+export const resumeAll = (reason) => post('/api/fleet/resume/', { reason })
 export const resumeFloor = (id, reason) => post(`/api/fleet/floors/${id}/resume/`, { reason })
 export const getAlerts = (state = 'open') => request(`/api/fleet/alerts/?state=${state}&page_size=200`)
 export const acknowledgeAlert = (id) => post(`/api/fleet/alerts/${id}/acknowledge/`)

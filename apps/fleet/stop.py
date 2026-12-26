@@ -1,5 +1,5 @@
 """Fleet stop (FMS-SAF-08, build spec rule 7): one call sends a stop to every robot within 1 s; resuming is a
-deliberate action per robot or per floor.
+deliberate action, with a reason: per robot, per floor, or every robot stopped.
 
 Stopping does not wait for fleetcore. The API puts the stop for every robot straight onto the bridge's
 outbound stream (VDA 5050 startPause, and stopIrradiation for any robot with its lamp on), so a stop gets
@@ -68,11 +68,13 @@ def stopped():
     return {k: json.loads(v) for k, v in sync_client().hgetall(STOPPED).items()}
 
 
-def resume(user, reason, robot=None, floor=None):
-    """Asks fleetcore to resume one robot, or every stopped robot on a floor. Returns the FleetCommand, or
-    None if none of them is stopped."""
+def resume(user, reason, robot=None, floor=None, robots=None):
+    """Asks fleetcore to resume one robot, every stopped robot on a floor, or those of `robots` (all a person may
+    resume, on a floor or not) that are stopped. Returns the FleetCommand, or None if none of them is stopped."""
     under_stop = stopped()
-    if robot is not None:
+    if robots is not None:
+        keys = [robot_key(r.manufacturer, r.serial) for r in robots]
+    elif robot is not None:
         keys = [robot_key(robot.manufacturer, robot.serial)]
     else:
         keys = [robot_key(r.manufacturer, r.serial) for r in Robot.objects.select_related('current_map_version')
@@ -81,8 +83,9 @@ def resume(user, reason, robot=None, floor=None):
     if not keys:
         return None
     sync_client().sadd(RESUME, *keys)
+    scope = FleetCommand.Scope
     command = FleetCommand.objects.create(
-        action=FleetCommand.Action.RESUME, scope=FleetCommand.Scope.ROBOT if robot else FleetCommand.Scope.FLOOR,
+        action=FleetCommand.Action.RESUME, scope=scope.FLEET if robots is not None else scope.ROBOT if robot else scope.FLOOR,
         robot=robot, floor=floor, robots=keys, reason=reason, by=user, at=_at(clock.now()))
     audit.record(user, 'fleet_resume', command, after={'robots': keys}, reason=reason)
     return command

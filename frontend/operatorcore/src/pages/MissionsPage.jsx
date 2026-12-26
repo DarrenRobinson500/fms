@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ErrorText, buttonCls, inputCls, linkButtonCls } from '../../../shared/AppShell'
+import AskForm from '../components/AskForm'
 import CancelAll from '../components/CancelAll'
-import { MISSION_KINDS, PRIORITIES, askMission, cancelMission, getMissions, getStations } from '../api'
+import { cancelMission, getMissions, getStations } from '../api'
 
 // Missions: the list (active or ended, by floor), asking for one, and cancelling. Cancelling your own needs
 // operator.missions, anyone's operator.mission_control; the server decides and says why if not.
@@ -10,64 +11,6 @@ export const MISSIONS_REFRESH_MS = 3000
 const STATUS_CLS = { failed: 'text-danger', cancelled: 'text-muted', closed: 'text-success', rejected: 'text-danger',
   queued: 'text-warning' }
 const label = (s) => s.replaceAll('_', ' ')
-
-function AskForm({ stations, onDone }) {
-  const [form, setForm] = useState({ kind: 'transport', source: '', destination: '', priority: 'normal', duration_s: '' })
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const set = (field) => (e) => setForm(f => ({ ...f, [field]: e.target.value }))
-  const uv = form.kind !== 'transport'
-  const submit = async (e) => {
-    e.preventDefault()
-    const payload = { kind: form.kind, destination: Number(form.destination), priority: form.priority }
-    if (!uv) payload.source = Number(form.source)
-    if (uv && form.duration_s) payload.duration_s = Number(form.duration_s)
-    const res = await askMission(payload)
-    if (!res.ok) {
-      setNotice('')
-      return setError(res.body?.rejection ? `Rejected: ${res.body.rejection}` : res.error)
-    }
-    setError('')
-    setNotice(`Mission ${res.data.id} is queued.`)
-    onDone()
-  }
-  const options = (kinds) => stations.filter(s => !kinds || kinds.includes(s.kind))
-    .map(s => <option key={s.id} value={s.id}>{s.name} ({s.floor_name})</option>)
-  return (
-    <form onSubmit={submit} className="bg-surface border border-border rounded-lg p-4 flex flex-wrap items-end gap-3 text-sm">
-      <label className="flex flex-col gap-1">Kind
-        <select className={inputCls} value={form.kind} onChange={set('kind')}>
-          {MISSION_KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-      </label>
-      {!uv && (
-        <label className="flex flex-col gap-1">From
-          <select className={inputCls} value={form.source} onChange={set('source')} required>
-            <option value="">Choose…</option>{options(['pickup', 'dropoff'])}
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-1">{uv ? 'Where' : 'To'}
-        <select className={inputCls} value={form.destination} onChange={set('destination')} required>
-          <option value="">Choose…</option>{options(uv ? null : ['pickup', 'dropoff'])}
-        </select>
-      </label>
-      {uv && (
-        <label className="flex flex-col gap-1">Lamp time (s)
-          <input type="number" min="1" className={`${inputCls} w-24`} value={form.duration_s} onChange={set('duration_s')} />
-        </label>
-      )}
-      <label className="flex flex-col gap-1">Priority
-        <select className={inputCls} value={form.priority} onChange={set('priority')}>
-          {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-      </label>
-      <button className={buttonCls}>Ask for mission</button>
-      <ErrorText error={error} />
-      {notice && <p role="status" className="text-sm text-success">{notice}</p>}
-    </form>
-  )
-}
 
 function CancelControl({ mission, onDone }) {
   const [open, setOpen] = useState(false)
@@ -112,7 +55,8 @@ export default function MissionsPage({ floorId, canAsk, canCancelAll }) {
   }, [canAsk])
   return (
     <div className="space-y-4">
-      {canAsk && <AskForm stations={stations.filter(s => !floorId || s.floor === floorId)} onDone={load} />}
+      {canAsk && <AskForm stations={stations.filter(s => !floorId || s.floor === floorId)} onDone={load}
+        className="bg-surface border border-border rounded-lg p-4" />}
       <div className="flex items-center gap-3 text-sm">
         {[['active', 'Active'], ['ended', 'Ended']].map(([v, l]) => (
           <button key={v} onClick={() => setWhich(v)} className={which === v ? 'font-medium text-primary underline' : 'text-muted'}>{l}</button>

@@ -56,6 +56,17 @@ class FleetStopApiTest(RedisMixin, ApiMixin, APITestCase):
         self.assertEqual(sorted(res.data['robots']), ['acme/R1', 'acme/R2'])
         self.assertEqual(AuditLog.objects.filter(action='fleet_resume').count(), 2)
 
+    def test_resuming_all_takes_every_stopped_robot_on_a_floor_or_not(self):
+        make_robot(name='New', serial='R3')   # on no floor yet: no floor's resume reaches it
+        self.assertEqual(self.post('/api/fleet/resume/', {'reason': 'go'}).status_code, 409, 'nothing stopped')
+        self.post('/api/fleet/stop/', {})
+        self.assertEqual(self.post('/api/fleet/resume/', {}).status_code, 400, 'a reason, as for the others')
+        res = self.post('/api/fleet/resume/', {'reason': 'all clear'})
+        self.assertEqual((res.status_code, sorted(res.data['robots'])), (202, ['acme/R1', 'acme/R2', 'acme/R3']))
+        self.assertEqual(self.redis.smembers(RESUME), {'acme/R1', 'acme/R2', 'acme/R3'})
+        command = FleetCommand.objects.get(action='resume')
+        self.assertEqual((command.scope, command.reason), ('fleet', 'all clear'))
+
     def test_resuming_what_is_not_stopped_is_a_conflict(self):
         res = self.post(f'/api/fleet/robots/{self.r1.pk}/resume/', {'reason': 'go'})
         self.assertEqual(res.status_code, 409)
@@ -70,6 +81,8 @@ class FleetStopApiTest(RedisMixin, ApiMixin, APITestCase):
                 self.assertEqual(self.post('/api/fleet/stop/', {}).status_code, stop)
                 self.assertEqual(self.post(f'/api/fleet/robots/{self.r1.pk}/resume/', {'reason': 'ok'}).status_code,
                                  resume)
+                self.post('/api/fleet/stop/', {})
+                self.assertEqual(self.post('/api/fleet/resume/', {'reason': 'ok'}).status_code, resume)
 
 
 class AlertApiTest(RedisMixin, ApiMixin, APITestCase):

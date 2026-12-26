@@ -248,6 +248,23 @@ describe('operator screen', () => {
       expect(screen.queryByRole('button', { name: 'Stop fleet' })).toBeNull()
     })
 
+    it('resumes every stopped robot at once, those on no floor too, and the banner goes', async () => {
+      const status = { stopped: [{ id: 3, key: 'acme/R1', name: 'Tug 1', floor: 7 }, { id: 4, key: 'acme/R2', name: 'New', floor: null }],
+        alerts_open: 0, alerts_critical: 0 }
+      const fetchMock = api({ status, extra: { 'POST /api/fleet/resume/': () => {
+        status.stopped = []
+        return [{ robots: ['acme/R1', 'acme/R2'] }, 202]
+      } } })
+      at('/map')
+      render(<App />)
+      const banner = await screen.findByRole('alert')
+      expect(within(banner).getAllByRole('option').map(o => o.textContent)).toEqual(['All robots (2)', 'North · Ground (1)'])
+      fireEvent.change(within(banner).getByRole('textbox', { name: 'Reason for resuming' }), { target: { value: 'all clear' } })
+      fireEvent.click(within(banner).getByRole('button', { name: 'Resume all' }))
+      await waitFor(() => expect(screen.queryByText(/Fleet stop:/)).toBeNull())
+      expect(posts(fetchMock)).toEqual([['/api/fleet/resume/', { reason: 'all clear' }]])
+    })
+
     it('shows a banner while robots are stopped, and resumes a floor with a reason', async () => {
       const status = { stopped: [{ id: 3, key: 'acme/R1', name: 'Tug 1', floor: 7 }], alerts_open: 1, alerts_critical: 1 }
       const fetchMock = api({ status, extra: { 'POST /api/fleet/floors/7/resume/': [{ robots: ['acme/R1'] }, 202] } })
@@ -255,7 +272,7 @@ describe('operator screen', () => {
       render(<App />)
       const banner = await screen.findByRole('alert')
       expect(banner.textContent).toContain('Fleet stop: 1 robot stopped.')
-      expect(within(banner).getByRole('option').textContent).toBe('North · Ground')
+      fireEvent.change(within(banner).getByRole('combobox', { name: 'Robots to resume' }), { target: { value: '7' } })
       const button = within(banner).getByRole('button', { name: 'Resume floor' })
       expect(button.disabled).toBe(true)
       fireEvent.change(within(banner).getByRole('textbox', { name: 'Reason for resuming' }), { target: { value: 'spill cleaned' } })
@@ -282,6 +299,34 @@ describe('operator screen', () => {
       await waitFor(() => expect(picker.querySelectorAll('option').length).toBe(2))
       expect(picker.querySelectorAll('optgroup').length).toBe(0)
     })
+  })
+
+  it('asks for a mission from the map, with the stations of its floor', async () => {
+    const fetchMock = api({ extra: { 'GET /api/mission/stations/': [
+      { id: 1, name: 'Pharmacy', kind: 'pickup', floor: 7, floor_name: 'Ground' },
+      { id: 2, name: 'Ward 3', kind: 'dropoff', floor: 7, floor_name: 'Ground' },
+      { id: 9, name: 'Elsewhere', kind: 'dropoff', floor: 8, floor_name: 'First' }],
+      'POST /api/mission/missions/': [{ id: 42 }, 201] } })
+    at('/map')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New mission' }))
+    await screen.findAllByRole('option', { name: 'Pharmacy (Ground)' })
+    expect(screen.queryByRole('option', { name: 'Elsewhere (First)' })).toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: 'From' }), { target: { value: '1' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'To' }), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for mission' }))
+    expect((await screen.findByRole('status')).textContent).toBe('Mission 42 is queued.')
+    expect(posts(fetchMock)).toEqual([['/api/mission/missions/', { kind: 'transport', source: 1, destination: 2, priority: 'normal' }]])
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('button', { name: 'Ask for mission' })).toBeNull()
+  })
+
+  it('offers no new mission on the map to someone who may not ask for one', async () => {
+    api({ me: REQUESTER })
+    at('/map')
+    render(<App />)
+    await screen.findByRole('img', { name: 'Live map' })
+    expect(screen.queryByRole('button', { name: 'New mission' })).toBeNull()
   })
 
   describe('missions', () => {
