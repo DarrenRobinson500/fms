@@ -20,6 +20,7 @@ This ICD fixes every message, timing and behaviour that crosses the link between
 - Scanning a floor, hand-back (18 December 2026, Darren): after a scan the robot drives to the nearest route graph node before it reports `AUTOMATIC`, so it can be given orders and maps; an idle robot within 1.0 m of a node takes it as `lastNodeId`. The FMS lines a re-scan up with the map before comparing.
 - Camera (proposed 18 December 2026, Darren, DOC-0014): `captureImage`, a still picture with people blurred on the robot, failing closed, uploaded over HTTPS; the `no_camera` zone kind.
 - Robot hardware (25 December 2026, from Nitro): no separate safety or motor controller. The e-stop and bumpers stop the motors in hardware; the lidar fields and the speed limit are software on the Orin Nano and not safety-rated. What the robot reports does not change.
+- Reset after a stop (26 December 2026, Darren): after an e-stop, a bump or being switched on, the robot stays stopped until a person presses its reset button. It reports `eStop` `MANUAL` or `bumperContact` until then, and after any reset it beeps and waits 5 s before it moves by itself. No new fields or error types.
 
 ### Changes in Draft 4 (proposed)
 
@@ -425,6 +426,10 @@ Safety never depends on the link: the robot stops itself and turns its lamps off
 - **Stops in hardware:** the e-stop button cuts the motors' power, and the bumpers trigger the motor drivers' own quick-stop inputs. Neither needs the Orin Nano or its software to be working. The Orin Nano also reads both, only to report them.
 - **Stops in software:** the lidar protective fields and the speed limit run on the Orin Nano. The lidar is not safety-rated, so these are not safety-rated functions, and they do not work if the Orin Nano or its software fails.
 - **Reporting:** the robot reports its stops in `safetyState` (`eStop`, `fieldViolation`) and as errors, whichever way they are made.
+- **Reset by a person:** after an e-stop, a bump or being switched on, the robot stays stopped, in hardware, until a person presses its reset button. Releasing the e-stop button or the bumper is not enough.
+- **Waiting for reset, e-stop or switched on:** `eStop` is `MANUAL` while the e-stop is pressed and until the reset, so a robot that has just been switched on reports `MANUAL` too.
+- **Waiting for reset, bump:** `bumperContact` is reported from the bump until the reset, also after the bumper is released or the robot's software restarts. A bump on its own leaves `eStop` `NONE`, so that staff see it was a bump. If both apply, the robot reports both.
+- **Moving after a reset:** after any reset the robot beeps, then waits 5 s before it moves by itself, whatever the FMS has sent. It may take an order in that time. The 5 s is a starting value, to be tuned on the real robot.
 - **Lamp interlocks:** the lamps may be on only while every one of these holds: an FMS heartbeat within 3 s; no person detected; lamp healthy; battery above the lamp reserve; not paused; not e-stopped; `operatingMode` `AUTOMATIC`; no part of the robot inside a `uv_prohibited` zone. All of them are checked when `startIrradiation` arrives and the whole time the lamps are on.
 - **Lamp reserve:** 20 % of the battery. At or below it the robot refuses `startIrradiation`, and turns lamps that are on off. The FMS keeps its own reserve for UV-C robots above this, so that it never sends a clean the robot would refuse or cut short: it gives a robot a clean only if it expects at least 25 % left at the end of the lamp time.
 - **No restart by itself:** when an interlock turns the lamps off, the irradiation is over and `startIrradiation` is `FAILED`. The lamps never come back on by themselves; the FMS must send `startIrradiation` again. The robot reports `startIrradiation` `FAILED` if any interlock fails when it is asked.
@@ -447,7 +452,7 @@ The robot reports each problem in `state.errors` for as long as it lasts, and ta
 
 | errorType | Level | When | Cleared |
 | --- | --- | --- | --- |
-| `bumperContact` | FATAL | A bumper was pressed | By a person on the robot, after checking (reset button) |
+| `bumperContact` | FATAL | A bumper was pressed, or the robot is still waiting for its reset after one was | By a person on the robot, after checking (reset button); not by the bumper's release |
 | `localisationLost` | FATAL | `positionInitialized` false or the localisation score below threshold | Once localised again, by itself or after `initPosition` |
 | `lampFailure` | FATAL | A UV-C lamp or its sensor has failed | By maintenance, in `SERVICE` mode |
 | `batteryEmpty` | FATAL | Below the cut-off; the robot cannot move | Once charged above the cut-off |
@@ -477,6 +482,8 @@ The robot reports each problem in `state.errors` for as long as it lasts, and ta
 ### Back to work after an error
 
 The FMS gives a robot work again by itself, with no operator step, once all of these hold: no `FATAL` error, `eStop` `NONE`, `positionInitialized` true, `operatingMode` `AUTOMATIC`, and state fresh. Missions that stayed with the robot carry on.
+
+After a reset the FMS may therefore send work at once; it is the robot that beeps and waits before it moves (Safety and UV-C interlocks, Robot side).
 
 ### Manual and service modes
 
@@ -614,6 +621,7 @@ To be the reference, the FMS's simulated robots are brought into line with this 
 - \[ \] Link loss: heartbeat stopped for 2 s (carries on), then 4 s (holds at the next node, lamps off); reconnect
 - \[ \] Map push: good package taken; bad signature, old sequence and wrong hash refused; enable refused while busy; hash matches the test vectors; keep-out and slow zones obeyed, and an edge into a keep-out zone gets `pathBlocked` at once
 - \[ \] Start-up: localises from its stored pose; `initPosition` from the FMS when it cannot
+- \[ \] Reset: after switching on and after an e-stop, `eStop` `MANUAL` until the reset button is pressed; after a bump, `bumperContact` until then; releasing the e-stop or bumper alone clears nothing; a beep and 5 s before it moves
 - \[ \] `MANUAL` mode: orders refused, back to work in `AUTOMATIC`
 - \[ \] `mapChanges`: an obstacle placed in a corridor shows in the FMS within 5 s
 - \[ \] Every error type in the Errors table raised once, seen in the FMS, and cleared as the table says
